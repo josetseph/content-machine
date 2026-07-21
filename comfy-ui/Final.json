@@ -1,0 +1,168 @@
+{
+  "2": {
+    "inputs": {
+      "shift": 3,
+      "model": [
+        "157",
+        0
+      ]
+    },
+    "class_type": "ModelSamplingAuraFlow",
+    "_meta": {
+      "title": "⚙️ Model Sampling"
+    }
+  },
+  "11": {
+    "inputs": {
+      "samples": [
+        "17",
+        0
+      ],
+      "vae": [
+        "127",
+        0
+      ]
+    },
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "🎨 VAE Decode"
+    }
+  },
+  "17": {
+    "inputs": {
+      "seed": [
+        "54",
+        0
+      ],
+      "steps": 8,
+      "cfg": 2,
+      "sampler_name": "res_multistep",
+      "scheduler": "simple",
+      "denoise": 1,
+      "model": [
+        "2",
+        0
+      ],
+      "positive": [
+        "20",
+        0
+      ],
+      "negative": [
+        "153",
+        0
+      ],
+      "latent_image": [
+        "167",
+        0
+      ]
+    },
+    "class_type": "KSampler",
+    "_meta": {
+      "title": "🎨 Generate Image"
+    }
+  },
+  "20": {
+    "inputs": {
+      "text": "Classic original 2D hand-drawn cartoon illustration with bold expressive ink outlines, variable line weight, exaggerated rubbery proportions, squash and stretch, vibrant saturated primary colors, flat cel-shading, minimal gradients. Clean polished finish. High-contrast lighting with sharp defined shadow edges. Backgrounds painterly and soft for contrast with sharp character lines. A medium 16:9 side-profile still of Hare (An adult male hare with a lean, lanky, and athletic body type characterized by long, slender limbs and powerful hind legs. His fur is a creamy off-white color with distinct light tan patches on his haunches and the tips of his ears. He has a large head featuring oversized, expressive hazel eyes, a small pink nose, and two prominent, slightly protruding white front teeth. His ears are exceptionally long and stand upright, tipped with dark chocolate brown fur. He wears a vibrant teal and gold horizontally striped sleeveless tracksuit vest made of a shiny synthetic fabric and a bright orange sweatband on his left wrist. His silhouette is tall and vertical, defined by his upright ears and elongated limbs) and Tortoise (An elderly male tortoise with a short, stout, and heavy-set body proportion. His skin is a weathered mossy green with dark brown speckles, and he carries a large, domed shell featuring a geometric pattern of deep forest green and ochre. His face is wrinkled with heavy lids over small, wise dark brown eyes and a small, hooked beak-like mouth. His limbs are short, thick, and pillar-like, ending in three stubby claws. He wears a small, weathered brown leather satchel with a single strap across his chest and a tiny, faded yellow bandana tied around his neck. His silhouette is low-slung, wide, and rounded by his large shell) standing on a dirt path in a vibrant meadow. Hare leans forward with a wide, mocking grin and a playful pointing gesture, while Tortoise stands nearby with a stoic, unimpressed expression. Simple green grass and a few white daisies, uncluttered background. The scene is set in sunny meadow path.",
+      "clip": [
+        "149",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "✨ Positive Prompt"
+    }
+  },
+  "54": {
+    "inputs": {
+      "seed": 497347554595577
+    },
+    "class_type": "Seed (rgthree)",
+    "_meta": {
+      "title": "🎲 Seed Control"
+    }
+  },
+  "127": {
+    "inputs": {
+      "vae_name": "ae.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load VAE"
+    }
+  },
+  "149": {
+    "inputs": {
+      "clip_name": "qwen_3_4b.safetensors",
+      "type": "lumina2",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "Load CLIP"
+    }
+  },
+  "151": {
+    "inputs": {
+      "filename_prefix": "Z-Image",
+      "images": [
+        "11",
+        0
+      ]
+    },
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "Save Image"
+    }
+  },
+  "153": {
+    "inputs": {
+      "text": "photorealistic, 3d render, cgi, anime, manga, realistic textures, blurry, low resolution, watermark, text, logo, grainy, sketch, watercolor, oil painting, distorted anatomy, messy lines, 3d depth, realistic fur, realistic hair, bugs bunny, looney tunes, warner bros rabbit, grey cartoon rabbit, classic bugs bunny look, copyrighted character, famous cartoon rabbit lookalike, disney rabbit, roger rabbit",
+      "clip": [
+        "149",
+        0
+      ]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "✨ Negative Prompt"
+    }
+  },
+  "157": {
+    "inputs": {
+      "unet_name": "z_image_turbo_bf16.safetensors",
+      "weight_dtype": "default"
+    },
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "Load Diffusion Model"
+    }
+  },
+  "163": {
+    "inputs": {
+      "group_mode": true,
+      "default_active": true,
+      "allow_strength_adjustment": false,
+      "toggle_trigger_words": {
+        "__value__": []
+      },
+      "orinalMessage": ""
+    },
+    "class_type": "TriggerWord Toggle (LoraManager)",
+    "_meta": {
+      "title": "🏷️ LoRA Trigger Words"
+    }
+  },
+  "167": {
+    "inputs": {
+      "width": 1280,
+      "height": 720,
+      "batch_size": 1
+    },
+    "class_type": "EmptySD3LatentImage",
+    "_meta": {
+      "title": "📐 Image Size"
+    }
+  }
+}

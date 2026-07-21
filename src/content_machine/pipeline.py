@@ -1,0 +1,277 @@
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+from content_machine.align import align_script_to_whisper
+from content_machine.characters import plan_characters_from_script
+from content_machine.image_client import get_image_client
+from content_machine.config import default_motion_mode, load_config, repo_root
+from content_machine.llm_client import unload_llm_models
+from content_machine.models import AlignedTiming, BenchmarkEntry, ImageJob, WhisperRaw
+from content_machine.style_planner import ensure_project_style
+from content_machine.prompt_builder import (
+    MOTION_MODE,
+    build_image_jobs,
+    resolve_negative_prompt,
+    select_job,
+    update_image_manifest_entry,
+    write_image_manifest,
+)
+from content_machine.scene_planner import plan_scenes
+from content_machine.description_planner import plan_description
+from content_machine.thumbnail_generator import generate_thumbnail
+from content_machine.thumbnail_planner import plan_thumbnail
+from content_machine.title_planner import plan_title
+from content_machine.transcribe import find_audio, split_sentences, transcribe_audio
+from content_machine.video.benchmark import log_run, summarize
+from content_machine.video_assembler import assemble_video, images_dir_for
+
+
+def align_project(project_dir: Path, force: bool = False, proportional: bool = False) -> AlignedTiming:
+    script = project_dir / "script.txt"
+    if not script.exists():
+        raise FileNotFoundError(f"Missing {script}")
+    audio = find_audio(project_dir)
+    whisper_path = project_dir / "whisper_raw.json"
+    aligned_path = project_dir / "aligned_timing.json"
+
+    if not force and aligned_path.exists():
+        print(f"Skipping align (exists): {aligned_path}", flush=True)
+        return AlignedTiming.model_validate_json(aligned_path.read_text())
+
+    if proportional:
+        from content_machine.align import align_script_proportional
+
+        print("Aligning with proportional word-count timing...", flush=True)
+        result = align_script_proportional(script, audio, aligned_path)
+        print(f"Align complete: {aligned_path}", flush=True)
+        return result
+
+    if force or not whisper_path.exists():
+        print(f"Transcribing audio with Whisper: {audio.name}...", flush=True)
+        raw = transcribe_audio(audio, whisper_path)
+        print(f"Whisper done → {whisper_path}", flush=True)
+    else:
+        print(f"Reusing existing Whisper transcript: {whisper_path}", flush=True)
+        raw = WhisperRaw.model_validate_json(whisper_path.read_text())
+    print("Aligning script to Whisper timings...", flush=True)
+    from content_machine.audio_utils import get_audio_duration
+
+    audio_duration = get_audio_duration(audio)
+    result = align_script_to_whisper(
+        script, raw, aligned_path, audio_duration=audio_duration
+    )
+    print(f"Align complete: {aligned_path}", flush=True)
+    return result
+
+
+def generate_images(
+    project_dir: Path,
+    motion_mode: str | None = None,
+    force: bool = False,
+    benchmark: list[BenchmarkEntry] | None = None,
+) -> list[Path]:
+    from content_machine.models import SceneManifest
+
+    motion_mode = motion_mode or default_motion_mode()
+    manifest = SceneManifest.model_validate_json(
+        (project_dir / "scene_manifest.json").read_text()
+    )
+
+    jobs = build_image_jobs(project_dir, manifest)
+    client = get_image_client()
+    if not client.health_check():
+        raise RuntimeError("ComfyUI is not reachable. Start ComfyUI before generate-images.")
+
+    print(f"=== generate-images ({motion_mode}, {len(jobs)} jobs) ===", flush=True)
+    images_dir = images_dir_for(project_dir)
+    paths = client.generate_images_batch(
+        jobs, images_dir, force=force, benchmark=benchmark, project_dir=project_dir
+    )
+    write_image_manifest(project_dir, motion_mode, jobs, paths)
+    return paths
+
+
+def _build_image_jobs(project_dir: Path) -> list[ImageJob]:
+    from content_machine.models import SceneManifest
+
+    manifest = SceneManifest.model_validate_json(
+        (project_dir / "scene_manifest.json").read_text()
+    )
+    return build_image_jobs(project_dir, manifest)
+
+
+def list_image_jobs(
+    project_dir: Path,
+    motion_mode: str | None = None,
+) -> list[ImageJob]:
+    """All image jobs in scene order (for listing / single-scene testing)."""
+    del motion_mode
+    return _build_image_jobs(project_dir)
+
+
+def show_image_prompt(
+    project_dir: Path,
+    image_name: str,
+    motion_mode: str | None = None,
+) -> tuple[ImageJob, str]:
+    """Resolve one scene and return (job, negative_prompt) WITHOUT generating anything."""
+    from content_machine.project_style import load_project_style
+
+    del motion_mode
+    jobs = _build_image_jobs(project_dir)
+    job = select_job(jobs, image_name)
+    negative = job.negative_prompt or resolve_negative_prompt(load_project_style(project_dir))
+    return job, negative
+
+
+def regenerate_image(
+    project_dir: Path,
+    image_name: str,
+    motion_mode: str | None = None,
+    seed: int | None = None,
+) -> Path:
+    """Regenerate one scene image by #index or filename prefix (e.g. #3 or scene_003)."""
+    motion_mode = motion_mode or default_motion_mode()
+    jobs = _build_image_jobs(project_dir)
+    job = select_job(jobs, image_name)
+    if seed is not None:
+        job = job.model_copy(update={"seed": seed})
+
+    client = get_image_client()
+    if not client.health_check():
+        raise RuntimeError("ComfyUI is not reachable. Start ComfyUI before regenerate-image.")
+
+    images_dir = images_dir_for(project_dir)
+    dest = images_dir / f"{job.filename}.png"
+    label = f"{job.filename} (scene #{job.scene_id})"
+    print(f"Regenerating {label}...", flush=True)
+    path, elapsed = client.generate_image(job, dest, force=True, project_dir=project_dir)
+    update_image_manifest_entry(project_dir, motion_mode, job, path)
+    print(f"Done {label} ({elapsed:.1f}s)", flush=True)
+    return path
+
+
+def run_pipeline(
+    project_dir: Path,
+    motion_mode: str | None = None,
+    max_scenes: int | None = None,
+    force: bool = False,
+    output_name: str = "output.mp4",
+) -> Path:
+    motion_mode = motion_mode or default_motion_mode()
+    print(f"=== pipeline start ({motion_mode}) ===", flush=True)
+    print("--- align ---", flush=True)
+    align_project(project_dir, force=force)
+    print("--- plan-style ---", flush=True)
+    ensure_project_style(project_dir, force=force, unload_after=False)
+    print("--- plan-characters ---", flush=True)
+    plan_characters_from_script(project_dir, force=force, unload_after=False)
+    print("--- plan-scenes ---", flush=True)
+    plan_scenes(project_dir, max_scenes=max_scenes, force=force, unload_after=False)
+
+    unload_llm_models()
+    print("--- generate-images ---", flush=True)
+    generate_images(project_dir, motion_mode=motion_mode, force=force)
+
+    print("--- assemble ---", flush=True)
+    video_path = assemble_video(
+        project_dir,
+        motion_mode=motion_mode,
+        output_name=output_name,
+    )
+
+    print("--- plan-title / description / thumbnail ---", flush=True)
+    plan_title(project_dir, force=force)
+    plan_description(project_dir, force=force)
+    plan_thumbnail(project_dir, force=force)
+    generate_thumbnail(project_dir, force=force)
+    print(f"=== pipeline complete → {video_path} ===", flush=True)
+    return video_path
+
+
+def run_benchmark(
+    project_dir: Path,
+    scenes: int = 5,
+    motion_modes: list[str] | None = None,
+    force: bool = False,
+    images_only: bool = False,
+    assemble_only: bool = False,
+) -> None:
+    cfg = load_config()["benchmark"]
+    motion_modes = motion_modes or cfg.get("default_motion_modes", [MOTION_MODE])
+    motion_modes = [MOTION_MODE]  # scene-still only
+
+    if not assemble_only:
+        align_project(project_dir, force=force)
+        ensure_project_style(project_dir, force=force, unload_after=False)
+        plan_characters_from_script(project_dir, force=force, unload_after=False)
+        plan_scenes(project_dir, max_scenes=scenes, force=force, unload_after=False)
+        unload_llm_models()
+
+    if not assemble_only:
+        for mode in motion_modes:
+            print(f"=== Generating images: {mode} ===", flush=True)
+            entries: list[BenchmarkEntry] = []
+            generate_images(
+                project_dir,
+                motion_mode=mode,
+                force=force,
+                benchmark=entries,
+            )
+            for e in entries:
+                e.motion_mode = mode
+            if entries:
+                log_run(project_dir, f"{mode}_images", "images", entries)
+
+    if images_only:
+        print(summarize(project_dir))
+        return
+
+    print("=== Assembling videos ===", flush=True)
+    for mode in motion_modes:
+        out_name = f"output_{mode}.mp4"
+        assemble_video(
+            project_dir,
+            motion_mode=mode,
+            output_name=out_name,
+        )
+        print(f"Assembled {out_name}", flush=True)
+        log_run(project_dir, mode, out_name, [])
+
+    print(summarize(project_dir))
+
+
+def init_sample_benchmark(
+    dest: Path | None = None,
+    max_sentences: int = 5,
+) -> Path:
+    """Create a trimmed benchmark project from repo sample/."""
+    from content_machine.audio_utils import get_audio_duration, trim_audio
+    from content_machine.timing import estimate_speech_duration
+
+    dest = dest or repo_root() / "projects" / "sample-benchmark"
+    dest.mkdir(parents=True, exist_ok=True)
+
+    sample_script = repo_root() / "sample" / "script.txt"
+    sentences = split_sentences(sample_script.read_text())[:max_sentences]
+    trimmed = " ".join(sentences)
+    (dest / "script.txt").write_text(trimmed)
+
+    audio_src = repo_root() / "sample" / "audio.ogg"
+    if audio_src.exists():
+        align_cfg = load_config().get("alignment", {})
+        wpm = align_cfg.get("words_per_minute", 150.0)
+        word_count = sum(max(1, len(s.split())) for s in sentences)
+        estimated = estimate_speech_duration(word_count, wpm) * 1.1
+        full_duration = get_audio_duration(audio_src)
+        if full_duration > estimated * 1.5:
+            trim_audio(audio_src, estimated, dest / "audio.ogg")
+        else:
+            shutil.copy2(audio_src, dest / "audio.ogg")
+
+    sample_brief = repo_root() / "sample" / "style_brief.txt"
+    if sample_brief.exists():
+        shutil.copy2(sample_brief, dest / "style_brief.txt")
+    return dest

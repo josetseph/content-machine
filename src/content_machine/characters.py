@@ -1,0 +1,241 @@
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from content_machine.config import load_config
+from content_machine.llm_client import LLMClient
+from content_machine.llm_instructions import (
+    CHARACTER_APPEARANCE_RULES,
+    CHARACTER_CONSISTENCY_RULES,
+    CHARACTER_ENRICHMENT_RULES,
+    CHARACTER_FIELD_GUIDE,
+    CHARACTER_RENDERABILITY_RULES,
+    DEFINITIVE_VISUAL_RULES,
+    POSITIVE_ONLY_RULES,
+)
+from content_machine.project_style import character_planning, load_project_style
+from content_machine.sanitize import sanitize_visual_text
+from content_machine.timing import slugify
+
+_STOPWORDS = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "and",
+        "or",
+        "with",
+        "in",
+        "on",
+        "at",
+        "of",
+        "to",
+        "for",
+        "is",
+        "are",
+        "his",
+        "her",
+        "their",
+        "this",
+        "that",
+        "who",
+        "has",
+        "have",
+        "wearing",
+        "named",
+    }
+)
+
+
+def characters_dir(project_dir: Path) -> Path:
+    return project_dir / "characters"
+
+
+def character_path(project_dir: Path, name: str) -> Path:
+    return characters_dir(project_dir) / f"{slugify(name)}.yaml"
+
+
+def load_character_file(path: Path) -> dict[str, Any]:
+    with path.open() as f:
+        data = yaml.safe_load(f) or {}
+    if "name" not in data:
+        data["name"] = path.stem.replace("_", " ").title()
+    return data
+
+
+def save_character_file(project_dir: Path, data: dict[str, Any]) -> Path:
+    # Lock-in guard: strip negations / known-character mentions from the description
+    # before it is persisted, regardless of whether it came from the LLM or a manual edit.
+    data = dict(data)
+    if data.get("description"):
+        cleaned = sanitize_visual_text(str(data["description"]))
+        if cleaned:
+            data["description"] = cleaned
+    name = data["name"]
+    path = character_path(project_dir, name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
+    return path
+
+
+def load_project_characters(project_dir: Path) -> dict[str, dict[str, Any]]:
+    chars: dict[str, dict[str, Any]] = {}
+    cdir = characters_dir(project_dir)
+    if not cdir.exists():
+        return chars
+    for path in sorted(cdir.glob("*.yaml")):
+        data = load_character_file(path)
+        chars[data["name"]] = data
+    return chars
+
+
+def load_character_prompt_map(project_dir: Path) -> dict[str, str]:
+    """Name → visual description for image prompts (reads live from characters/*.yaml)."""
+    return {
+        name: character_description(data)
+        for name, data in load_project_characters(project_dir).items()
+    }
+
+
+def character_token(name: str) -> str:
+    """Bracket token for LLM action text, e.g. Hare → [hare]."""
+    return f"[{slugify(name)}]"
+
+
+def character_token_lookup(characters: dict[str, str]) -> dict[str, str]:
+    """Map slugified name → canonical name for token resolution."""
+    return {slugify(name): name for name in characters}
+
+
+def character_description(data: dict[str, Any]) -> str:
+    """Visual description only — style is applied separately in prompt_builder."""
+    if data.get("description"):
+        return str(data["description"]).strip()
+    parts: list[str] = []
+    for key in ("appearance", "notes"):
+        if data.get(key):
+            parts.append(str(data[key]).strip())
+    return ". ".join(parts)
+
+
+def _description_tokens(desc: str) -> set[str]:
+    words = re.findall(r"[a-z0-9]+", desc.lower())
+    return {w for w in words if len(w) > 2 and w not in _STOPWORDS}
+
+
+def description_overlap(a: str, b: str) -> float:
+    ta = _description_tokens(a)
+    tb = _description_tokens(b)
+    if not ta or not tb:
+        return 0.0
+    return len(ta & tb) / len(ta | tb)
+
+
+def validate_character_distinction(chars: dict[str, dict[str, Any]]) -> None:
+    """Raise if two character descriptions are too similar."""
+    cfg = load_config().get("character_planning", {})
+    threshold = float(cfg.get("similarity_threshold", 0.72))
+    names = sorted(chars.keys())
+    for i, name_a in enumerate(names):
+        desc_a = character_description(chars[name_a])
+        if not desc_a:
+            raise RuntimeError(f"Character {name_a!r} has an empty description.")
+        for name_b in names[i + 1 :]:
+            desc_b = character_description(chars[name_b])
+            overlap = description_overlap(desc_a, desc_b)
+            if overlap >= threshold:
+                raise RuntimeError(
+                    f"Characters {name_a!r} and {name_b!r} have overly similar descriptions "
+                    f"(overlap {overlap:.2f} >= {threshold}). Edit characters/*.yaml or "
+                    "regenerate with --force after adding distinguishing visual traits."
+                )
+
+
+def plan_characters_from_script(
+    project_dir: Path,
+    force: bool = False,
+    unload_after: bool = True,
+) -> dict[str, dict[str, Any]]:
+    """LLM reads script.txt and writes one YAML file per character (editable)."""
+    script_path = project_dir / "script.txt"
+    if not script_path.exists():
+        raise FileNotFoundError(f"Missing {script_path}")
+
+    cdir = characters_dir(project_dir)
+    existing = list(cdir.glob("*.yaml")) if cdir.exists() else []
+    if existing and not force:
+        chars = load_project_characters(project_dir)
+        validate_character_distinction(chars)
+        print(f"Skipping plan-characters ({len(chars)} already on disk)", flush=True)
+        return chars
+
+    try:
+        print("Planning characters from script (LLM)...", flush=True)
+        script = script_path.read_text()
+        style = load_project_style(project_dir)
+        chars = _plan_characters_llm(script, style)
+        validate_character_distinction(chars)
+        for data in chars.values():
+            save_character_file(project_dir, data)
+        print(f"Wrote {len(chars)} character sheets → {cdir}", flush=True)
+        return chars
+    finally:
+        if unload_after:
+            LLMClient().unload_models()
+
+
+def _plan_characters_llm(script: str, style: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    cp = character_planning(style)
+    style_name = style.get("name", "custom")
+
+    system = (
+        "Extract all characters from the full narration script and write a VERBOSE reusable "
+        "appearance design sheet for each character. "
+        "When the script is thin on looks, invent a complete distinctive design — never be brief. "
+        "If two characters share a similar role, give each clearly distinguishing visual traits "
+        "(different colors, clothing, age, build, silhouette, accessories). "
+        f"{CHARACTER_FIELD_GUIDE} "
+        f"{CHARACTER_APPEARANCE_RULES} "
+        f"{CHARACTER_ENRICHMENT_RULES} "
+        f"{CHARACTER_CONSISTENCY_RULES} "
+        f"{CHARACTER_RENDERABILITY_RULES} "
+        f"Target art style: {style_name}. Always write maximum-detail rich design sheets. "
+        f"{cp.get('guide', '').strip()} "
+        f"{POSITIVE_ONLY_RULES} "
+        f"{DEFINITIVE_VISUAL_RULES}"
+    )
+    user_payload: dict[str, Any] = {"script": script, "style": style_name}
+    example = cp.get("example", "").strip()
+    if example:
+        user_payload["example_description"] = example
+
+    data = LLMClient().complete_json(system, json.dumps(user_payload, indent=2))
+    result: dict[str, dict[str, Any]] = {}
+    for raw in data.get("characters", []):
+        name = raw.get("name", "").strip()
+        if not name:
+            continue
+        desc = raw.get("description", "").strip()
+        if not desc and raw.get("appearance"):
+            desc = str(raw["appearance"]).strip()
+        if not desc:
+            raise RuntimeError(f"LLM returned character {name!r} without a description.")
+        desc = sanitize_visual_text(desc) or desc
+        result[name] = {"name": name, "description": desc}
+    if not result:
+        raise RuntimeError("LLM character planning produced zero characters.")
+    return result
+
+
+def characters_in_text(text: str, known: dict[str, dict[str, Any]]) -> list[str]:
+    found: list[str] = []
+    lower = text.lower()
+    for name in known:
+        if name.lower() in lower or name.split()[0].lower() in lower:
+            found.append(name)
+    return found

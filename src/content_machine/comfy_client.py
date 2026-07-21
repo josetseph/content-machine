@@ -1,0 +1,282 @@
+from __future__ import annotations
+
+import copy
+import json
+import shutil
+import time
+import uuid
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from content_machine.config import load_config, resolve_path
+from content_machine.llm_instructions import DEFAULT_NEGATIVE_PROMPT
+from content_machine.models import BenchmarkEntry, ImageJob
+from content_machine.project_log import log_image_job
+
+# ComfyUI INT seed bounds (rgthree Seed node / KSampler).
+COMFYUI_MAX_SEED = 2**50
+
+
+def clamp_comfy_seed(seed: int) -> int:
+    """Map any integer seed into ComfyUI's accepted range."""
+    mod = COMFYUI_MAX_SEED
+    return int(seed) % mod
+
+# Node IDs match comfy-ui/Final.json — update when the graph changes, or override via
+# comfyui.workflow_patch in config/default.yaml.
+DEFAULT_WORKFLOW_PATCH = {
+    "prompt": ("20", "text"),
+    "seed": ("54", "seed"),
+    "prefix": ("151", "filename_prefix"),
+    "negative": ("153", "text"),
+    "width": ("167", "width"),
+    "height": ("167", "height"),
+}
+
+
+class ComfyClient:
+    def __init__(self) -> None:
+        cfg = load_config()["comfyui"]
+        self.base_url = f"http://{cfg['host']}:{cfg['port']}"
+        self.output_dir = Path(cfg["output_dir"])
+        self.input_dir = Path(cfg["input_dir"])
+        self.cfg = cfg
+
+    def _patch_spec(self) -> dict[str, Any]:
+        overrides = self.cfg.get("workflow_patch") or {}
+        return {**DEFAULT_WORKFLOW_PATCH, **overrides}
+
+    def _workflow_path(self) -> Path:
+        raw = self.cfg.get("workflow")
+        if not raw:
+            raise RuntimeError(
+                "Set comfyui.workflow to comfy-ui/Final.json."
+            )
+        return resolve_path(raw)
+
+    def _load_workflow(self) -> dict[str, Any]:
+        path = self._workflow_path()
+        if not path.exists():
+            raise FileNotFoundError(f"ComfyUI workflow not found: {path}")
+        return json.loads(path.read_text())
+
+    def _require_node(self, wf: dict, node: str, field: str) -> None:
+        if node not in wf:
+            raise RuntimeError(
+                f"ComfyUI workflow missing required node {node!r}. "
+                f"Update workflow_patch in config or edit comfy-ui/Final.json."
+            )
+        inputs = wf[node].get("inputs")
+        if not isinstance(inputs, dict) or field not in inputs:
+            raise RuntimeError(
+                f"ComfyUI node {node!r} missing required input field {field!r}."
+            )
+
+    def _set_input(self, wf: dict, node: str, field: str, value: Any) -> None:
+        self._require_node(wf, node, field)
+        wf[node]["inputs"][field] = value
+
+    def _patch(self, workflow: dict, job: ImageJob) -> dict[str, Any]:
+        if job.reference_image:
+            raise ValueError(
+                "reference_image is not supported. All images use comfy-ui/Final.json txt2img only."
+            )
+
+        wf = copy.deepcopy(workflow)
+        patch = self._patch_spec()
+
+        p_node, p_field = patch["prompt"]
+        self._set_input(wf, p_node, p_field, job.prompt)
+
+        # Seed is intentionally left to the workflow (comfy-ui/Final.json) so a
+        # single project stays consistent. Only override when a job explicitly
+        # carries one (e.g. regenerate-image --seed).
+        if job.seed is not None and "seed" in patch:
+            s_node, s_field = patch["seed"]
+            self._set_input(wf, s_node, s_field, clamp_comfy_seed(job.seed))
+
+        f_node, f_field = patch["prefix"]
+        self._set_input(wf, f_node, f_field, job.filename)
+
+        draft = patch.get("prefix_draft")
+        if draft:
+            d_node, d_field = draft
+            self._set_input(wf, d_node, d_field, f"{job.filename}_draft")
+
+        if "negative" in patch:
+            n_node, n_field = patch["negative"]
+            self._set_input(
+                wf, n_node, n_field, job.negative_prompt or DEFAULT_NEGATIVE_PROMPT
+            )
+
+        if job.width and "width" in patch:
+            w_node, w_field = patch["width"]
+            self._set_input(wf, w_node, w_field, job.width)
+        if job.height and "height" in patch:
+            h_node, h_field = patch["height"]
+            self._set_input(wf, h_node, h_field, job.height)
+
+        return wf
+
+    def queue_prompt(self, workflow: dict[str, Any]) -> str:
+        client_id = str(uuid.uuid4())
+        payload = {"prompt": workflow, "client_id": client_id}
+        with httpx.Client(timeout=30.0) as client:
+            resp = client.post(f"{self.base_url}/prompt", json=payload)
+            if resp.is_error:
+                detail = resp.text.strip()
+                raise RuntimeError(
+                    f"ComfyUI rejected prompt ({resp.status_code}): {detail or resp.reason_phrase}"
+                )
+            return resp.json()["prompt_id"]
+
+    def wait_for_prompt(self, prompt_id: str, timeout: float = 7200.0) -> None:
+        start = time.time()
+        last_heartbeat = start
+        with httpx.Client(timeout=30.0) as client:
+            while time.time() - start < timeout:
+                resp = client.get(f"{self.base_url}/history/{prompt_id}")
+                resp.raise_for_status()
+                history = resp.json()
+                if prompt_id in history:
+                    status = history[prompt_id].get("status", {})
+                    if status.get("completed"):
+                        if status.get("status_str") == "error":
+                            raise RuntimeError(f"ComfyUI prompt failed: {history[prompt_id]}")
+                        return
+                now = time.time()
+                if now - last_heartbeat >= 60.0:
+                    print(
+                        f"  …still waiting on ComfyUI ({int(now - start)}s)",
+                        flush=True,
+                    )
+                    last_heartbeat = now
+                time.sleep(2.0)
+        raise TimeoutError(f"ComfyUI prompt {prompt_id} timed out")
+
+    def find_output_image(self, prefix: str) -> Path | None:
+        matches = sorted(self.output_dir.glob(f"{prefix}_*.png"))
+        if not matches:
+            matches = sorted(self.output_dir.glob(f"{prefix}*.png"))
+        return matches[-1] if matches else None
+
+    def generate_image(
+        self,
+        job: ImageJob,
+        dest: Path,
+        force: bool = False,
+        project_dir: Path | None = None,
+    ) -> tuple[Path, float]:
+        del project_dir
+        if dest.exists() and not force:
+            log_image_job(
+                filename=job.filename,
+                prompt=job.prompt,
+                negative_prompt=job.negative_prompt,
+                seed=job.seed,
+                dest=str(dest),
+                skipped=True,
+                scene_id=job.scene_id,
+                beat_id=job.beat_id,
+            )
+            return dest, 0.0
+
+        workflow = self._load_workflow()
+        patched = self._patch(workflow, job)
+        start = time.time()
+        try:
+            prompt_id = self.queue_prompt(patched)
+            self.wait_for_prompt(prompt_id)
+            elapsed = time.time() - start
+
+            src = self.find_output_image(job.filename)
+            if src is None:
+                raise FileNotFoundError(f"No output image for prefix {job.filename}")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest)
+            log_image_job(
+                filename=job.filename,
+                prompt=job.prompt,
+                negative_prompt=job.negative_prompt,
+                seed=job.seed,
+                dest=str(dest),
+                source=str(src),
+                elapsed_sec=elapsed,
+                scene_id=job.scene_id,
+                beat_id=job.beat_id,
+            )
+            return dest, elapsed
+        except Exception as exc:
+            log_image_job(
+                filename=job.filename,
+                prompt=job.prompt,
+                negative_prompt=job.negative_prompt,
+                seed=job.seed,
+                dest=str(dest),
+                error=f"{type(exc).__name__}: {exc}",
+                scene_id=job.scene_id,
+                beat_id=job.beat_id,
+            )
+            raise
+
+    def generate_images_batch(
+        self,
+        jobs: list[ImageJob],
+        images_dir: Path,
+        force: bool = False,
+        benchmark: list[BenchmarkEntry] | None = None,
+        project_dir: Path | None = None,
+    ) -> list[Path]:
+        """Generate images sequentially — never queue multiple prompts in ComfyUI."""
+        paths: list[Path] = []
+        total = len(jobs)
+        to_render = sum(
+            1
+            for job in jobs
+            if force or not (images_dir / f"{job.filename}.png").exists()
+        )
+        print(
+            f"Image generation: {to_render} to render, "
+            f"{total - to_render} skipped (already exist), {total} total",
+            flush=True,
+        )
+
+        for i, job in enumerate(jobs, start=1):
+            dest = images_dir / f"{job.filename}.png"
+            skip = dest.exists() and not force
+            label = job.filename
+            if job.beat_id is not None:
+                label = f"{job.filename} (beat #{job.beat_id})"
+            if skip:
+                print(f"[{i}/{total}] skip {label}", flush=True)
+            else:
+                print(f"[{i}/{total}] generating {label}...", flush=True)
+            path, elapsed = self.generate_image(
+                job, dest, force=force, project_dir=project_dir
+            )
+            if not skip:
+                print(f"[{i}/{total}] done {label} ({elapsed:.1f}s)", flush=True)
+            paths.append(path)
+            if benchmark is not None:
+                entry = BenchmarkEntry(
+                    scene_id=job.scene_id,
+                    motion_mode="",
+                    image_sec=elapsed if not job.suffix else None,
+                )
+                if job.suffix == "_a":
+                    entry.image_a_sec = elapsed
+                elif job.suffix == "_b":
+                    entry.image_b_sec = elapsed
+                benchmark.append(entry)
+        print(f"Image generation complete ({total} images).", flush=True)
+        return paths
+
+    def health_check(self) -> bool:
+        try:
+            with httpx.Client(timeout=5.0) as client:
+                resp = client.get(f"{self.base_url}/system_stats")
+                return resp.status_code == 200
+        except Exception:
+            return False

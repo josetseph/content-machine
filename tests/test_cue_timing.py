@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+from content_machine.cue_timing import (
+    build_display_windows,
+    find_cue_word_index,
+    resolve_cues,
+    split_long_holds,
+)
+from content_machine.models import ScriptWordTiming
+
+
+def _words(pairs: list[tuple[str, float, float]], sentence_id: int = 0) -> list[ScriptWordTiming]:
+    out: list[ScriptWordTiming] = []
+    for i, (w, start, end) in enumerate(pairs):
+        out.append(
+            ScriptWordTiming(
+                index=i,
+                word=w.lower(),
+                surface=w,
+                start=start,
+                end=end,
+                sentence_id=sentence_id,
+            )
+        )
+    return out
+
+
+def test_find_cue_matches_contiguous_phrase():
+    words = _words(
+        [
+            ("Once", 0.0, 0.2),
+            ("upon", 0.2, 0.4),
+            ("a", 0.4, 0.5),
+            ("time", 0.5, 0.8),
+            ("the", 1.0, 1.1),
+            ("Fox", 1.1, 1.4),
+            ("arrived", 1.4, 1.8),
+        ]
+    )
+    assert find_cue_word_index(words, "the Fox") == 4
+    assert words[find_cue_word_index(words, "the Fox")].start == 1.0
+
+
+def test_resolve_cues_are_monotonic():
+    words = _words(
+        [
+            ("Hello", 0.0, 0.3),
+            ("world", 0.3, 0.6),
+            ("said", 1.0, 1.2),
+            ("the", 1.2, 1.3),
+            ("Fox", 1.3, 1.6),
+            ("later", 2.0, 2.3),
+        ]
+    )
+    resolved = resolve_cues(["Hello world", "the Fox"], words)
+    assert resolved[0].start == 0.0
+    assert resolved[1].start == 1.2
+    assert resolved[1].word_index > resolved[0].word_index
+
+
+def test_display_windows_cover_audio_from_zero():
+    words = _words(
+        [
+            ("A", 0.5, 0.7),
+            ("B", 2.0, 2.2),
+            ("C", 4.0, 4.2),
+        ]
+    )
+    resolved = resolve_cues(["A", "B", "C"], words)
+    windows = build_display_windows(resolved, audio_duration=5.0, lead_with_first=True)
+    assert windows[0] == (0.0, 2.0)
+    assert windows[1][0] == 2.0
+    assert windows[-1][1] == 5.0
+
+
+def test_split_long_holds_inserts_mid_cue():
+    # One long span ~12s with many words → should insert a mid cue.
+    pairs = [(f"w{i}", float(i), float(i) + 0.9) for i in range(12)]
+    words = _words(pairs)
+    cues = split_long_holds(
+        ["w0"],
+        words,
+        audio_duration=12.0,
+        max_hold_sec=7.0,
+    )
+    assert len(cues) >= 2

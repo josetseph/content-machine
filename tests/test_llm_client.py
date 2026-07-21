@@ -1,0 +1,264 @@
+from unittest.mock import MagicMock
+from pathlib import Path
+
+import pytest
+
+from content_machine.llm_client import (
+    LLMClient,
+    _assistant_text,
+    lm_studio_server_base,
+    resolve_gguf_path,
+    strip_thinking,
+    unload_llm_models,
+)
+from content_machine.project_log import log_llm_call, project_logging
+
+
+def test_lm_studio_server_base_strips_v1_suffix():
+    assert lm_studio_server_base("http://127.0.0.1:1234/v1") == "http://127.0.0.1:1234"
+    assert lm_studio_server_base("http://127.0.0.1:1234/v1/") == "http://127.0.0.1:1234"
+
+
+def test_resolve_gguf_path_file(tmp_path: Path):
+    gguf = tmp_path / "model-Q4_0.gguf"
+    gguf.write_bytes(b"gguf")
+    assert resolve_gguf_path(gguf) == gguf
+
+
+def test_resolve_gguf_path_directory_prefers_q4(tmp_path: Path):
+    (tmp_path / "mmproj-foo.gguf").write_bytes(b"mm")
+    (tmp_path / "model-Q8_0.gguf").write_bytes(b"q8")
+    q4 = tmp_path / "model-Q4_0.gguf"
+    q4.write_bytes(b"q4")
+    assert resolve_gguf_path(tmp_path) == q4
+
+
+def test_strip_thinking_removes_gemma_channel():
+    from content_machine.llm_client import extract_thinking, strip_thinking
+
+    raw = "<|channel>thought\nlong reasoning\n<channel|>{\"ok\": true}"
+    assert strip_thinking(raw) == '{"ok": true}'
+    thinking, answer = extract_thinking(raw)
+    assert "long reasoning" in thinking
+    assert answer == '{"ok": true}'
+
+
+def test_log_llm_call_includes_thinking_and_raw(tmp_path):
+    project = tmp_path / "proj"
+    project.mkdir()
+    with project_logging(project, "plan-frames"):
+        log_llm_call(
+            system="sys",
+            user="user",
+            response={"ok": True},
+            model="gemma",
+            provider="llama_cpp",
+            raw_response="<|channel>thought\nhmm\n<channel|>{\"ok\": true}",
+            thinking="hmm",
+            answer='{"ok": true}',
+            elapsed_sec=1.2,
+            attempt=1,
+            max_tokens=18432,
+            n_ctx=32768,
+            enable_thinking=True,
+        )
+    text = (project / "logs" / "pipeline.log").read_text(encoding="utf-8")
+    assert "thinking" in text
+    assert "hmm" in text
+    assert "raw_response" in text
+    assert "llama_cpp" in text
+
+
+def test_unload_models_posts_native_unload(monkeypatch):
+    client = LLMClient.__new__(LLMClient)
+    client.provider = "lmstudio"
+    client.model = "google/gemma-4-12b-qat"
+    client._server_base = "http://127.0.0.1:1234"
+    client.unload_after_use = True
+
+    posted: list[dict] = []
+
+    class FakeResponse:
+        def raise_for_status(self) -> None:
+            return None
+
+    class FakeHttpClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, json=None):
+            posted.append({"url": url, "json": json})
+            return FakeResponse()
+
+        def get(self, url):
+            return FakeResponse()
+
+    monkeypatch.setattr("content_machine.llm_client.httpx.Client", FakeHttpClient)
+    monkeypatch.setattr(client, "_resolve_instance_id", lambda: "google/gemma-4-12b-qat")
+
+    client.unload_models()
+
+    assert posted == [
+        {
+            "url": "http://127.0.0.1:1234/api/v1/models/unload",
+            "json": {"instance_id": "google/gemma-4-12b-qat"},
+        }
+    ]
+
+
+def test_unload_models_skipped_when_disabled(monkeypatch):
+    client = LLMClient.__new__(LLMClient)
+    client.provider = "llama_cpp"
+    client.unload_after_use = False
+
+    def fail_unload():
+        raise AssertionError("should not unload when unload_after_use is false")
+
+    monkeypatch.setattr("content_machine.llm_client._unload_llama", fail_unload)
+    client.unload_models()
+
+
+def test_assistant_text_falls_back_to_reasoning_content():
+    msg = MagicMock()
+    msg.content = ""
+    msg.reasoning_content = "The user wants OK."
+    assert _assistant_text(msg) == "The user wants OK."
+
+
+def test_require_configured_model_accepts_probe(monkeypatch):
+    from content_machine.llm_client import ChatResult
+
+    client = LLMClient.__new__(LLMClient)
+    client.provider = "lmstudio"
+    client.model = "google/gemma-4-12b-qat"
+    client.log_stream = False
+    monkeypatch.setattr(client, "health_check", lambda: True)
+    monkeypatch.setattr(client, "list_model_ids", lambda: ["google/gemma-4-12b-qat"])
+    monkeypatch.setattr(
+        client,
+        "_chat",
+        lambda messages, temperature=None: ChatResult(raw="OK", thinking="", answer="OK"),
+    )
+    client.require_configured_model()
+
+
+def test_require_configured_model_retries_empty_probe(monkeypatch):
+    from content_machine.llm_client import ChatResult
+
+    client = LLMClient.__new__(LLMClient)
+    client.provider = "lmstudio"
+    client.model = "google/gemma-4-12b-qat"
+    client.log_stream = False
+    calls = {"n": 0}
+
+    def chat(messages, temperature=None):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return ChatResult(raw="", thinking="", answer="")
+        return ChatResult(raw="OK", thinking="", answer="OK")
+
+    monkeypatch.setattr(client, "health_check", lambda: True)
+    monkeypatch.setattr(client, "list_model_ids", lambda: ["google/gemma-4-12b-qat"])
+    monkeypatch.setattr(client, "_chat", chat)
+    client.require_configured_model()
+    assert calls["n"] == 2
+
+
+def test_require_configured_model_fails_after_probe_retries_exhausted(monkeypatch):
+    from content_machine.llm_client import ChatResult
+
+    client = LLMClient.__new__(LLMClient)
+    client.provider = "lmstudio"
+    client.model = "google/gemma-4-12b-qat"
+    client.log_stream = False
+    monkeypatch.setattr(client, "health_check", lambda: True)
+    monkeypatch.setattr(client, "list_model_ids", lambda: ["google/gemma-4-12b-qat"])
+    monkeypatch.setattr(
+        client,
+        "_chat",
+        lambda messages, temperature=None: ChatResult(raw="", thinking="", answer=""),
+    )
+
+    with pytest.raises(RuntimeError, match="empty response"):
+        client.require_configured_model()
+
+
+def test_require_configured_model_raises_when_model_missing(monkeypatch):
+    client = LLMClient.__new__(LLMClient)
+    client.provider = "lmstudio"
+    client.model = "google/gemma-4-12b-qat"
+    monkeypatch.setattr(client, "health_check", lambda: True)
+    monkeypatch.setattr(client, "list_model_ids", lambda: ["other/model"])
+
+    with pytest.raises(RuntimeError, match="not loaded"):
+        client.require_configured_model()
+
+
+def test_unload_llm_models_delegates(monkeypatch):
+    called: list[bool] = []
+
+    class FakeClient:
+        def unload_models(self) -> None:
+            called.append(True)
+
+    monkeypatch.setattr("content_machine.llm_client.LLMClient", lambda: FakeClient())
+    unload_llm_models()
+    assert called == [True]
+
+
+def test_complete_json_rejects_empty_response(monkeypatch):
+    from content_machine.llm_client import ChatResult
+
+    client = LLMClient.__new__(LLMClient)
+    client.provider = "llama_cpp"
+    client.model = "local"
+    client.temperature = 0.0
+    client.max_tokens = 128
+    client.log_stream = False
+    client.enable_thinking = True
+    client.cfg = {"model_path": "/tmp/x.gguf", "n_ctx": 2048}
+    monkeypatch.setattr(client, "require_configured_model", lambda: None)
+    monkeypatch.setattr(
+        client,
+        "_chat",
+        lambda messages, temperature=None: ChatResult(raw="", thinking="", answer=""),
+    )
+    monkeypatch.setattr("content_machine.llm_client.log_llm_call", lambda **kw: None)
+
+    with pytest.raises(RuntimeError, match="empty response"):
+        client.complete_json("sys", "user", retries=0)
+
+
+def test_complete_json_parses_after_thinking_strip(monkeypatch):
+    from content_machine.llm_client import ChatResult
+
+    client = LLMClient.__new__(LLMClient)
+    client.provider = "llama_cpp"
+    client.model = "local"
+    client.temperature = 0.0
+    client.max_tokens = 128
+    client.log_stream = False
+    client.enable_thinking = True
+    client.cfg = {"model_path": "/tmp/x.gguf", "n_ctx": 2048}
+    monkeypatch.setattr(client, "require_configured_model", lambda: None)
+    monkeypatch.setattr(
+        client,
+        "_chat",
+        lambda messages, temperature=None: ChatResult(
+            raw='<|channel>thought\nhmm\n<channel|>{"a": 1}',
+            thinking="hmm",
+            answer='{"a": 1}',
+        ),
+    )
+    monkeypatch.setattr("content_machine.llm_client.log_llm_call", lambda **kw: None)
+    monkeypatch.setattr(client, "_model_label", lambda: "x.gguf")
+
+    assert client.complete_json("sys", "user", retries=0) == {"a": 1}
+
+

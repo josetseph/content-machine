@@ -1,0 +1,73 @@
+comfyui:
+  host: 127.0.0.1
+  port: 8188
+  # Single workflow — model/LoRA/sampler live in the graph, not in code.
+  workflow: comfy-ui/Final.json
+  output_dir: /Volumes/NAS/Projects/ComfyUI/output
+  input_dir: /Users/josetseph/ComfyUI-Shared/input
+
+whisper:
+  # Shared models root on NAS (faster-whisper downloads CT2 bundles here when needed).
+  models_root: /Volumes/NAS/Projects/models
+  # CTranslate2 bundle on NAS (must contain model.bin). Do not point at HF safetensors folders.
+  model_path: /Volumes/NAS/Projects/models/faster-whisper-large-v3
+  # CT2 id; used only when model_path is unset/invalid.
+  model_id: Systran/faster-whisper-large-v3
+  device: auto
+  compute_type: int8
+  word_timestamps: true
+
+alignment:
+  method: whisper_sequence
+  sentence_gap_threshold: 1.0
+  words_per_minute: 150
+
+scene_planner:
+  max_scenes_per_minute: 12
+  # Soft cap: after cue resolve, auto-insert mid-cues so no still holds longer than this.
+  max_hold_sec: 7.0
+
+character_planning:
+  similarity_threshold: 0.72
+
+llm:
+  # In-process GGUF via llama-cpp-python (no LM Studio). Set provider: lmstudio to use the API.
+  provider: llama_cpp
+  model_path: /Volumes/NAS/Projects/models/gemma-4-12B-it-QAT-GGUF
+  # Total context = prompt + generation. Must be > max_tokens + prompt_reserve_tokens.
+  # Do NOT set this to the model's 262k max — that is what made LM Studio demand ~50GB.
+  # ~32k is enough for ~18k thinking/output plus a several-k planning prompt.
+  n_ctx: 32768
+  # Reserved for the system+user prompt so generation cannot steal the whole window.
+  prompt_reserve_tokens: 8192
+  n_gpu_layers: -1
+  # Thinking/reasoning is ON — Gemma 4 reasons before JSON. strip_thinking() peels the
+  # thought channel off before parsing so we still get clean JSON.
+  enable_thinking: true
+  # Generation budget (thinking + answer). Truncation mid-thought → empty/invalid JSON.
+  max_tokens: 18432
+  temperature: 0.3
+  # Live-print thinking/tokens to the terminal (LM Studio–style). Also always written to
+  # projects/<name>/logs/pipeline.jsonl + pipeline.log + sessions/*.log
+  log_stream: true
+  unload_after_use: true
+  # LM Studio fallback (only used when provider: lmstudio):
+  base_url: http://localhost:1234/v1
+  model: google/gemma-4-12b-qat
+  timeout_sec: null
+
+thumbnail:
+  width: 1280
+  height: 720
+
+video:
+  motion_mode: scene
+  resolution: 1920x1080
+  fps: 24
+
+benchmark:
+  enabled: true
+  output: benchmark_results.json
+  default_scenes: 5
+  default_motion_modes:
+    - scene

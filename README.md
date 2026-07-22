@@ -1,6 +1,6 @@
 # content-machine
 
-End-to-end YouTube video pipeline: self-recorded narration → cue-timed scenes → ComfyUI stills → MP4 + title / description / thumbnail.
+End-to-end YouTube video pipeline: script + voice brief → TTS narration → cue-timed scenes → ComfyUI stills → MP4 + title / description / thumbnail.
 
 ## Setup
 
@@ -8,16 +8,26 @@ End-to-end YouTube video pipeline: self-recorded narration → cue-timed scenes 
 cd content-machine
 python -m venv .venv
 source .venv/bin/activate
-pip install -e .
+pip install -e '.[tts]'
 ```
 
 Requires:
-- ComfyUI at `http://127.0.0.1:8188` with **`comfy-ui/Final.json`**
+- ComfyUI at `http://127.0.0.1:8188` with **`comfy-ui/Final.json`** (images)
+- Qwen3-TTS VoiceDesign on disk (`tts.model_path` in `config/default.yaml`)
+  - Optional sibling `Qwen3-TTS-12Hz-1.7B-Base` enables design→clone for more stable long narration
 - Local GGUF LLM via **llama-cpp-python** (default: `/Volumes/NAS/Projects/models/gemma-4-12B-it-QAT-GGUF`)
   - On Apple Silicon: `CMAKE_ARGS="-DGGML_METAL=on" pip install llama-cpp-python`
   - Optional: `llm.provider: lmstudio` in `config/default.yaml`
 - Whisper (faster-whisper); CT2 model on NAS (`config/default.yaml` → `whisper.model_path`)
-- `ffmpeg` on PATH
+- `ffmpeg` on PATH (encodes TTS wav → `audio.mp3`)
+
+### How to start ComfyUI
+
+```bash
+/Users/josetseph/Projects/ComfyUI/.venv/bin/python3 main.py --enable-manager --use-pytorch-cross-attention \
+  --input-directory /Volumes/NAS/Projects/ComfyUI/input \
+  --output-directory /Volumes/NAS/Projects/ComfyUI/output
+```
 
 ---
 
@@ -27,12 +37,13 @@ Requires:
 PROJECT=projects/my-video
 mkdir -p "$PROJECT"
 # Required inputs:
-#   $PROJECT/script.txt        — narration text you will / did record
-#   $PROJECT/audio.m4a         — (or .ogg / .wav / .mp3) matching the script
-#   $PROJECT/style_brief.txt   — short art direction (1–3 sentences)
+#   $PROJECT/script.txt         — narration text
+#   $PROJECT/style_brief.txt    — short art direction (1–3 sentences)
+#   $PROJECT/voice_brief.txt    — short voice direction (1–3 sentences)
+# Optional: drop a recorded audio.* instead of running generate-voice
 ```
 
-Optional before recording:
+Preview script length before TTS / recording:
 
 ```bash
 content-machine preview-duration "$PROJECT"
@@ -57,7 +68,23 @@ content-machine plan-style "$PROJECT"
 
 Edit `style.yaml` by hand after this if you want to lock the look before characters/scenes.
 
-### 2. Align — `align`
+### 2. Voice — `plan-voice` + `generate-voice`
+
+Expands `voice_brief.txt` → `voice.yaml` (`instruct` for Qwen3-TTS VoiceDesign + pinned seed), then synthesizes `audio.mp3` from `script.txt` via **direct `qwen-tts`** (no ComfyUI).
+
+`instruct` follows the [Qwen3 Voice Design recipe](https://voicecreator.pro/blog/voice-prompting-guide) (WHO + HOW + WHERE / seven dimensions). See [`voice_guide_prompt.md`](voice_guide_prompt.md).
+
+```bash
+content-machine plan-voice "$PROJECT"
+# redo: content-machine plan-voice "$PROJECT" --force
+
+content-machine generate-voice "$PROJECT"
+# redo: content-machine generate-voice "$PROJECT" --force --seed 12345
+```
+
+Skips generation if any `audio.*` already exists unless `--force`. Recorded narration still works if you place `audio.m4a` / `.wav` / `.ogg` / `.mp3` yourself and skip `generate-voice`.
+
+### 3. Align — `align`
 
 Whisper-transcribes audio and maps the **script** onto word-level timestamps → `whisper_raw.json` + `aligned_timing.json`.
 
@@ -69,7 +96,7 @@ content-machine align "$PROJECT"
 
 Cue-based scene planning **requires** word timings. Re-run align after changing `script.txt` or audio.
 
-### 3. Characters — `plan-characters`
+### 4. Characters — `plan-characters`
 
 LLM drafts `characters/*.yaml` (name + visual description only).
 
@@ -80,7 +107,7 @@ content-machine plan-characters "$PROJECT"
 
 **Edit the YAMLs now** — appearance is locked into every later prompt via `[token]` expansion.
 
-### 4. Scenes — `plan-scenes`
+### 5. Scenes — `plan-scenes`
 
 LLM picks ordered **display cues** (exact phrases from the script). Code resolves each cue against Whisper words → absolute `start`/`end`. Long holds (> `max_hold_sec`, default 7s) get an auto mid-cue. Writes `scene_manifest.json` with full Z-Image 6-part prompts.
 
@@ -97,7 +124,7 @@ content-machine list-scenes "$PROJECT"
 content-machine show-prompt "$PROJECT" '#3'
 ```
 
-### 5. Images — `generate-images`
+### 6. Images — `generate-images`
 
 One ComfyUI still per scene → `images/scene_000.png` … + `image_manifests/scene.json`.
 
@@ -107,7 +134,7 @@ content-machine generate-images "$PROJECT"
 # regenerate everything: content-machine generate-images "$PROJECT" --force
 ```
 
-### 6. Assemble — `assemble`
+### 7. Assemble — `assemble`
 
 Absolute-timeline holds (first still from t=0, last still through end of audio) + full audio mux → `output.mp4`.
 
@@ -117,7 +144,7 @@ content-machine assemble "$PROJECT"
 
 No `--force` needed; always rebuilds clips from current manifests/images.
 
-### 7. Publish pack — title / description / thumbnail
+### 8. Publish pack — title / description / thumbnail
 
 ```bash
 content-machine plan-title "$PROJECT"
@@ -143,7 +170,7 @@ content-machine run "$PROJECT"
 # content-machine run "$PROJECT" --force
 ```
 
-Runs: align → style → characters → scenes → images → assemble → title → description → thumbnail.
+Runs: style → voice → TTS → align → characters → scenes → images → assemble → title → description → thumbnail.
 
 ---
 
@@ -170,8 +197,9 @@ Selectors: `scene_008`, `#9`, or `9` (see `list-scenes`).
 | You changed… | Re-run |
 |--------------|--------|
 | `style_brief.txt` / want new look | `plan-style --force` → usually `plan-characters --force` → `plan-scenes --force` → `generate-images --force` → `assemble` |
+| `voice_brief.txt` / want new narrator | `plan-voice --force` → `generate-voice --force` → `align --force` → `plan-scenes --force` → images → assemble |
 | `characters/*.yaml` only | `plan-scenes --force` (prompts pick up new sheets) → `generate-images --force` → `assemble` |
-| `script.txt` or audio | `align --force` → `plan-scenes --force` → images → assemble |
+| `script.txt` | `generate-voice --force` → `align --force` → `plan-scenes --force` → images → assemble |
 | Cue timing / scene count only | `plan-scenes --force` → images (or only missing) → `assemble` |
 | One ugly still | `regenerate-scene-prompt … --note "…" --generate` → `assemble` |
 | Title / description / thumb copy | `plan-title --force` / `plan-description --force` / `plan-thumbnail --force` |
@@ -186,7 +214,9 @@ Stages that already have outputs are skipped unless you pass `--force` (assemble
 ```
 projects/my-video/
   script.txt
-  audio.m4a                 # or .ogg / .wav / .mp3
+  voice_brief.txt
+  voice.yaml                # instruct + language + seed (plan-voice)
+  audio.mp3                 # TTS (generate-voice) or your recording
   style_brief.txt
   style.yaml
   characters/*.yaml
@@ -232,6 +262,7 @@ scene_planner:
 - Scene Subject uses `[hare]`-style tokens → expanded to `Name (description)`.
 - Character A/B labeled blocks keep appearance+pose grouped (reduces trait bleed).
 - All stills use **`comfy-ui/Final.json`** (model/LoRA/sampler live in the graph). Code injects positive, negative, seed, filename (and optional width/height from `style.yaml` → `generation`).
+- Narration TTS uses **direct `qwen-tts`** (`tts.model_path`). VoiceDesign for synthesis; if Base weights are present, design→clone keeps the narrator consistent across chunks.
 
 ---
 

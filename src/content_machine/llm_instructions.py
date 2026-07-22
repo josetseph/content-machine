@@ -291,6 +291,39 @@ TITLE_PLANNING_RULES = (
     "- Do not use clickbait that contradicts the script."
 )
 
+VOICE_PLANNING_RULES = (
+    "You are a voice director expanding a SHORT voice brief into a reusable Qwen3-TTS "
+    "VoiceDesign `instruct` string (ComfyUI Qwen3VoiceDesign).\n"
+    "Return JSON only:\n"
+    "{\n"
+    '  "name": "short_slug",\n'
+    '  "instruct": "voice-design instruction for Qwen3 TTS",\n'
+    '  "language": "English"\n'
+    "}\n"
+    "Follow the Qwen3 Voice Design recipe — WHO + HOW + WHERE:\n"
+    "- Who: gender (or neutral) + age band (child / teenager / young adult / middle-aged / elderly).\n"
+    "- How: pitch, pace, emotion, and 1–3 texture characteristics "
+    "(e.g. raspy, breathy, gravelly, crisp, mellow, rich).\n"
+    "- Where: use case — default to YouTube / illustrated-short / audiobook-style narration "
+    "unless the brief clearly asks for something else.\n"
+    "Seven dimensions to draw from (cover most of them): Gender, Age, Pitch, Pace, Emotion, "
+    "Characteristics, Use case.\n"
+    "instruct format:\n"
+    "- Prefer ONE flowing sentence or 1–3 short sentences (specific, not exhaustive).\n"
+    "- OR a structured key-value line when the brief is dense, e.g. "
+    "'Gender: male. Age: mid-forties. Pitch: deep, low. Pace: steady, measured. "
+    "Emotion: calm, warm. Characteristics: rich, mellow. Use case: YouTube narration.'\n"
+    "- Definitive facts only — no hedging (might, possibly, optional).\n"
+    "- Do NOT name celebrities, branded voices, or 'sound like X'.\n"
+    "- Do NOT paste the narration script into instruct.\n"
+    "- Do NOT write vague prompts ('a nice voice', bare 'male', keyword dumps).\n"
+    "- language defaults to English unless the brief clearly requires another.\n"
+    "Good prose example: "
+    "'A warm middle-aged male narrator, medium-low pitch, moderate deliberate pace, "
+    "calm and reassuring, rich and mellow, suitable for YouTube illustrated-story narration.'\n"
+    "Bad → fix: 'nice calm voice' → add gender, age, pitch, pace, texture, use case."
+)
+
 DESCRIPTION_PLANNING_RULES = (
     "You are a YouTube description writer for a narrated illustrated short.\n"
     "Return JSON only:\n"
@@ -360,3 +393,16 @@ def load_prompt_guidelines() -> str:
 
 def prompt_guidelines_path() -> Path:
     return repo_root() / "prompt_guidelines.md"
+
+
+@lru_cache(maxsize=1)
+def load_voice_guide() -> str:
+    """Qwen3-TTS Voice Design guide from repo root (plan-voice / tooling)."""
+    path = repo_root() / "voice_guide_prompt.md"
+    if not path.exists():
+        return VOICE_PLANNING_RULES
+    return path.read_text(encoding="utf-8")
+
+
+def voice_guide_path() -> Path:
+    return repo_root() / "voice_guide_prompt.md"

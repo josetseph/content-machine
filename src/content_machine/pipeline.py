@@ -10,6 +10,9 @@ from content_machine.config import default_motion_mode, load_config, repo_root
 from content_machine.llm_client import unload_llm_models
 from content_machine.models import AlignedTiming, BenchmarkEntry, ImageJob, WhisperRaw
 from content_machine.style_planner import ensure_project_style
+from content_machine.voice_planner import ensure_project_voice
+from content_machine.project_voice import load_project_voice, voice_brief_path
+from content_machine.voice_client import QwenTtsClient
 from content_machine.prompt_builder import (
     MOTION_MODE,
     build_image_jobs,
@@ -153,6 +156,76 @@ def regenerate_image(
     return path
 
 
+def existing_audio(project_dir: Path) -> Path | None:
+    """Return an existing project audio file, if any."""
+    for name in ("audio.mp3", "audio.wav", "audio.ogg", "audio.m4a"):
+        path = project_dir / name
+        if path.exists():
+            return path
+    return None
+
+
+def generate_voice_for_project(
+    project_dir: Path,
+    force: bool = False,
+    seed: int | None = None,
+) -> Path:
+    """Synthesize narration audio from script.txt + voice.yaml via direct Qwen3-TTS."""
+    dest = project_dir / "audio.mp3"
+    existing = existing_audio(project_dir)
+    if existing is not None and not force:
+        print(f"Skipping generate-voice (audio exists): {existing}", flush=True)
+        return existing
+
+    script_path = project_dir / "script.txt"
+    if not script_path.exists():
+        raise FileNotFoundError(f"Missing {script_path}")
+    script = script_path.read_text().strip()
+    if not script:
+        raise RuntimeError(f"{script_path} is empty.")
+
+    if voice_brief_path(project_dir).exists() or (project_dir / "voice.yaml").exists():
+        ensure_project_voice(project_dir, force=False, unload_after=True)
+    voice = load_project_voice(project_dir)
+
+    instruct = " ".join(str(voice.get("instruct", "")).split()).strip()
+    language = " ".join(str(voice.get("language", "English")).split()).strip() or "English"
+    voice_seed = seed if seed is not None else voice.get("seed")
+    if voice_seed is not None:
+        voice_seed = int(voice_seed)
+
+    client = QwenTtsClient()
+    try:
+        model_path = client.model_path()
+    except (RuntimeError, FileNotFoundError) as exc:
+        raise RuntimeError(
+            f"TTS model unavailable ({exc}). Set tts.model_path in config/default.yaml."
+        ) from exc
+    if not client.health_check():
+        raise RuntimeError(
+            f"TTS model not found at {model_path}. "
+            "Set tts.model_path in config/default.yaml."
+        )
+
+    mode = "design→clone" if client.base_model_path() and client.cfg.get("use_clone", True) else "VoiceDesign"
+    print(
+        f"Generating voice via {mode} "
+        f"(instruct={instruct[:60]!r}…, seed={voice_seed})...",
+        flush=True,
+    )
+    path, elapsed = client.generate_voice(
+        text=script,
+        instruct=instruct,
+        language=language,
+        seed=voice_seed,
+        dest=dest,
+        force=True,
+        ref_cache_dir=project_dir / "voices",
+    )
+    print(f"Wrote {path} ({elapsed:.1f}s)", flush=True)
+    return path
+
+
 def run_pipeline(
     project_dir: Path,
     motion_mode: str | None = None,
@@ -162,10 +235,14 @@ def run_pipeline(
 ) -> Path:
     motion_mode = motion_mode or default_motion_mode()
     print(f"=== pipeline start ({motion_mode}) ===", flush=True)
-    print("--- align ---", flush=True)
-    align_project(project_dir, force=force)
     print("--- plan-style ---", flush=True)
     ensure_project_style(project_dir, force=force, unload_after=False)
+    print("--- plan-voice ---", flush=True)
+    ensure_project_voice(project_dir, force=force, unload_after=True)
+    print("--- generate-voice ---", flush=True)
+    generate_voice_for_project(project_dir, force=force)
+    print("--- align ---", flush=True)
+    align_project(project_dir, force=force)
     print("--- plan-characters ---", flush=True)
     plan_characters_from_script(project_dir, force=force, unload_after=False)
     print("--- plan-scenes ---", flush=True)

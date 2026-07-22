@@ -191,7 +191,7 @@ def _hold_image(
 
 
 def _find_audio(project_dir: Path) -> Path:
-    for name in ("audio.ogg", "audio.wav", "audio.mp3", "audio.m4a"):
+    for name in ("audio.mp3", "audio.ogg", "audio.wav", "audio.m4a"):
         path = project_dir / name
         if path.exists():
             return path

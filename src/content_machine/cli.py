@@ -13,6 +13,7 @@ from content_machine.pipeline import (
     align_project,
     assemble_video,
     generate_images,
+    generate_voice_for_project,
     init_sample_benchmark,
     list_image_jobs,
     regenerate_image,
@@ -22,6 +23,7 @@ from content_machine.pipeline import (
 )
 from content_machine.project_log import log_artifact, project_logging
 from content_machine.style_planner import plan_style_from_brief
+from content_machine.voice_planner import plan_voice_from_brief
 from content_machine.thumbnail_generator import generate_thumbnail
 from content_machine.thumbnail_planner import plan_thumbnail
 from content_machine.title_planner import plan_title
@@ -113,6 +115,43 @@ def plan_style_cmd(
     click.echo(
         f"Wrote {project_dir / 'style.yaml'} (name={style.get('name')})"
     )
+
+
+@main.command("plan-voice")
+@click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option(
+    "--brief",
+    default=None,
+    help="Inline voice brief (default: read projects/.../voice_brief.txt)",
+)
+@click.option("--force", is_flag=True, help="Regenerate voice.yaml from the brief")
+@_with_project_log("plan-voice")
+def plan_voice_cmd(
+    project_dir: Path,
+    brief: str | None,
+    force: bool,
+) -> None:
+    """Expand voice_brief.txt into voice.yaml (Qwen3-TTS instruct) via LLM."""
+    voice = plan_voice_from_brief(project_dir, brief=brief, force=force)
+    log_artifact(project_dir / "voice.yaml", note=f"voice name={voice.get('name')}")
+    click.echo(f"Wrote {project_dir / 'voice.yaml'} (name={voice.get('name')})")
+    click.echo(f"Instruct: {voice.get('instruct')}")
+
+
+@main.command("generate-voice")
+@click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option("--force", is_flag=True, help="Regenerate audio.mp3 even if audio already exists")
+@click.option("--seed", type=int, default=None, help="Override voice seed from voice.yaml")
+@_with_project_log("generate-voice")
+def generate_voice_cmd(
+    project_dir: Path,
+    force: bool,
+    seed: int | None,
+) -> None:
+    """Synthesize narration audio from script.txt + voice.yaml via Qwen3-TTS."""
+    path = generate_voice_for_project(project_dir, force=force, seed=seed)
+    log_artifact(path)
+    click.echo(f"Wrote {path}")
 
 
 @main.command("plan-characters")

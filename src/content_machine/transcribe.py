@@ -48,7 +48,8 @@ def transcribe_audio(audio_path: Path, output_path: Path) -> WhisperRaw:
 
 
 def find_audio(project_dir: Path) -> Path:
-    for name in ("audio.wav", "audio.ogg", "audio.mp3", "audio.m4a"):
+    # Prefer TTS output (audio.mp3) when present; recorded formats still supported.
+    for name in ("audio.mp3", "audio.wav", "audio.ogg", "audio.m4a"):
         p = project_dir / name
         if p.exists():
             return p

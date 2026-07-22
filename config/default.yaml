@@ -1,10 +1,26 @@
 comfyui:
   host: 127.0.0.1
   port: 8188
-  # Single workflow — model/LoRA/sampler live in the graph, not in code.
+  # Image workflow — model/LoRA/sampler live in the graph, not in code.
   workflow: comfy-ui/Final.json
   output_dir: /Volumes/NAS/Projects/ComfyUI/output
   input_dir: /Users/josetseph/ComfyUI-Shared/input
+
+# Direct Qwen3-TTS (no ComfyUI). Install: pip install qwen-tts soundfile
+tts:
+  model_path: /Volumes/NAS/Projects/models/qwen-tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign
+  # Optional: enables design→clone for stable long narration. Auto-detected if a sibling
+  # Qwen3-TTS-12Hz-1.7B-Base folder exists next to model_path.
+  # base_model_path: /Volumes/NAS/Projects/models/qwen-tts/Qwen3-TTS-12Hz-1.7B-Base
+  use_clone: true
+  device: auto
+  dtype: auto
+  unload_after_use: true
+  chunk_chars: 420
+  batch_size: 4
+  do_sample: true
+  top_p: 0.8
+  temperature: 0.9
 
 whisper:
   # Shared models root on NAS (faster-whisper downloads CT2 bundles here when needed).

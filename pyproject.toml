@@ -21,6 +21,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "ruff>=0.5"]
+tts = ["qwen-tts>=0.1.1", "soundfile>=0.12"]
 
 [project.scripts]
 content-machine = "content_machine.cli:main"

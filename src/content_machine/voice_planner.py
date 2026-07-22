@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from content_machine.llm_client import LLMClient
-from content_machine.llm_instructions import VOICE_PLANNING_RULES, load_voice_guide
+from content_machine.llm_instructions import VOICE_PLANNING_RULES
 from content_machine.project_voice import (
     load_project_voice,
     project_voice_path,
@@ -102,13 +102,7 @@ def plan_voice_from_brief(
         print("Planning project voice from brief (LLM)...", flush=True)
         LLMClient().require_configured_model()
 
-        guide = load_voice_guide()
-        system = (
-            f"{VOICE_PLANNING_RULES}\n\n"
-            "Reference guide (follow its dimensions, examples, and anti-patterns):\n"
-            f"{guide}\n\n"
-            f"{_JSON_ONLY}"
-        )
+        system = f"{VOICE_PLANNING_RULES}\n\n{_JSON_ONLY}"
         user = json.dumps(
             {
                 "voice_brief": brief_text,

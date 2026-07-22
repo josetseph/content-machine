@@ -393,16 +393,3 @@ def load_prompt_guidelines() -> str:
 
 def prompt_guidelines_path() -> Path:
     return repo_root() / "prompt_guidelines.md"
-
-
-@lru_cache(maxsize=1)
-def load_voice_guide() -> str:
-    """Qwen3-TTS Voice Design guide from repo root (plan-voice / tooling)."""
-    path = repo_root() / "voice_guide_prompt.md"
-    if not path.exists():
-        return VOICE_PLANNING_RULES
-    return path.read_text(encoding="utf-8")
-
-
-def voice_guide_path() -> Path:
-    return repo_root() / "voice_guide_prompt.md"

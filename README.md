@@ -72,7 +72,7 @@ Edit `style.yaml` by hand after this if you want to lock the look before charact
 
 Expands `voice_brief.txt` → `voice.yaml` (`instruct` for Qwen3-TTS VoiceDesign + pinned seed), then synthesizes `audio.mp3` from `script.txt` via **direct `qwen-tts`** (no ComfyUI).
 
-`instruct` follows the [Qwen3 Voice Design recipe](https://voicecreator.pro/blog/voice-prompting-guide) (WHO + HOW + WHERE / seven dimensions). See [`voice_guide_prompt.md`](voice_guide_prompt.md).
+`instruct` follows the [Qwen3 Voice Design recipe](https://voicecreator.pro/blog/voice-prompting-guide) (WHO + HOW + WHERE / seven dimensions).
 
 ```bash
 content-machine plan-voice "$PROJECT"

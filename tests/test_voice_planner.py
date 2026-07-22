@@ -1,18 +1,10 @@
 import pytest
 
-from content_machine.llm_instructions import load_voice_guide, voice_guide_path
 from content_machine.voice_planner import _assemble_voice, _slugify, _validate_voice
 
 
 def test_slugify_voice_name():
     assert _slugify("Warm Storyteller") == "warm_storyteller"
-
-
-def test_voice_guide_file_exists_and_loads():
-    assert voice_guide_path().exists()
-    guide = load_voice_guide()
-    assert "Seven dimensions" in guide or "Gender" in guide
-    assert "WHO" in guide or "Who" in guide
 
 
 def test_assemble_voice_from_llm_payload():

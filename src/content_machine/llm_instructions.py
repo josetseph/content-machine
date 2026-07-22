@@ -348,14 +348,16 @@ THUMBNAIL_PLANNING_RULES = (
     "thumbnail still image.\n"
     "Return JSON only:\n"
     "{\n"
-    '  "overlay_text": "3 to 5 words",\n'
+    '  "overlay_text": "2 to 5 words",\n'
     '  "characters": ["canonical names that appear in this thumbnail"],\n'
     '  "image_prompt": "full Z-Image 6-part positive prompt",\n'
     '  "negative_prompt": "comma-separated avoid-list"\n'
     "}\n"
     "overlay_text rules (CRITICAL — image models misspell long words):\n"
-    "- Exactly 3–5 words (hard limit). Short, punchy, clickbaity hook.\n"
-    "- MUST be different wording from the video title — not a shortened copy.\n"
+    "- Exactly 2–5 words (hard limit). Short, punchy, clickbaity hook "
+    "(2-word punches like TOO LATE! / SLOW WINS! are ideal).\n"
+    "- MUST not be a shortened copy of the video title (reusing 1–2 punchy title words is OK; "
+    "do not paste a long title fragment as the overlay).\n"
     "- Prefer SIMPLE words: each word ≤7 letters after stripping punctuation "
     "(GOOD: HE SLEPT!, TOO LATE!, SLOW WINS!; BAD: ACTUALLY, OVERCONFIDENT, SURPRISINGLY).\n"
     "- Prefer ALL CAPS short phrases. Avoid apostrophes and rare spellings.\n"

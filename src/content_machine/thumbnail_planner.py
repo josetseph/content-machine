@@ -83,7 +83,8 @@ def plan_thumbnail(
             "director_defaults": style.get("director_defaults", ""),
             "overlay_word_max_letters": _MAX_OVERLAY_WORD_LEN,
             "note": (
-                "Prefer a 3-word ALL-CAPS hook with short common words. "
+                "Prefer a 2–3 word ALL-CAPS hook with short common words "
+                "(e.g. TOO LATE!, HE SLEPT!). "
                 "Subject must use Character A/B + [tokens]. "
                 "Pipeline will inject letter-perfect typography and character sheets."
             ),
@@ -299,9 +300,9 @@ def _validate_thumbnail(
         raise RuntimeError("LLM thumbnail planning returned empty negative_prompt.")
 
     words = plan.overlay_text.split()
-    if len(words) < 3 or len(words) > 5:
+    if len(words) < 2 or len(words) > 5:
         raise RuntimeError(
-            f"overlay_text must be 3–5 words, got {len(words)}: {plan.overlay_text!r}"
+            f"overlay_text must be 2–5 words, got {len(words)}: {plan.overlay_text!r}"
         )
 
     for w in words:
@@ -315,10 +316,19 @@ def _validate_thumbnail(
 
     overlay_norm = _normalize_hook(plan.overlay_text)
     title_norm = _normalize_hook(video_title)
-    if overlay_norm == title_norm or overlay_norm in title_norm or title_norm in overlay_norm:
+    # Block shortened title copies, not short hooks that echo 1–2 title words
+    # (e.g. overlay "TOO LATE!" vs title "...Learned Too Late" is fine).
+    if overlay_norm == title_norm or (
+        title_norm and overlay_norm and title_norm in overlay_norm
+    ):
         raise RuntimeError(
             "overlay_text must use different wording from the video title. "
             f"title={video_title!r} overlay={plan.overlay_text!r}"
+        )
+    if len(words) >= 3 and overlay_norm and overlay_norm in title_norm:
+        raise RuntimeError(
+            "overlay_text looks like a title fragment — pick a shorter punchy hook "
+            f"instead. title={video_title!r} overlay={plan.overlay_text!r}"
         )
 
     if plan.overlay_text.lower() not in plan.image_prompt.lower():

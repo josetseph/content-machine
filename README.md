@@ -24,9 +24,8 @@ Requires:
 ### How to start ComfyUI
 
 ```bash
-/Users/josetseph/Projects/ComfyUI/.venv/bin/python3 main.py --enable-manager --use-pytorch-cross-attention \
-  --input-directory /Volumes/NAS/Projects/ComfyUI/input \
-  --output-directory /Volumes/NAS/Projects/ComfyUI/output
+cd /Users/josetseph/Projects/ComfyUI/
+.venv/bin/python3 main.py --enable-manager --use-pytorch-cross-attention --input-directory /Volumes/NAS/Projects/ComfyUI/input --output-directory /Volumes/NAS/Projects/ComfyUI/output
 ```
 
 ---
@@ -158,7 +157,7 @@ Outputs:
 |------|----------|
 | `title.txt` / `title.json` | YouTube title |
 | `description.txt` / `description.json` | Hook + body + CTA + **Chapters:** timestamps + hashtags |
-| `thumbnail_plan.json` | Overlay (3–5 short words, ≤7 letters each) + hardened Z-Image prompt |
+| `thumbnail_plan.json` | Overlay (2–5 short words, ≤7 letters each) + hardened Z-Image prompt |
 | `thumbnail.png` | 1280×720 still (`--seed` to retry) |
 
 Thumbnail planning auto-injects letter-perfect typography (`H-E / S-L-E-P-T-!`) and Character A/B sheet expansion so spelling/cast locks apply on every future `plan-thumbnail`.

@@ -6,9 +6,28 @@ from dataclasses import dataclass
 
 from content_machine.models import AlignedTiming, ScriptWordTiming, SentenceTiming
 
+# ASCII + typographic punctuation Whisper/scripts often glue onto tokens.
+_EDGE_PUNCT = ".,!?;:\"'()[]“”‘’„—–…«»‹›`"
+
+
+def normalize_token(text: str) -> str:
+    """Lowercase and strip edge punctuation so cues match Whisper tokens with curly quotes."""
+    t = (
+        text.lower()
+        .replace("\u2019", "'")  # ’
+        .replace("\u2018", "'")  # ‘
+        .replace("\u02bc", "'")
+        .replace("\u201c", "")  # “
+        .replace("\u201d", "")  # ”
+        .replace("\u200a", "")
+        .replace("\u200b", "")
+        .strip()
+    )
+    return t.strip(_EDGE_PUNCT)
+
 
 def tokenize_phrase(text: str) -> list[str]:
-    return [w.lower().strip(".,!?;:\"'()[]") for w in text.split() if w.strip()]
+    return [tok for w in text.split() if (tok := normalize_token(w))]
 
 
 @dataclass
@@ -32,16 +51,10 @@ def find_cue_word_index(
         raise ValueError("No aligned words available to resolve cues")
 
     n = len(cue_tokens)
-    hay = [w.word for w in words]
+    hay = [normalize_token(w.word) for w in words]
     start_at = max(0, min_index)
     for i in range(start_at, len(hay) - n + 1):
         if hay[i : i + n] == cue_tokens:
-            return i
-
-    # Soft fallback: match on the first token only (still must advance).
-    first = cue_tokens[0]
-    for i in range(start_at, len(hay)):
-        if hay[i] == first:
             return i
 
     raise ValueError(
@@ -87,7 +100,7 @@ def script_slice_between(
     if sid_set and all(sid in by_id for sid in sid_set):
         # If the chunk is exactly those sentences' tokens, use sentence text.
         sent_text = " ".join(by_id[sid].text for sid in sid_set)
-        if tokenize_phrase(sent_text) == [w.word for w in chunk]:
+        if tokenize_phrase(sent_text) == [normalize_token(w.word) for w in chunk]:
             narration = sent_text
     return narration, sid_set
 

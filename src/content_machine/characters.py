@@ -198,7 +198,7 @@ def _plan_characters_llm(script: str, style: dict[str, Any]) -> dict[str, dict[s
         "appearance design sheet for each character. "
         "When the script is thin on looks, invent a complete distinctive design — never be brief. "
         "If two characters share a similar role, give each clearly distinguishing visual traits "
-        "(different colors, clothing, age, build, silhouette, accessories). "
+        "(different colors, age, build, silhouette, anatomical standout features — never clothing). "
         f"{CHARACTER_FIELD_GUIDE} "
         f"{CHARACTER_APPEARANCE_RULES} "
         f"{CHARACTER_ENRICHMENT_RULES} "

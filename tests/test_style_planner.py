@@ -21,8 +21,8 @@ def test_assemble_style_merges_baseline_into_llm_negative():
             "Warner Bros, realistic anatomy, blurry, distorted faces"
         ),
         "character_planning": {
-            "guide": "Exaggerated silhouettes and one signature accessory.",
-            "example": "A tall lanky rabbit with spiral ears and oversized gloves.",
+            "guide": "Exaggerated silhouettes and one signature body trait; no wardrobe.",
+            "example": "A tall lanky rabbit with spiral ears and large expressive eyes.",
         },
     }
     style = _assemble_style(raw, "rubber hose")

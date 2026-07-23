@@ -136,7 +136,9 @@ def test_llm_instructions_use_six_part_and_grouped_subjects():
     assert "fused bodies" in DEFAULT_NEGATIVE_PROMPT
     guide = CHARACTER_FIELD_GUIDE.lower()
     assert "simple" in guide
-    assert "standout feature" in guide
+    assert "standout" in guide
+    assert "gloves" in guide  # explicitly forbidden
+    assert "bowtie" in guide or "bowties" in guide
 
 
 def test_default_negative_covers_duplicates_and_hybrids():
@@ -160,10 +162,11 @@ def test_character_consistency_rules_forbid_double_description():
     assert "exactly once" in text
     assert "definitive" in text
     assert "no feature described twice" in text
-    # one feature per sentence + explicit accessory placement
+    # one feature per sentence; body-only (no wardrobe)
     assert "one feature per sentence" in text
-    assert "placement" in text
+    assert "no garments" in text or "no clothing" in CHARACTER_FIELD_GUIDE.lower()
     assert "one feature per sentence" in CHARACTER_FIELD_GUIDE.lower()
+    assert "do not add clothing" in CHARACTER_FIELD_GUIDE.lower()
 
 
 def test_character_renderability_rules_avoid_hard_features():

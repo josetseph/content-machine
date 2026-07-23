@@ -66,9 +66,9 @@ def plan_style_from_brief(
             '  "director_defaults": "optional short lighting/composition preferences",\n'
             '  "negative_prompt": "comma-separated avoid-list for this style",\n'
             '  "character_planning": {\n'
-            '    "guide": "how to write SIMPLE character design sheets in THIS art style '
-            '(few strong traits + one standout feature)",\n'
-            '    "example": "one SHORT example character description (~5 sentences)"\n'
+            '    "guide": "how to write SIMPLE body-only character design sheets in THIS art style '
+            '(few strong anatomical traits + one standout body feature; NO clothing/accessories)",\n'
+            '    "example": "one SHORT example character description (~4–6 sentences, body only)"\n'
             "  }\n"
             "}\n"
             "style_prompt rules:\n"
@@ -83,8 +83,9 @@ def plan_style_from_brief(
             "- Keep it SHORT: e.g. photorealistic, 3d render, Bugs Bunny, Looney Tunes. "
             "Do NOT dump a giant generic quality list — anatomy/bleed terms come from a lean "
             "pipeline baseline at generate time.\n"
-            "character_planning must push SIMPLE design sheets (few strong traits + one "
-            "standout feature).\n"
+            "character_planning must push SIMPLE body-only sheets (silhouette, coat color, "
+            "one anatomical standout, eyes). Explicitly forbid gloves, bowties, collars, "
+            "ribbons, hats, shoes, and other wardrobe — they cause identity drift.\n"
             "The style_prompt, director_defaults, and character_planning.example are POSITIVE "
             "prompt text and MUST follow the positive-only language rules below. Only the "
             "negative_prompt may name franchises/characters or use avoid-language.\n"

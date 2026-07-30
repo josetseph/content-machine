@@ -42,8 +42,9 @@ _SCENE_DETAIL_SYSTEM = (
     "You are given the FULL script and the complete scene map (all scenes in order) "
     "for global context, but you must plan ONLY current_scene_index. "
     'Return JSON only: {"scene": {...}}. '
-    "The scene object fields: characters, positive_prompt, negative_prompt. "
-    "Do NOT include id, start, end, cue_text, narration, or sentence_ids — those are set. "
+    "The scene object fields: characters, positive_prompt. "
+    "Do NOT include id, start, end, cue_text, narration, sentence_ids, or negative_prompt — "
+    "those are set or unused. "
     "positive_prompt = the FULL labeled 6-part Z-Image prompt "
     "(1. Subject … 6. Constraints) with Character A/B lines. "
     "In Subject, use character_tokens with Character A/B labels "
@@ -484,16 +485,15 @@ def _detail_one_scene(
     if note or previous_positive_prompt:
         revision: dict[str, Any] = {
             "instruction": (
-                "Revise this scene's positive_prompt and negative_prompt. "
+                "Revise this scene's positive_prompt. "
                 "Honor revision_note strictly (fix the described failure modes). "
                 "Keep Character A/B labels and the 1..6 block structure. "
-                "Do not invent new appearance traits; keep character sheets via [tokens]."
+                "Do not invent new appearance traits; keep character sheets via [tokens]. "
+                "Do not write negative_prompt."
             ),
         }
         if previous_positive_prompt:
             revision["previous_positive_prompt"] = previous_positive_prompt
-        if previous_negative_prompt:
-            revision["previous_negative_prompt"] = previous_negative_prompt
         if note:
             revision["revision_note"] = note
         payload["revision"] = revision
@@ -571,7 +571,8 @@ def _assemble_scene(
     # Keep [character_token] placeholders in the saved manifest; YAML sheets are
     # expanded into Comfy prompts at generate-images time (build_scene_prompt).
     positive = collapse_inline_sheets_to_tokens(positive, characters)
-    negative = " ".join(str(detail.get("negative_prompt", "")).split()).strip()
+    # Turbo backends ignore CLIP negatives — leave empty (ConditioningZeroOut at render).
+    negative = ""
 
     return Scene(
         id=index,

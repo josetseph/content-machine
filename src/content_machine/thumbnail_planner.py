@@ -8,7 +8,6 @@ from pathlib import Path
 from content_machine.characters import character_token, load_character_prompt_map
 from content_machine.llm_client import LLMClient
 from content_machine.llm_instructions import (
-    DEFAULT_NEGATIVE_PROMPT,
     DEFINITIVE_VISUAL_RULES,
     THUMBNAIL_PLANNING_RULES,
 )
@@ -24,13 +23,6 @@ THUMBNAIL_PLAN_PATH = "thumbnail_plan.json"
 
 # Hard limit baked into planning + validation — long words are almost always misspelled by T2I.
 _MAX_OVERLAY_WORD_LEN = 7
-
-_THUMBNAIL_NEGATIVE_EXTRA = (
-    "misspelled text, garbled letters, wrong spelling, extra letters in text, "
-    "missing letters in text, illegible text, blurry text, watermark, logo, "
-    "photorealistic, 3d render, fused bodies, hybrid animal, extra limbs, "
-    "trait bleed, mismatched limbs"
-)
 
 
 def thumbnail_plan_path(project_dir: Path) -> Path:
@@ -111,7 +103,6 @@ def plan_thumbnail(
             title_plan.title,
             characters,
             style_prompt=style_prompt,
-            style_negative=str(style.get("negative_prompt", "")).strip(),
         )
         _validate_thumbnail(plan, title_plan.title, characters)
         out.write_text(plan.model_dump_json(indent=2))
@@ -133,10 +124,10 @@ def _assemble_thumbnail(
     style_prompt: str = "",
     style_negative: str = "",
 ) -> ThumbnailPlan:
+    del style_negative  # turbo backends ignore CLIP negatives
     overlay = " ".join(str(raw.get("overlay_text", "")).split()).strip()
     hook_reason = " ".join(str(raw.get("hook_reason", "")).split()).strip()
     image_prompt = " ".join(str(raw.get("image_prompt", "")).split()).strip()
-    negative = " ".join(str(raw.get("negative_prompt", "")).split()).strip()
     characters = characters or {}
 
     if characters:
@@ -153,18 +144,11 @@ def _assemble_thumbnail(
         style_prompt=style_prompt,
         cast_count=_cast_count(raw, characters),
     )
-    negative = _merge_negatives(
-        DEFAULT_NEGATIVE_PROMPT,
-        style_negative,
-        _THUMBNAIL_NEGATIVE_EXTRA,
-        negative,
-        _overlay_misspell_bans(overlay),
-    )
     seed = int(raw.get("seed", 0)) or _stable_seed(script, title, overlay)
     return ThumbnailPlan(
         overlay_text=overlay,
         image_prompt=image_prompt,
-        negative_prompt=negative,
+        negative_prompt="",
         seed=seed,
         hook_reason=hook_reason,
     )
@@ -243,41 +227,6 @@ def _cast_count(raw: dict, characters: dict[str, str]) -> int | None:
     return None
 
 
-def _overlay_misspell_bans(overlay: str) -> str:
-    """Ban a few common near-miss spellings of overlay words (best-effort)."""
-    bans: list[str] = []
-    for word in re.findall(r"[A-Za-z]+", overlay):
-        w = word.upper()
-        if len(w) < 4:
-            continue
-        if len(w) >= 5:
-            bans.append(w[:3] + w[4:])  # skip index 3
-        if re.search(r"(.)\1", w):
-            bans.append(re.sub(r"(.)\1+", r"\1", w))
-    seen: set[str] = set()
-    out: list[str] = []
-    for b in bans:
-        key = b.lower()
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append(b)
-    return ", ".join(out)
-
-
-def _merge_negatives(*parts: str) -> str:
-    seen: set[str] = set()
-    out: list[str] = []
-    for part in parts:
-        for term in str(part).split(","):
-            t = term.strip()
-            key = t.lower()
-            if t and key not in seen:
-                seen.add(key)
-                out.append(t)
-    return ", ".join(out)
-
-
 def _stable_seed(script: str, title: str, overlay: str) -> int:
     digest = hashlib.sha256(f"{script}|{title}|{overlay}".encode()).hexdigest()
     return int(digest[:8], 16) % (2**31 - 1)
@@ -290,8 +239,6 @@ def _validate_thumbnail(
 ) -> None:
     if not plan.image_prompt:
         raise RuntimeError("LLM thumbnail planning returned empty image_prompt.")
-    if not plan.negative_prompt:
-        raise RuntimeError("LLM thumbnail planning returned empty negative_prompt.")
 
     words = plan.overlay_text.split()
     if len(words) < 2 or len(words) > 5:

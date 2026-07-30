@@ -201,7 +201,8 @@ class VideoDescriptionPlan(BaseModel):
 class ThumbnailPlan(BaseModel):
     overlay_text: str
     image_prompt: str
-    negative_prompt: str
+    # Unused for turbo backends (ConditioningZeroOut); kept for JSON back-compat.
+    negative_prompt: str = ""
     seed: int = 0
     # Why this overlay fits THIS script (planning aid; not rendered on the image).
     hook_reason: str = ""

@@ -154,19 +154,16 @@ COMMON_PROMPT_MISTAKES = (
     "- Soft Style ('cinematic, best quality') with no Composition plan.\n"
     "- Mixing many style references or repeating Style in every block.\n"
     "- Copying narration into the positive.\n"
-    "- Putting franchise bans in the positive (negatives/style only).\n"
-    "- Huge negative walls listing every possible defect — keep negatives short and specific.\n"
+    "- Putting franchise bans in the positive (put style bans in Constraints or omit — turbo "
+    "models ignore CLIP negatives).\n"
 )
 
 NEGATIVE_PROMPT_HOW_TO = (
-    "NEGATIVE PROMPT (keep SHORT — long walls dilute the model):\n"
-    "Write 5–12 concrete comma-separated terms for defects you actually fear in THIS still "
-    "(e.g. fused bodies, hybrid animal, extra limbs, mismatched limbs, blurry, watermark, text).\n"
-    "Plus any style/franchise bans from the project when relevant.\n"
-    "Do NOT dump a giant generic quality list every time.\n"
+    "NEGATIVE PROMPT: unused for turbo backends (zimage / krea2). "
+    "Do not write a negative_prompt field — ConditioningZeroOut is used at render time.\n"
 )
 
-# Lean anatomy/bleed safety net. Merged with style + scene negatives — keep this SHORT.
+# Kept for back-compat imports / older style.yaml merges; not sent to ComfyUI turbo graphs.
 DEFAULT_NEGATIVE_PROMPT = (
     "fused bodies, hybrid animal, mismatched limbs, extra limbs, duplicate character, "
     "distorted anatomy, blurry, watermark, text"
@@ -176,7 +173,7 @@ Z_IMAGE_PROMPT_RULES = (
     f"{Z_IMAGE_SIX_PART_RULES}\n"
     f"{PROMPT_EXAMPLES}\n"
     f"{COMMON_PROMPT_MISTAKES}\n"
-    f"{NEGATIVE_PROMPT_HOW_TO}"
+    "Do NOT write negative_prompt — turbo models use ConditioningZeroOut, not CLIP negatives.\n"
 )
 
 SCENE_IMAGE_FIELD_GUIDE = (
@@ -184,8 +181,7 @@ SCENE_IMAGE_FIELD_GUIDE = (
     "- characters = canonical names visible in this still (not tokens).\n"
     "- positive_prompt = FULL labeled Z-Image 6-part positive (1. Subject … 6. Constraints) "
     "with Character A/B lines and [tokens] in Subject.\n"
-    "- negative_prompt = SHORT comma-separated avoid-list for THIS still "
-    "(5–12 terms; merged with a lean baseline + project style negative).\n"
+    "- Do NOT return negative_prompt (unused for turbo backends).\n"
     "Do NOT return short staging-only `action` as a substitute for positive_prompt.\n"
 )
 
@@ -328,8 +324,7 @@ THUMBNAIL_PLANNING_RULES = (
     '  "overlay_text": "2 to 5 words",\n'
     '  "hook_reason": "one short sentence: how this overlay maps to THIS script\'s stakes/moral/twist",\n'
     '  "characters": ["canonical names that appear in this thumbnail"],\n'
-    '  "image_prompt": "full Z-Image 6-part positive prompt",\n'
-    '  "negative_prompt": "comma-separated avoid-list"\n'
+    '  "image_prompt": "full Z-Image 6-part positive prompt"\n'
     "}\n"
     "overlay_text rules (CRITICAL — must fit THIS video, and stay easy to spell):\n"
     "- Exactly 2–5 words. Short, punchy, ALL-CAPS clickbaity hook.\n"
@@ -362,11 +357,7 @@ THUMBNAIL_PLANNING_RULES = (
     "16:9, and a typography lock that quotes overlay_text EXACTLY and says "
     "'letter-perfect spelling, no misspellings, no extra/missing letters'.\n"
     "- Maximize contrast and clarity at small sizes — strong focal point, readable faces.\n"
-    "negative_prompt rules:\n"
-    "- Ban quality fails, clutter, illegible/blurry/garbled text, misspelled text, "
-    "extra letters, missing letters, wrong spelling.\n"
-    "- Do NOT ban text overlays — text is required on this thumbnail.\n"
-    "- Ban watermarks, logos, photorealistic, 3d render, trait bleed, extra limbs."
+    "Do NOT write negative_prompt — turbo backends use ConditioningZeroOut at render time.\n"
 )
 
 

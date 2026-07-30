@@ -24,7 +24,6 @@ from content_machine.prompt_builder import (
 )
 from content_machine.scene_planner import plan_scenes
 from content_machine.description_planner import plan_description
-from content_machine.thumbnail_generator import generate_thumbnail
 from content_machine.thumbnail_planner import plan_thumbnail
 from content_machine.title_planner import plan_title
 from content_machine.transcribe import find_audio, split_sentences, transcribe_audio
@@ -281,21 +280,56 @@ def generate_all_images(
     force: bool = False,
     motion_mode: str | None = None,
 ) -> tuple[list[Path], Path]:
-    """Generate scene stills, then the thumbnail (ComfyUI keeps models warm)."""
-    motion_mode = motion_mode or default_motion_mode()
-    print("=== generate-all-images (scenes + thumbnail) ===", flush=True)
-    print("--- generate-images ---", flush=True)
-    scene_paths = generate_images(
-        project_dir, motion_mode=motion_mode, force=force
+    """Generate scene stills + thumbnail in one ComfyUI SyncBarrier batch."""
+    from content_machine.models import SceneManifest
+    from content_machine.thumbnail_generator import (
+        build_thumbnail_job,
+        thumbnail_image_path,
     )
-    print("--- generate-thumbnail ---", flush=True)
-    thumb_path = generate_thumbnail(project_dir, force=force)
+    from content_machine.thumbnail_planner import thumbnail_plan_path
+
+    motion_mode = motion_mode or default_motion_mode()
+    backend_name = resolve_image_backend()
+    if not thumbnail_plan_path(project_dir).exists():
+        raise FileNotFoundError(
+            f"Missing {thumbnail_plan_path(project_dir)}. Run plan-thumbnail first."
+        )
+
+    manifest = SceneManifest.model_validate_json(
+        (project_dir / "scene_manifest.json").read_text()
+    )
+    scene_jobs = build_image_jobs(project_dir, manifest)
+    thumb_job = build_thumbnail_job(project_dir)
+    jobs = [*scene_jobs, thumb_job]
+    thumb_dest = thumbnail_image_path(project_dir)
+
+    client = get_image_client()
+    if not client.health_check():
+        raise RuntimeError(
+            "ComfyUI is not reachable. Start ComfyUI before generate-all-images."
+        )
+
+    print(
+        f"=== generate-all-images ({backend_name}, {motion_mode}, "
+        f"{len(scene_jobs)} scenes + thumbnail) ===",
+        flush=True,
+    )
+    images_dir = images_dir_for(project_dir)
+    paths = client.generate_images_batch(
+        jobs,
+        images_dir,
+        force=force,
+        project_dir=project_dir,
+        dest_overrides={"thumbnail": thumb_dest},
+    )
+    scene_paths = paths[:-1]
+    write_image_manifest(project_dir, motion_mode, scene_jobs, scene_paths)
     print(
         f"=== generate-all-images complete "
         f"({len(scene_paths)} scenes + thumbnail) ===",
         flush=True,
     )
-    return scene_paths, thumb_path
+    return scene_paths, thumb_dest
 
 
 def run_pipeline(

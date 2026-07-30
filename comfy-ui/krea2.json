@@ -48,7 +48,7 @@
         0
       ],
       "negative": [
-        "153",
+        "182",
         0
       ],
       "latent_image": [
@@ -63,7 +63,7 @@
   },
   "20": {
     "inputs": {
-      "text": "A young anime girl with long flowing silver hair and bright expressive blue eyes, wearing a fitted white tennis outfit with a pleated skirt, on an outdoor tennis court under bright daylight. Side view, mid-action pose, racket drawn back and about to strike the ball, hair and skirt flowing with the motion, dynamic athletic stance, ball frozen mid-air just in front of her. Medium shot, gentle rim light tracing her hair, detailed fabric folds and creases in the outfit, focused determined expression, soft shading, clean confident line work, professional anime illustration, rich saturated color, fine detail on hair strands and eyes, soft cinematic atmosphere, shallow depth of field with a softly blurred tennis court and net in the background.",
+      "text": "placeholder positive prompt",
       "clip": [
         "149",
         0
@@ -116,19 +116,6 @@
       "title": "Save Image"
     }
   },
-  "153": {
-    "inputs": {
-      "text": "lowres, worst quality, low quality, jpeg artifacts, blurry, out of focus, bad anatomy, bad hands, extra fingers, missing fingers, fused fingers, extra limbs, mutated hands, deformed face, asymmetrical eyes, cross-eyed, watermark, signature, artist name, username, text, logo, frame, border, cropped, out of frame, duplicate, monochrome (unless intended), sketch, unfinished, flat lighting, plastic skin, photorealistic, 3d render, western cartoon style, static pose, wrong racket grip, extra racket, floating ball artifacts",
-      "clip": [
-        "149",
-        0
-      ]
-    },
-    "class_type": "CLIPTextEncode",
-    "_meta": {
-      "title": "✨ Negative Prompt"
-    }
-  },
   "157": {
     "inputs": {
       "unet_name": "krea2_turbo_fp8_scaled.safetensors",
@@ -163,6 +150,18 @@
     "class_type": "EmptySD3LatentImage",
     "_meta": {
       "title": "📐 Image Size"
+    }
+  },
+  "182": {
+    "inputs": {
+      "conditioning": [
+        "20",
+        0
+      ]
+    },
+    "class_type": "ConditioningZeroOut",
+    "_meta": {
+      "title": "Conditioning Zero Out"
     }
   }
 }

@@ -161,7 +161,7 @@ def test_build_scene_prompt_requires_positive():
         assert "positive_prompt" in str(exc)
 
 
-def test_resolve_negative_prompt_merges_style_and_scene():
+def test_resolve_negative_prompt_unused_for_turbo():
     style = {"negative_prompt": "extra fingers, watermark"}
     scene = Scene(
         id=0,
@@ -171,11 +171,7 @@ def test_resolve_negative_prompt_merges_style_and_scene():
         positive_prompt="x",
         negative_prompt="blurry text, franchise lookalike",
     )
-    neg = resolve_negative_prompt(style, scene=scene)
-    assert "extra fingers" in neg
-    assert "watermark" in neg
-    assert "blurry text" in neg
-    assert "fused bodies" in neg  # lean baseline
+    assert resolve_negative_prompt(style, scene=scene) == ""
 
 
 def test_llm_instructions_use_six_part_and_grouped_subjects():

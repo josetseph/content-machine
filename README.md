@@ -15,6 +15,7 @@ pip install -e '.[tts]'
 Requires:
 
 - ComfyUI at `http://127.0.0.1:8188` with the workflow for your chosen stills backend (`comfy-ui/zimage.json` and/or `comfy-ui/krea2.json`)
+- For multi-scene batches (`generate-images` / `run`): install [ComfyUI-ModelPhaseSync](https://github.com/josetseph/ComfyUI-ModelPhaseSync) so `SyncBarrierN` can keep CLIP → UNet → VAE as one load cycle each
 - Qwen3-TTS VoiceDesign on disk (`tts.model_path` in `config/default.yaml`)
   - Optional sibling `Qwen3-TTS-12Hz-1.7B-Base` enables design→clone for more stable long narration
 - Local GGUF LLM via **llama-cpp-python** (default: `/Volumes/NAS/Projects/models/gemma-4-12B-it-QAT-GGUF`)
@@ -224,10 +225,11 @@ Thumbnail planning auto-injects letter-perfect typography (exact overlay words) 
 
 ### Images — `generate-images` / `generate-thumbnail`
 
-One ComfyUI still per scene → `images/`, plus optional thumbnail:
+Scene stills (+ thumbnail for `generate-all-images` / `run`) are submitted as **one ComfyUI prompt** with N prompt/sampler/decode branches. When N≥2, [ModelPhaseSync](https://github.com/josetseph/ComfyUI-ModelPhaseSync) `SyncBarrierN` nodes keep CLIP → UNet → VAE as single load phases. N=1 (`regenerate-image` / `generate-thumbnail`) uses the same template without barriers. Turbo backends use `ConditioningZeroOut` instead of CLIP negatives.
 
 ```bash
 content-machine generate-images "$PROJECT"
+# redo: content-machine generate-images "$PROJECT" --force
 content-machine generate-thumbnail "$PROJECT"
 # or both: content-machine generate-all-images "$PROJECT"
 ```
@@ -291,7 +293,7 @@ scene_planner:
 - Each character: `name` + detailed visual `description` in YAML (wardrobe/markings encouraged for identity lock).
 - Scene Subject uses `[hare]`-style tokens → expanded to `Name (description)`.
 - Character A/B labeled blocks keep appearance+pose grouped (reduces trait bleed).
-- Stills backend: set `comfyui.image_backend` to `zimage` or `krea2` (see [Switch stills backend](#switch-stills-backend-z-image--krea-2)). Code injects prompt/seed/filename/negatives/size.
+- Stills backend: set `comfyui.image_backend` to `zimage` or `krea2` (see [Switch stills backend](#switch-stills-backend-z-image--krea-2)). Code builds an N-branch graph (prompt/seed/filename/size; ConditioningZeroOut instead of CLIP negatives).
 - Narration TTS uses **direct** `qwen-tts` (`tts.model_path`). VoiceDesign for synthesis; if Base weights are present, design→clone keeps the narrator consistent across chunks.
 
 ---

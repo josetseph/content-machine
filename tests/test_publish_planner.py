@@ -185,7 +185,7 @@ def test_assemble_thumbnail_expands_tokens_and_hardens():
     assert "[hare]" not in plan.image_prompt
     assert "letter-perfect" in plan.image_prompt
     assert 'EXACT uppercase text "HE SLEPT OFF!"' in plan.image_prompt
-    assert "misspelled text" in plan.negative_prompt
+    assert plan.negative_prompt == ""
     assert plan.hook_reason.startswith("Hare naps")
     _validate_thumbnail(plan, "Video Title Here", characters={"Hare": "x", "Tortoise": "y"})
 

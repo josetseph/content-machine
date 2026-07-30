@@ -7,24 +7,31 @@ comfyui:
   backends:
     zimage:
       workflow: comfy-ui/zimage.json
-      # Node IDs match comfy-ui/zimage.json
+      # Node IDs match the single-branch template; Python clones branches for N>1.
       workflow_patch:
         prompt: ["20", "text"]
         seed: ["54", "seed"]
         prefix: ["151", "filename_prefix"]
-        negative: ["153", "text"]
         width: ["167", "width"]
         height: ["167", "height"]
+        # Turbo models: negative is ConditioningZeroOut (node 182), not a CLIP encode.
+        zero_out: ["182", "conditioning"]
+        sampler: ["17", "positive"]
+        decode: ["11", "samples"]
+        save: ["151", "images"]
     krea2:
       workflow: comfy-ui/krea2.json
-      # Same node layout as zimage (prompt / seed / size / negative).
+      # Same node layout as zimage (prompt / seed / size / zero-out).
       workflow_patch:
         prompt: ["20", "text"]
         seed: ["54", "seed"]
         prefix: ["151", "filename_prefix"]
-        negative: ["153", "text"]
         width: ["167", "width"]
         height: ["167", "height"]
+        zero_out: ["182", "conditioning"]
+        sampler: ["17", "positive"]
+        decode: ["11", "samples"]
+        save: ["151", "images"]
   output_dir: /Volumes/NAS/Projects/ComfyUI/output
   input_dir: /Users/josetseph/ComfyUI-Shared/input
 

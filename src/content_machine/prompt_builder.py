@@ -11,7 +11,6 @@ from content_machine.characters import (
     character_token_lookup,
     load_character_prompt_map,
 )
-from content_machine.llm_instructions import DEFAULT_NEGATIVE_PROMPT
 from content_machine.models import (
     ImageJob,
     ImageManifest,
@@ -133,31 +132,14 @@ def _ensure_sentence(text: str) -> str:
     return text
 
 
-def _merge_negatives(*parts: str) -> str:
-    """Comma-join negative terms, dropping case-insensitive duplicates, order preserved."""
-    seen: set[str] = set()
-    out: list[str] = []
-    for part in parts:
-        for term in str(part).split(","):
-            t = term.strip()
-            key = t.lower()
-            if t and key not in seen:
-                seen.add(key)
-                out.append(t)
-    return ", ".join(out)
-
-
 def resolve_negative_prompt(
     style: dict[str, Any],
     *,
     scene: Scene | None = None,
 ) -> str:
-    """Negative for zimage.json: baseline + project style + optional scene negative."""
-    style_neg = " ".join(str(style.get("negative_prompt", "")).split()).strip()
-    scene_neg = ""
-    if scene is not None:
-        scene_neg = " ".join(str(scene.negative_prompt or "").split()).strip()
-    return _merge_negatives(DEFAULT_NEGATIVE_PROMPT, style_neg, scene_neg)
+    """Deprecated for turbo backends — returns empty (ConditioningZeroOut at render)."""
+    del style, scene
+    return ""
 
 
 def _job_opts_from_style(
@@ -165,9 +147,8 @@ def _job_opts_from_style(
     *,
     scene: Scene | None = None,
 ) -> dict[str, Any]:
-    opts: dict[str, Any] = {
-        "negative_prompt": resolve_negative_prompt(style, scene=scene),
-    }
+    del scene  # scene negatives unused for turbo backends
+    opts: dict[str, Any] = {}
     gen = style.get("generation") or {}
     if gen.get("width"):
         opts["width"] = int(gen["width"])

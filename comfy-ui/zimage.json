@@ -48,7 +48,7 @@
         0
       ],
       "negative": [
-        "153",
+        "182",
         0
       ],
       "latent_image": [
@@ -63,7 +63,7 @@
   },
   "20": {
     "inputs": {
-      "text": "minimalist emblem logo, open book with pages curving into a play button triangle at center, \nbold thick outline, glossy gradient fill (deep blue #1e3a8a to violet #7c3aed to magenta accent), \nflat vector icon style, subtle inner glow, centered composition, transparent/plain dark background, \ncrisp clean edges, professional app-icon aesthetic, no text, no watermark, no characters",
+      "text": "placeholder positive prompt",
       "clip": [
         "149",
         0
@@ -116,19 +116,6 @@
       "title": "Save Image"
     }
   },
-  "153": {
-    "inputs": {
-      "text": "photorealistic, text, watermark, signature, busy background, characters, \ngradient banding, blurry edges, asymmetrical, cluttered",
-      "clip": [
-        "149",
-        0
-      ]
-    },
-    "class_type": "CLIPTextEncode",
-    "_meta": {
-      "title": "✨ Negative Prompt"
-    }
-  },
   "157": {
     "inputs": {
       "unet_name": "z_image_turbo_bf16.safetensors",
@@ -163,6 +150,18 @@
     "class_type": "EmptySD3LatentImage",
     "_meta": {
       "title": "📐 Image Size"
+    }
+  },
+  "182": {
+    "inputs": {
+      "conditioning": [
+        "20",
+        0
+      ]
+    },
+    "class_type": "ConditioningZeroOut",
+    "_meta": {
+      "title": "Conditioning Zero Out"
     }
   }
 }

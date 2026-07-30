@@ -12,10 +12,13 @@ from content_machine.prompt_builder import MOTION_MODE
 from content_machine.pipeline import (
     align_project,
     assemble_video,
+    generate_all_images,
     generate_images,
     generate_voice_for_project,
     init_sample_benchmark,
+    initialize_project,
     list_image_jobs,
+    prepare_project,
     regenerate_image,
     run_benchmark,
     run_pipeline,
@@ -31,6 +34,7 @@ from content_machine.description_planner import plan_description
 from content_machine.scene_planner import plan_scenes, regenerate_scene_prompt
 from content_machine.script_preview import preview_script_duration
 from content_machine.video.benchmark import summarize
+from content_machine.youtube_upload import upload_project
 
 MOTION_MODES = [MOTION_MODE]
 
@@ -89,6 +93,52 @@ def preview_duration_cmd(project_dir: Path) -> None:
         f"~{info['estimated_seconds']}s ({info['estimated_minutes']} min), "
         f"{info['sentence_count']} sentences"
     )
+
+
+@main.command("initialize-project")
+@click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option("--force", is_flag=True, help="Redo plan-style and plan-voice even if outputs exist")
+@_with_project_log("initialize-project")
+def initialize_project_cmd(project_dir: Path, force: bool) -> None:
+    """Load the LLM once: plan-style + plan-voice (skips existing outputs)."""
+    initialize_project(project_dir, force=force)
+    log_artifact(project_dir / "style.yaml")
+    log_artifact(project_dir / "voice.yaml")
+    click.echo(f"Initialized style + voice for {project_dir}")
+
+
+@main.command("prepare-project")
+@click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option("--max-scenes", type=int, default=None)
+@click.option("--force", is_flag=True, help="Redo all prepare stages even if outputs exist")
+@_with_project_log("prepare-project")
+def prepare_project_cmd(
+    project_dir: Path,
+    max_scenes: int | None,
+    force: bool,
+) -> None:
+    """Load the LLM once: characters, scenes, title, description, thumbnail plan."""
+    prepare_project(project_dir, force=force, max_scenes=max_scenes)
+    log_artifact(project_dir / "scene_manifest.json")
+    log_artifact(project_dir / "title.txt")
+    log_artifact(project_dir / "description.txt")
+    log_artifact(project_dir / "thumbnail_plan.json")
+    click.echo(f"Prepared characters / scenes / publish plans for {project_dir}")
+
+
+@main.command("generate-all-images")
+@click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option("--force", is_flag=True, help="Regenerate scene stills and thumbnail even if they exist")
+@_with_project_log("generate-all-images")
+def generate_all_images_cmd(project_dir: Path, force: bool) -> None:
+    """Generate scene stills, then thumbnail.png (ComfyUI stays warm)."""
+    scene_paths, thumb_path = generate_all_images(
+        project_dir,
+        force=force,
+        motion_mode=default_motion_mode(),
+    )
+    log_artifact(thumb_path)
+    click.echo(f"Generated {len(scene_paths)} scene images + {thumb_path.name}")
 
 
 @main.command("plan-style")
@@ -172,7 +222,7 @@ def plan_characters_cmd(project_dir: Path, force: bool) -> None:
 @click.option("--force", is_flag=True)
 @_with_project_log("plan-scenes")
 def plan_scenes_cmd(project_dir: Path, max_scenes: int | None, force: bool) -> None:
-    """Plan visual scenes from aligned timing."""
+    """Plan visual scenes + image prompts (see comfyui.image_backend in config)."""
     manifest = plan_scenes(project_dir, max_scenes=max_scenes, force=force)
     log_artifact(
         project_dir / "scene_manifest.json",
@@ -204,7 +254,7 @@ def generate_images_cmd(
     project_dir: Path,
     force: bool,
 ) -> None:
-    """Generate one still image per scene via ComfyUI Final.json."""
+    """Generate one still per scene into images/ (backend from config)."""
     paths = generate_images(
         project_dir,
         motion_mode=default_motion_mode(),
@@ -386,6 +436,32 @@ def generate_thumbnail_cmd(
     path = generate_thumbnail(project_dir, force=force, seed=seed)
     log_artifact(path)
     click.echo(f"Wrote {path}")
+
+
+@main.command()
+@click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option("--output", "output_name", default="output.mp4", help="Video filename under the project dir")
+@click.option(
+    "--reauth",
+    is_flag=True,
+    help="Force a fresh browser OAuth login (rewrites secrets/youtube_token.json)",
+)
+@_with_project_log("upload")
+def upload(project_dir: Path, output_name: str, reauth: bool) -> None:
+    """Upload output.mp4 + title/description/thumbnail to YouTube as PUBLIC.
+
+    Separate from `run` so you can review artifacts first. Requires:
+      pip install -e '.[youtube]'
+      secrets/client_secret.json  (Desktop OAuth client from Google Cloud)
+    First run opens a browser; later runs reuse secrets/youtube_token.json.
+    """
+    result = upload_project(
+        project_dir,
+        output_name=output_name,
+        force_reauth=reauth,
+    )
+    log_artifact(project_dir / "youtube_upload.json", note=result.url)
+    click.echo(f"Public: {result.url}")
 
 
 @main.command()

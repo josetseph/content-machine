@@ -10,10 +10,8 @@ import yaml
 from content_machine.config import load_config
 from content_machine.llm_client import LLMClient
 from content_machine.llm_instructions import (
-    CHARACTER_APPEARANCE_RULES,
     CHARACTER_CONSISTENCY_RULES,
-    CHARACTER_ENRICHMENT_RULES,
-    CHARACTER_FIELD_GUIDE,
+    CHARACTER_PLANNING_RULES,
     CHARACTER_RENDERABILITY_RULES,
     DEFINITIVE_VISUAL_RULES,
     POSITIVE_ONLY_RULES,
@@ -137,14 +135,22 @@ def description_overlap(a: str, b: str) -> float:
 
 
 def validate_character_distinction(chars: dict[str, dict[str, Any]]) -> None:
-    """Raise if two character descriptions are too similar."""
+    """Raise if two character descriptions are too similar or too thin to lock identity."""
     cfg = load_config().get("character_planning", {})
     threshold = float(cfg.get("similarity_threshold", 0.72))
+    min_chars = int(cfg.get("min_description_chars", 280))
     names = sorted(chars.keys())
     for i, name_a in enumerate(names):
         desc_a = character_description(chars[name_a])
         if not desc_a:
             raise RuntimeError(f"Character {name_a!r} has an empty description.")
+        if len(desc_a) < min_chars:
+            raise RuntimeError(
+                f"Character {name_a!r} description is too short ({len(desc_a)} < {min_chars} chars). "
+                "Detailed lockable sheets need silhouette, face anchors, a pinned marking, "
+                "and signature wardrobe or permanent body covering. Edit characters/*.yaml or "
+                "regenerate with --force."
+            )
         for name_b in names[i + 1 :]:
             desc_b = character_description(chars[name_b])
             overlap = description_overlap(desc_a, desc_b)
@@ -192,24 +198,31 @@ def plan_characters_from_script(
 def _plan_characters_llm(script: str, style: dict[str, Any]) -> dict[str, dict[str, Any]]:
     cp = character_planning(style)
     style_name = style.get("name", "custom")
+    style_prompt = " ".join(str(style.get("style_prompt", "")).split()).strip()
+    style_brief = " ".join(str(style.get("style_brief", "")).split()).strip()
 
-    system = (
-        "Extract all characters from the full narration script and write a VERBOSE reusable "
-        "appearance design sheet for each character. "
-        "When the script is thin on looks, invent a complete distinctive design — never be brief. "
-        "If two characters share a similar role, give each clearly distinguishing visual traits "
-        "(different colors, age, build, silhouette, anatomical standout features — never clothing). "
-        f"{CHARACTER_FIELD_GUIDE} "
-        f"{CHARACTER_APPEARANCE_RULES} "
-        f"{CHARACTER_ENRICHMENT_RULES} "
-        f"{CHARACTER_CONSISTENCY_RULES} "
-        f"{CHARACTER_RENDERABILITY_RULES} "
-        f"Target art style: {style_name}. Always write maximum-detail rich design sheets. "
-        f"{cp.get('guide', '').strip()} "
-        f"{POSITIVE_ONLY_RULES} "
-        f"{DEFINITIVE_VISUAL_RULES}"
-    )
-    user_payload: dict[str, Any] = {"script": script, "style": style_name}
+    system_parts = [
+        "Extract all characters from the narration script and write one DETAILED reusable "
+        "character design sheet per character. Sheets must lock identity across every scene "
+        "(signature wardrobe/markings, face anchors, silhouette) — not sparse body stubs.",
+        CHARACTER_PLANNING_RULES,
+        CHARACTER_CONSISTENCY_RULES,
+        CHARACTER_RENDERABILITY_RULES,
+        POSITIVE_ONLY_RULES,
+        DEFINITIVE_VISUAL_RULES,
+    ]
+    guide = cp.get("guide", "").strip()
+    if guide:
+        system_parts.append(f"Style-specific character guide:\n{guide}")
+    system = "\n\n".join(system_parts)
+
+    user_payload: dict[str, Any] = {
+        "script": script,
+        "style_name": style_name,
+        "style_prompt": style_prompt,
+    }
+    if style_brief:
+        user_payload["style_brief"] = style_brief
     example = cp.get("example", "").strip()
     if example:
         user_payload["example_description"] = example

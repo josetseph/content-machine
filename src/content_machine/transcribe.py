@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 from content_machine.config import load_config
+from content_machine.memory import release_accelerator_memory
 from content_machine.models import WhisperRaw, WhisperSegment, WordTiming
 
 
@@ -17,34 +18,42 @@ def transcribe_audio(audio_path: Path, output_path: Path) -> WhisperRaw:
     models_root = cfg.get("models_root")
     if models_root:
         model_kwargs["download_root"] = str(models_root)
-    model = WhisperModel(
-        model_ref,
-        device=cfg.get("device", "auto"),
-        compute_type=cfg.get("compute_type", "int8"),
-        **model_kwargs,
-    )
-    segments_iter, _ = model.transcribe(
-        str(audio_path),
-        word_timestamps=cfg.get("word_timestamps", True),
-    )
-    segments: list[WhisperSegment] = []
-    for seg in segments_iter:
-        words = [
-            WordTiming(word=w.word.strip(), start=w.start, end=w.end)
-            for w in (seg.words or [])
-        ]
-        segments.append(
-            WhisperSegment(
-                text=seg.text.strip(),
-                start=seg.start,
-                end=seg.end,
-                words=words,
-            )
+
+    model = None
+    try:
+        model = WhisperModel(
+            model_ref,
+            device=cfg.get("device", "auto"),
+            compute_type=cfg.get("compute_type", "int8"),
+            **model_kwargs,
         )
-    result = WhisperRaw(segments=segments)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(result.model_dump_json(indent=2))
-    return result
+        segments_iter, _ = model.transcribe(
+            str(audio_path),
+            word_timestamps=cfg.get("word_timestamps", True),
+        )
+        # Exhaust the iterator while the model is still alive.
+        segments: list[WhisperSegment] = []
+        for seg in segments_iter:
+            words = [
+                WordTiming(word=w.word.strip(), start=w.start, end=w.end)
+                for w in (seg.words or [])
+            ]
+            segments.append(
+                WhisperSegment(
+                    text=seg.text.strip(),
+                    start=seg.start,
+                    end=seg.end,
+                    words=words,
+                )
+            )
+        result = WhisperRaw(segments=segments)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(result.model_dump_json(indent=2))
+        return result
+    finally:
+        if model is not None:
+            del model
+        release_accelerator_memory()
 
 
 def find_audio(project_dir: Path) -> Path:

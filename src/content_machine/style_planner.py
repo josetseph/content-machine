@@ -56,36 +56,46 @@ def plan_style_from_brief(
         system = (
             "You are an art director expanding a SHORT style brief into a reusable project "
             "style sheet for an automated YouTube illustration pipeline. "
-            "style_prompt is a SHORT Style-block north star pasted into every Z-Image 6-part "
-            "prompt — keep it general and compact. "
+            "style_prompt is a compact Style-block north star pasted into every Z-Image 6-part "
+            "prompt — keep it general (art direction + color grade + texture), not a novel. "
             "Return JSON only with this shape:\n"
             "{\n"
             '  "name": "short_slug",\n'
-            '  "style_prompt": "SHORT Style north star (~25-60 words): one art direction + '
+            '  "style_prompt": "compact Style north star: one art direction + '
             'color grade + texture target",\n'
             '  "director_defaults": "optional short lighting/composition preferences",\n'
             '  "negative_prompt": "comma-separated avoid-list for this style",\n'
             '  "character_planning": {\n'
-            '    "guide": "how to write SIMPLE body-only character design sheets in THIS art style '
-            '(few strong anatomical traits + one standout body feature; NO clothing/accessories)",\n'
-            '    "example": "one SHORT example character description (~4–6 sentences, body only)"\n'
+            '    "guide": "how to write DETAILED ORIGINAL lockable character sheets in THIS art style '
+            '(silhouette, face anchors, unique markings; coherent prose; no stock costume recipes)",\n'
+            '    "example": "one DETAILED original sample character for THIS style only"\n'
             "  }\n"
             "}\n"
             "style_prompt rules:\n"
-            "- SHORT: one main art direction, one color-grade phrase, one texture target.\n"
+            "- Compact: one main art direction, one color-grade phrase, one texture target.\n"
             "- Do NOT dump lighting setups, camera plans, or long essays — those belong in "
             "each scene's Lighting/Composition blocks.\n"
-            "- If the brief references a show/film, translate into concrete visual traits — "
-            "do NOT use character names or copyrighted logos.\n"
+            "- If the brief references a show/film, translate into concrete visual traits "
+            "(line weight, palette, texture) — do NOT use character names, logos, or "
+            "franchise costume kits in style_prompt / director_defaults / character_planning "
+            "guide or example.\n"
             "negative_prompt rules:\n"
             "- Provide ONLY style-specific avoid terms (franchise bans + art-style drift). "
             "A quality baseline (lowres/watermark/…) is merged in code — do not repeat it.\n"
             "- Keep it SHORT: e.g. photorealistic, 3d render, Bugs Bunny, Looney Tunes. "
             "Do NOT dump a giant generic quality list — anatomy/bleed terms come from a lean "
             "pipeline baseline at generate time.\n"
-            "character_planning must push SIMPLE body-only sheets (silhouette, coat color, "
-            "one anatomical standout, eyes). Explicitly forbid gloves, bowties, collars, "
-            "ribbons, hats, shoes, and other wardrobe — they cause identity drift.\n"
+            "character_planning.guide/example rules:\n"
+            "- Teach DETAILED identity-lock sheets for THIS style's creature/body presentation.\n"
+            "- Require originality: invent traits from first principles for this project; "
+            "do not recycle stock recognisable cartoon/costume tropes or known-character kits.\n"
+            "- Cover silhouette, base color, head/face anchors, one pinned marking, extremities, "
+            "and clothing only when the style needs it — and then invent ORIGINAL outfits per "
+            "character, never a shared default accessory recipe.\n"
+            "- Do NOT seed the guide or example with specific accessory recipes.\n"
+            "- The example is ONE original sample for structure/density only; other characters "
+            "must get different invented traits.\n"
+            "- Write coherent prose as long as needed — no sentence-count quota.\n"
             "The style_prompt, director_defaults, and character_planning.example are POSITIVE "
             "prompt text and MUST follow the positive-only language rules below. Only the "
             "negative_prompt may name franchises/characters or use avoid-language.\n"

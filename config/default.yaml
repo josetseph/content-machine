@@ -1,8 +1,30 @@
 comfyui:
   host: 127.0.0.1
   port: 8188
-  # Image workflow — model/LoRA/sampler live in the graph, not in code.
-  workflow: comfy-ui/Final.json
+  # Stills backend for the whole pipeline (plan-scenes / generate-images / thumbnail).
+  # Switch once here: zimage | krea2
+  image_backend: zimage
+  backends:
+    zimage:
+      workflow: comfy-ui/zimage.json
+      # Node IDs match comfy-ui/zimage.json
+      workflow_patch:
+        prompt: ["20", "text"]
+        seed: ["54", "seed"]
+        prefix: ["151", "filename_prefix"]
+        negative: ["153", "text"]
+        width: ["167", "width"]
+        height: ["167", "height"]
+    krea2:
+      workflow: comfy-ui/krea2.json
+      # Same node layout as zimage (prompt / seed / size / negative).
+      workflow_patch:
+        prompt: ["20", "text"]
+        seed: ["54", "seed"]
+        prefix: ["151", "filename_prefix"]
+        negative: ["153", "text"]
+        width: ["167", "width"]
+        height: ["167", "height"]
   output_dir: /Volumes/NAS/Projects/ComfyUI/output
   input_dir: /Users/josetseph/ComfyUI-Shared/input
 
@@ -45,6 +67,8 @@ scene_planner:
 
 character_planning:
   similarity_threshold: 0.72
+  # Floor against sparse stubs; no upper length cap — sheets may be as long as needed.
+  min_description_chars: 280
 
 llm:
   # In-process GGUF via llama-cpp-python (no LM Studio). Set provider: lmstudio to use the API.
@@ -75,6 +99,15 @@ llm:
 thumbnail:
   width: 1280
   height: 720
+
+# YouTube upload (`content-machine upload`). OAuth only — API keys cannot upload.
+# Put Desktop client JSON at secrets/client_secret.json; token is created on first login.
+youtube:
+  secrets_dir: secrets
+  client_secret: secrets/client_secret.json
+  token: secrets/youtube_token.json
+  # 22 = People & Blogs (YouTube category ID)
+  category_id: "22"
 
 video:
   motion_mode: scene

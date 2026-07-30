@@ -15,18 +15,11 @@ from content_machine.llm_instructions import DEFAULT_NEGATIVE_PROMPT
 from content_machine.models import BenchmarkEntry, ImageJob
 from content_machine.project_log import log_image_job
 
-# ComfyUI INT seed bounds (rgthree Seed node / KSampler).
+# ComfyUI INT seed bounds (rgthree Seed node / KSampler / RandomNoise).
 COMFYUI_MAX_SEED = 2**50
 
-
-def clamp_comfy_seed(seed: int) -> int:
-    """Map any integer seed into ComfyUI's accepted range."""
-    mod = COMFYUI_MAX_SEED
-    return int(seed) % mod
-
-# Node IDs match comfy-ui/Final.json — update when the graph changes, or override via
-# comfyui.workflow_patch in config/default.yaml.
-DEFAULT_WORKFLOW_PATCH = {
+# Fallback when config omits backends.*.workflow_patch (zimage / krea2 share node IDs).
+DEFAULT_ZIMAGE_PATCH = {
     "prompt": ("20", "text"),
     "seed": ("54", "seed"),
     "prefix": ("151", "filename_prefix"),
@@ -35,24 +28,76 @@ DEFAULT_WORKFLOW_PATCH = {
     "height": ("167", "height"),
 }
 
+# Back-compat alias for older tests/imports.
+DEFAULT_WORKFLOW_PATCH = DEFAULT_ZIMAGE_PATCH
+
+
+def clamp_comfy_seed(seed: int) -> int:
+    """Map any integer seed into ComfyUI's accepted range."""
+    mod = COMFYUI_MAX_SEED
+    return int(seed) % mod
+
+
+def _as_patch_tuple(value: Any) -> tuple[str, str]:
+    if isinstance(value, (list, tuple)) and len(value) == 2:
+        return str(value[0]), str(value[1])
+    raise RuntimeError(f"Invalid workflow_patch entry (want [node, field]): {value!r}")
+
 
 class ComfyClient:
-    def __init__(self) -> None:
+    def __init__(self, backend: str | None = None) -> None:
         cfg = load_config()["comfyui"]
         self.base_url = f"http://{cfg['host']}:{cfg['port']}"
         self.output_dir = Path(cfg["output_dir"])
         self.input_dir = Path(cfg["input_dir"])
         self.cfg = cfg
+        self.backend = (backend or cfg.get("image_backend") or "zimage").strip().lower()
+
+    def _ensure_backend(self) -> str:
+        backend = getattr(self, "backend", None)
+        if not backend:
+            backend = (self.cfg.get("image_backend") or "zimage")
+            self.backend = str(backend).strip().lower()
+        return self.backend
+
+    def _backend_cfg(self) -> dict[str, Any]:
+        backend = self._ensure_backend()
+        backends = self.cfg.get("backends") or {}
+        if isinstance(backends, dict) and backend in backends:
+            entry = backends[backend]
+            if not isinstance(entry, dict):
+                raise RuntimeError(
+                    f"comfyui.backends.{backend} must be a mapping with workflow/…"
+                )
+            return entry
+
+        # Legacy single-workflow config (pre-backends).
+        if self.cfg.get("workflow"):
+            return {
+                "workflow": self.cfg["workflow"],
+                "workflow_patch": {},
+            }
+        raise RuntimeError(
+            f"Unknown image backend {backend!r}. "
+            f"Configure comfyui.backends.{backend} in config/default.yaml."
+        )
 
     def _patch_spec(self) -> dict[str, Any]:
+        backend = self._backend_cfg()
+        raw = backend.get("workflow_patch") or {}
+        # Top-level workflow_patch still overrides for the active backend.
         overrides = self.cfg.get("workflow_patch") or {}
-        return {**DEFAULT_WORKFLOW_PATCH, **overrides}
+        merged = {**DEFAULT_ZIMAGE_PATCH, **raw, **overrides}
+        return {key: _as_patch_tuple(val) for key, val in merged.items()}
 
     def _workflow_path(self) -> Path:
-        raw = self.cfg.get("workflow")
+        name = self._ensure_backend()
+        backend = self._backend_cfg()
+        raw = backend.get("workflow") or self.cfg.get("workflow")
         if not raw:
             raise RuntimeError(
-                "Set comfyui.workflow to comfy-ui/Final.json."
+                f"Set comfyui.backends.{name}.workflow "
+                "(e.g. comfy-ui/zimage.json or comfy-ui/krea2.json)."
             )
         return resolve_path(raw)
 
@@ -65,8 +110,8 @@ class ComfyClient:
     def _require_node(self, wf: dict, node: str, field: str) -> None:
         if node not in wf:
             raise RuntimeError(
-                f"ComfyUI workflow missing required node {node!r}. "
-                f"Update workflow_patch in config or edit comfy-ui/Final.json."
+                f"ComfyUI workflow missing required node {node!r} "
+                f"(backend={self.backend}). Update workflow_patch in config."
             )
         inputs = wf[node].get("inputs")
         if not isinstance(inputs, dict) or field not in inputs:
@@ -81,7 +126,7 @@ class ComfyClient:
     def _patch(self, workflow: dict, job: ImageJob) -> dict[str, Any]:
         if job.reference_image:
             raise ValueError(
-                "reference_image is not supported. All images use comfy-ui/Final.json txt2img only."
+                "reference_image is not supported. Stills use txt2img workflows only."
             )
 
         wf = copy.deepcopy(workflow)
@@ -90,9 +135,6 @@ class ComfyClient:
         p_node, p_field = patch["prompt"]
         self._set_input(wf, p_node, p_field, job.prompt)
 
-        # Seed is intentionally left to the workflow (comfy-ui/Final.json) so a
-        # single project stays consistent. Only override when a job explicitly
-        # carries one (e.g. regenerate-image --seed).
         if job.seed is not None and "seed" in patch:
             s_node, s_field = patch["seed"]
             self._set_input(wf, s_node, s_field, clamp_comfy_seed(job.seed))
@@ -128,7 +170,8 @@ class ComfyClient:
             if resp.is_error:
                 detail = resp.text.strip()
                 raise RuntimeError(
-                    f"ComfyUI rejected prompt ({resp.status_code}): {detail or resp.reason_phrase}"
+                    f"ComfyUI rejected prompt ({resp.status_code}): "
+                    f"{detail or resp.reason_phrase}"
                 )
             return resp.json()["prompt_id"]
 
@@ -144,12 +187,15 @@ class ComfyClient:
                     status = history[prompt_id].get("status", {})
                     if status.get("completed"):
                         if status.get("status_str") == "error":
-                            raise RuntimeError(f"ComfyUI prompt failed: {history[prompt_id]}")
+                            raise RuntimeError(
+                                f"ComfyUI prompt failed: {history[prompt_id]}"
+                            )
                         return
                 now = time.time()
                 if now - last_heartbeat >= 60.0:
                     print(
-                        f"  …still waiting on ComfyUI ({int(now - start)}s)",
+                        f"  …still waiting on ComfyUI ({self.backend}) "
+                        f"({int(now - start)}s)",
                         flush=True,
                     )
                     last_heartbeat = now
@@ -161,6 +207,14 @@ class ComfyClient:
         if not matches:
             matches = sorted(self.output_dir.glob(f"{prefix}*.png"))
         return matches[-1] if matches else None
+
+    def health_check(self) -> bool:
+        try:
+            with httpx.Client(timeout=5.0) as client:
+                resp = client.get(f"{self.base_url}/system_stats")
+                return resp.status_code == 200
+        except Exception:
+            return False
 
     def generate_image(
         self,
@@ -238,45 +292,34 @@ class ComfyClient:
             if force or not (images_dir / f"{job.filename}.png").exists()
         )
         print(
-            f"Image generation: {to_render} to render, "
-            f"{total - to_render} skipped (already exist), {total} total",
+            f"ComfyUI backend={self.backend} workflow={self._workflow_path().name} "
+            f"({to_render} to render / {total} total)",
             flush=True,
         )
-
+        rendered = 0
         for i, job in enumerate(jobs, start=1):
             dest = images_dir / f"{job.filename}.png"
-            skip = dest.exists() and not force
-            label = job.filename
-            if job.beat_id is not None:
-                label = f"{job.filename} (beat #{job.beat_id})"
-            if skip:
-                print(f"[{i}/{total}] skip {label}", flush=True)
+            will_render = force or not dest.exists()
+            if will_render:
+                rendered += 1
+                print(
+                    f"[{i}/{total}] rendering {job.filename} "
+                    f"(queue {rendered}/{to_render})…",
+                    flush=True,
+                )
             else:
-                print(f"[{i}/{total}] generating {label}...", flush=True)
+                print(f"[{i}/{total}] skip existing {job.filename}", flush=True)
             path, elapsed = self.generate_image(
                 job, dest, force=force, project_dir=project_dir
             )
-            if not skip:
-                print(f"[{i}/{total}] done {label} ({elapsed:.1f}s)", flush=True)
             paths.append(path)
-            if benchmark is not None:
-                entry = BenchmarkEntry(
-                    scene_id=job.scene_id,
-                    motion_mode="",
-                    image_sec=elapsed if not job.suffix else None,
+            if benchmark is not None and elapsed > 0:
+                benchmark.append(
+                    BenchmarkEntry(
+                        stage="image",
+                        item=job.filename,
+                        elapsed_sec=elapsed,
+                        extra={"backend": self.backend, "scene_id": job.scene_id},
+                    )
                 )
-                if job.suffix == "_a":
-                    entry.image_a_sec = elapsed
-                elif job.suffix == "_b":
-                    entry.image_b_sec = elapsed
-                benchmark.append(entry)
-        print(f"Image generation complete ({total} images).", flush=True)
         return paths
-
-    def health_check(self) -> bool:
-        try:
-            with httpx.Client(timeout=5.0) as client:
-                resp = client.get(f"{self.base_url}/system_stats")
-                return resp.status_code == 200
-        except Exception:
-            return False

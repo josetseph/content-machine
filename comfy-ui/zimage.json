@@ -35,7 +35,7 @@
         0
       ],
       "steps": 8,
-      "cfg": 2,
+      "cfg": 1,
       "sampler_name": "res_multistep",
       "scheduler": "simple",
       "denoise": 1,
@@ -63,7 +63,7 @@
   },
   "20": {
     "inputs": {
-      "text": "Classic original 2D hand-drawn cartoon illustration with bold expressive ink outlines, variable line weight, exaggerated rubbery proportions, squash and stretch, vibrant saturated primary colors, flat cel-shading, minimal gradients. Clean polished finish. High-contrast lighting with sharp defined shadow edges. Backgrounds painterly and soft for contrast with sharp character lines. A medium 16:9 side-profile still of Hare (An adult male hare with a lean, lanky, and athletic body type characterized by long, slender limbs and powerful hind legs. His fur is a creamy off-white color with distinct light tan patches on his haunches and the tips of his ears. He has a large head featuring oversized, expressive hazel eyes, a small pink nose, and two prominent, slightly protruding white front teeth. His ears are exceptionally long and stand upright, tipped with dark chocolate brown fur. He wears a vibrant teal and gold horizontally striped sleeveless tracksuit vest made of a shiny synthetic fabric and a bright orange sweatband on his left wrist. His silhouette is tall and vertical, defined by his upright ears and elongated limbs) and Tortoise (An elderly male tortoise with a short, stout, and heavy-set body proportion. His skin is a weathered mossy green with dark brown speckles, and he carries a large, domed shell featuring a geometric pattern of deep forest green and ochre. His face is wrinkled with heavy lids over small, wise dark brown eyes and a small, hooked beak-like mouth. His limbs are short, thick, and pillar-like, ending in three stubby claws. He wears a small, weathered brown leather satchel with a single strap across his chest and a tiny, faded yellow bandana tied around his neck. His silhouette is low-slung, wide, and rounded by his large shell) standing on a dirt path in a vibrant meadow. Hare leans forward with a wide, mocking grin and a playful pointing gesture, while Tortoise stands nearby with a stoic, unimpressed expression. Simple green grass and a few white daisies, uncluttered background. The scene is set in sunny meadow path.",
+      "text": "minimalist emblem logo, open book with pages curving into a play button triangle at center, \nbold thick outline, glossy gradient fill (deep blue #1e3a8a to violet #7c3aed to magenta accent), \nflat vector icon style, subtle inner glow, centered composition, transparent/plain dark background, \ncrisp clean edges, professional app-icon aesthetic, no text, no watermark, no characters",
       "clip": [
         "149",
         0
@@ -118,7 +118,7 @@
   },
   "153": {
     "inputs": {
-      "text": "photorealistic, 3d render, cgi, anime, manga, realistic textures, blurry, low resolution, watermark, text, logo, grainy, sketch, watercolor, oil painting, distorted anatomy, messy lines, 3d depth, realistic fur, realistic hair, bugs bunny, looney tunes, warner bros rabbit, grey cartoon rabbit, classic bugs bunny look, copyrighted character, famous cartoon rabbit lookalike, disney rabbit, roger rabbit",
+      "text": "photorealistic, text, watermark, signature, busy background, characters, \ngradient banding, blurry edges, asymmetrical, cluttered",
       "clip": [
         "149",
         0

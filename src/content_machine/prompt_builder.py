@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from content_machine.characters import (
+    character_token,
     character_token_lookup,
     load_character_prompt_map,
 )
@@ -62,6 +63,41 @@ def expand_character_tokens(
     return _TOKEN_RE.sub(_replace, text), used
 
 
+def collapse_inline_sheets_to_tokens(
+    text: str,
+    characters: dict[str, str],
+) -> str:
+    """Replace ``Name (description)`` with ``[token]`` for manifest storage."""
+    if not text or not characters:
+        return text
+    for name in sorted(characters, key=len, reverse=True):
+        pattern = re.compile(
+            rf"\b{re.escape(name)}\s*\([^)]*\)",
+            re.IGNORECASE,
+        )
+        text = pattern.sub(character_token(name), text)
+    return text
+
+
+def refresh_baked_character_sheets(
+    text: str,
+    characters: dict[str, str],
+) -> str:
+    """Update stale ``Name (…)`` inline sheets from live YAML (legacy manifests)."""
+    if not text or not characters:
+        return text
+    for name in sorted(characters, key=len, reverse=True):
+        desc = sanitize_visual_text(characters.get(name, "").strip())
+        if not desc:
+            continue
+        pattern = re.compile(
+            rf"\b{re.escape(name)}\s*\([^)]*\)",
+            re.IGNORECASE,
+        )
+        text = pattern.sub(f"{name} ({desc})", text)
+    return text
+
+
 def build_scene_prompt(
     scene: Scene,
     characters: dict[str, str] | None = None,
@@ -73,14 +109,18 @@ def build_scene_prompt(
             f"Scene {scene.id} has empty positive_prompt. Re-run plan-scenes."
         )
     characters = characters or {}
-    if characters and _TOKEN_RE.search(prompt):
+    if not characters:
+        return prompt
 
-        def _describe(name: str) -> str:
-            return sanitize_visual_text(characters.get(name, "").strip())
+    def _describe(name: str) -> str:
+        return sanitize_visual_text(characters.get(name, "").strip())
 
+    if _TOKEN_RE.search(prompt):
         prompt, _ = expand_character_tokens(
             prompt, characters, inline=True, describe=_describe
         )
+    else:
+        prompt = refresh_baked_character_sheets(prompt, characters)
     return prompt
 
 
@@ -112,7 +152,7 @@ def resolve_negative_prompt(
     *,
     scene: Scene | None = None,
 ) -> str:
-    """Negative for Final.json: baseline + project style + optional scene negative."""
+    """Negative for zimage.json: baseline + project style + optional scene negative."""
     style_neg = " ".join(str(style.get("negative_prompt", "")).split()).strip()
     scene_neg = ""
     if scene is not None:

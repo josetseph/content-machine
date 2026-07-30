@@ -51,19 +51,19 @@ def plan_thumbnail(
     force: bool = False,
     unload_after: bool = True,
 ) -> ThumbnailPlan:
-    """LLM pass: thumbnail overlay text + image prompt from script (separate from title pass)."""
+    """LLM pass: thumbnail overlay text + image prompt from script."""
     out = thumbnail_plan_path(project_dir)
-    if out.exists() and not force:
-        print(f"Skipping plan-thumbnail (exists): {out}", flush=True)
-        return load_thumbnail_plan(project_dir)
-
-    if not title_path(project_dir).exists():
-        raise FileNotFoundError(
-            f"Missing {title_path(project_dir)}. Run plan-title first so overlay text "
-            "can differ from the video title."
-        )
-
     try:
+        if out.exists() and not force:
+            print(f"Skipping plan-thumbnail (exists): {out}", flush=True)
+            return load_thumbnail_plan(project_dir)
+
+        if not title_path(project_dir).exists():
+            raise FileNotFoundError(
+                f"Missing {title_path(project_dir)}. Run plan-title first so overlay text "
+                "can differ from the video title."
+            )
+
         script = read_script(project_dir)
         title_plan = load_title_plan(project_dir)
         style = load_project_style(project_dir)
@@ -83,8 +83,10 @@ def plan_thumbnail(
             "director_defaults": style.get("director_defaults", ""),
             "overlay_word_max_letters": _MAX_OVERLAY_WORD_LEN,
             "note": (
-                "Prefer a 2–3 word ALL-CAPS hook with short common words "
-                "(e.g. TOO LATE!, HE SLEPT!). "
+                "overlay_text MUST fit THIS script's unique stakes/moral/twist — "
+                "not a reusable stock hook from another fable. "
+                "Include hook_reason citing a concrete beat. "
+                "Prefer a 2–3 word ALL-CAPS hook with short common words. "
                 "Subject must use Character A/B + [tokens]. "
                 "Pipeline will inject letter-perfect typography and character sheets."
             ),
@@ -115,11 +117,12 @@ def plan_thumbnail(
         out.write_text(plan.model_dump_json(indent=2))
         print(f"Wrote thumbnail plan → {out}", flush=True)
         print(f"Overlay: {plan.overlay_text!r}", flush=True)
+        if plan.hook_reason:
+            print(f"Hook reason: {plan.hook_reason}", flush=True)
         return plan
     finally:
         if unload_after:
             LLMClient().unload_models()
-
 
 def _assemble_thumbnail(
     raw: dict,
@@ -131,6 +134,7 @@ def _assemble_thumbnail(
     style_negative: str = "",
 ) -> ThumbnailPlan:
     overlay = " ".join(str(raw.get("overlay_text", "")).split()).strip()
+    hook_reason = " ".join(str(raw.get("hook_reason", "")).split()).strip()
     image_prompt = " ".join(str(raw.get("image_prompt", "")).split()).strip()
     negative = " ".join(str(raw.get("negative_prompt", "")).split()).strip()
     characters = characters or {}
@@ -162,6 +166,7 @@ def _assemble_thumbnail(
         image_prompt=image_prompt,
         negative_prompt=negative,
         seed=seed,
+        hook_reason=hook_reason,
     )
 
 
@@ -208,11 +213,10 @@ def harden_thumbnail_positive(
             else:
                 prompt = f"{prompt} 6. Constraints: {cast_lock}."
 
-    letter_spell = _letter_spell(overlay_text)
     typography = (
         f"Typography: render the EXACT uppercase text \"{overlay_text}\" "
         f"letter-perfect as bold high-contrast yellow sans-serif with thick black outline "
-        f"in the clear upper-left sky area. Spell each character exactly: {letter_spell}. "
+        f"in the clear upper-left sky area. "
         f"No misspellings, no extra letters, no missing letters, no alternate wording."
     )
     prompt = f"{prompt.rstrip('.')} {typography}"
@@ -237,16 +241,6 @@ def _cast_count(raw: dict, characters: dict[str, str]) -> int | None:
         # Fallback: count Character A/B/C labels already in the prompt later; unknown → 2 max hint
         return None
     return None
-
-
-def _letter_spell(overlay: str) -> str:
-    """H-E / S-L-E-P-T-! — helps T2I lock letter sequence (no spaces that get collapsed)."""
-    parts: list[str] = []
-    for word in overlay.split():
-        chars = [c for c in word.upper() if c.isalnum() or c in "!?."]
-        if chars:
-            parts.append("-".join(chars))
-    return " / ".join(parts) if parts else overlay.upper()
 
 
 def _overlay_misspell_bans(overlay: str) -> str:
@@ -305,13 +299,19 @@ def _validate_thumbnail(
             f"overlay_text must be 2–5 words, got {len(words)}: {plan.overlay_text!r}"
         )
 
+    reason = " ".join(str(plan.hook_reason or "").split()).strip()
+    if len(reason.split()) < 4:
+        raise RuntimeError(
+            "hook_reason must explain (in a short sentence) how overlay_text maps to "
+            f"THIS script's stakes/moral/twist. Got: {plan.hook_reason!r}"
+        )
+
     for w in words:
         letters = re.sub(r"[^A-Za-z]", "", w)
         if len(letters) > _MAX_OVERLAY_WORD_LEN:
             raise RuntimeError(
                 f"overlay_text word {w!r} has {len(letters)} letters "
-                f"(max {_MAX_OVERLAY_WORD_LEN}). Use shorter, easier-to-spell words "
-                f"(e.g. HE SLEPT!, TOO LATE!, SLOW WINS!)."
+                f"(max {_MAX_OVERLAY_WORD_LEN}). Use shorter, easier-to-spell words."
             )
 
     overlay_norm = _normalize_hook(plan.overlay_text)

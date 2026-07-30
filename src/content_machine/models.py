@@ -63,9 +63,9 @@ class Scene(BaseModel):
     camera: str = ""
     objects: list[str] = Field(default_factory=list)
     emotion: str = ""
-    # Full Z-Image 6-part positive for ComfyUI Final.json (plan-scenes writes this).
+    # Labeled 6-part still prompt for ComfyUI (zimage / krea2).
     positive_prompt: str = ""
-    # ComfyUI Final.json negative CLIP text for this scene still.
+    # ComfyUI negative CLIP text for this scene still.
     negative_prompt: str = ""
 
 
@@ -132,7 +132,7 @@ class FrameBeat(BaseModel):
     location: str = ""
     beat_type: Literal["anchor", "cutaway", "landing"] = "anchor"
     transition_hint: str = ""
-    # ComfyUI Final.json negative CLIP text for this beat.
+    # ComfyUI negative CLIP text for this beat.
     negative_prompt: str = ""
     reuse_of: int | None = None
     image_filename: str | None = None
@@ -203,3 +203,5 @@ class ThumbnailPlan(BaseModel):
     image_prompt: str
     negative_prompt: str
     seed: int = 0
+    # Why this overlay fits THIS script (planning aid; not rendered on the image).
+    hook_reason: str = ""

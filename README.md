@@ -9,10 +9,12 @@ cd content-machine
 python -m venv .venv
 source .venv/bin/activate
 pip install -e '.[tts]'
+# optional: pip install -e '.[youtube]'   # for content-machine upload
 ```
 
 Requires:
-- ComfyUI at `http://127.0.0.1:8188` with **`comfy-ui/Final.json`** (images)
+
+- ComfyUI at `http://127.0.0.1:8188` with the workflow for your chosen stills backend (`comfy-ui/zimage.json` and/or `comfy-ui/krea2.json`)
 - Qwen3-TTS VoiceDesign on disk (`tts.model_path` in `config/default.yaml`)
   - Optional sibling `Qwen3-TTS-12Hz-1.7B-Base` enables design→clone for more stable long narration
 - Local GGUF LLM via **llama-cpp-python** (default: `/Volumes/NAS/Projects/models/gemma-4-12B-it-QAT-GGUF`)
@@ -21,16 +23,47 @@ Requires:
 - Whisper (faster-whisper); CT2 model on NAS (`config/default.yaml` → `whisper.model_path`)
 - `ffmpeg` on PATH (encodes TTS wav → `audio.mp3`)
 
-### How to start ComfyUI
+
+
+### Start ComfyUI
 
 ```bash
 cd /Users/josetseph/Projects/ComfyUI/
-.venv/bin/python3 main.py --enable-manager --use-pytorch-cross-attention --input-directory /Volumes/NAS/Projects/ComfyUI/input --output-directory /Volumes/NAS/Projects/ComfyUI/output
+.venv/bin/python3 main.py --enable-manager --use-pytorch-cross-attention --input-directory /Volumes/NAS/Projects/ComfyUI/input --output-directory /Volumes/NAS/Projects/ComfyUI/output --cache-none
 ```
+
+
+
+### Switch stills backend (Z-Image ↔ Krea 2)
+
+One setting in `config/default.yaml`:
+
+```yaml
+comfyui:
+  # Switch once here: zimage | krea2
+  image_backend: krea2   # or: zimage
+```
+
+
+| Backend  | Workflow               | Prompts                          |
+| -------- | ---------------------- | -------------------------------- |
+| `zimage` | `comfy-ui/zimage.json` | Same labeled 6-part still prompt |
+| `krea2`  | `comfy-ui/krea2.json`  | Same labeled 6-part still prompt |
+
+
+Both use the same planning path — only the ComfyUI model/workflow changes. After switching:
+
+```bash
+content-machine generate-images "$PROJECT" --force
+```
+
+(`plan-scenes --force` only if you also want fresh prompts.) Both backends write PNGs to the same `images/` folder.
 
 ---
 
-## New project checklist
+
+
+## New project
 
 ```bash
 PROJECT=projects/my-video
@@ -50,13 +83,58 @@ content-machine preview-duration "$PROJECT"
 
 ---
 
-## Full pipeline (stage by stage)
 
-Most stages skip if their output already exists. Pass `--force` to redo that stage.
+
+## Full pipeline
+
+Most stages skip if their output already exists. Pass `--force` on a batch (or an individual stage) to redo. Individual stage commands still exist for targeted fixes.
 
 Set `PROJECT=projects/sample` (or your folder) once, then run in order:
 
-### 1. Style — `plan-style`
+```bash
+content-machine initialize-project "$PROJECT"   # LLM once: plan-style + plan-voice
+content-machine generate-voice "$PROJECT"       # Qwen3-TTS (separate model)
+content-machine align "$PROJECT"                # Whisper (separate model)
+content-machine prepare-project "$PROJECT"      # LLM once: characters + scenes + title + description + thumbnail plan
+# Optional: edit characters/*.yaml / style.yaml, then:
+#   content-machine prepare-project "$PROJECT" --force   # or plan-scenes --force alone
+content-machine generate-all-images "$PROJECT"  # ComfyUI: scene stills, then thumbnail
+content-machine assemble "$PROJECT"             # always rebuilds output.mp4
+# Review title.txt / description.txt / thumbnail.png / output.mp4, then:
+content-machine upload "$PROJECT"               # YouTube PUBLIC (separate on purpose)
+```
+
+
+| Batch                 | Stages (same skip/`--force` rules as individuals)                                    |
+| --------------------- | ------------------------------------------------------------------------------------ |
+| `initialize-project`  | `plan-style`, `plan-voice`                                                           |
+| *(separate)*          | `generate-voice`, then `align`                                                       |
+| `prepare-project`     | `plan-characters`, `plan-scenes`, `plan-title`, `plan-description`, `plan-thumbnail` |
+| `generate-all-images` | `generate-images`, then `generate-thumbnail`                                         |
+| `assemble`            | rebuild video from current manifests/images                                          |
+| `upload`              | *(manual)* public YouTube upload — not part of `run`                                 |
+
+
+Batched LLM commands keep the model loaded for the whole group and unload once at the end. Re-running a batch after a crash skips finished outputs unless you pass `--force`.
+
+### One-shot
+
+```bash
+content-machine run "$PROJECT"
+# content-machine run "$PROJECT" --force
+```
+
+Same order as the batched flow above (LLM stages grouped to avoid reload overhead).
+
+---
+
+
+
+## Stage reference
+
+Use these to redo one stage, inspect prompts, or intervene mid-project. Order matches the full pipeline.
+
+### Style — `plan-style`
 
 Expands `style_brief.txt` → `style.yaml` (style north star, negatives, character-planning guide, pinned seed).
 
@@ -67,9 +145,9 @@ content-machine plan-style "$PROJECT"
 
 Edit `style.yaml` by hand after this if you want to lock the look before characters/scenes.
 
-### 2. Voice — `plan-voice` + `generate-voice`
+### Voice — `plan-voice` + `generate-voice`
 
-Expands `voice_brief.txt` → `voice.yaml` (`instruct` for Qwen3-TTS VoiceDesign + pinned seed), then synthesizes `audio.mp3` from `script.txt` via **direct `qwen-tts`** (no ComfyUI).
+Expands `voice_brief.txt` → `voice.yaml` (`instruct` for Qwen3-TTS VoiceDesign + pinned seed), then synthesizes `audio.mp3` from `script.txt` via **direct** `qwen-tts` (no ComfyUI).
 
 `instruct` follows the [Qwen3 Voice Design recipe](https://voicecreator.pro/blog/voice-prompting-guide) (WHO + HOW + WHERE / seven dimensions).
 
@@ -83,7 +161,7 @@ content-machine generate-voice "$PROJECT"
 
 Skips generation if any `audio.*` already exists unless `--force`. Recorded narration still works if you place `audio.m4a` / `.wav` / `.ogg` / `.mp3` yourself and skip `generate-voice`.
 
-### 3. Align — `align`
+### Align — `align`
 
 Whisper-transcribes audio and maps the **script** onto word-level timestamps → `whisper_raw.json` + `aligned_timing.json`.
 
@@ -95,25 +173,26 @@ content-machine align "$PROJECT"
 
 Cue-based scene planning **requires** word timings. Re-run align after changing `script.txt` or audio.
 
-### 4. Characters — `plan-characters`
+### Characters — `plan-characters`
 
-LLM drafts `characters/*.yaml` (name + visual description only).
+LLM drafts detailed lockable `characters/*.yaml` sheets (silhouette, face anchors, pinned marking, signature wardrobe). Scene manifests keep `[character_token]` placeholders; sheets are read from YAML and expanded at `generate-images` time.
 
 ```bash
 content-machine plan-characters "$PROJECT"
 # redo: content-machine plan-characters "$PROJECT" --force
 ```
 
-**Edit the YAMLs now** — appearance is locked into every later prompt via `[token]` expansion.
 
-### 5. Scenes — `plan-scenes`
 
-LLM picks ordered **display cues** (exact phrases from the script). Code resolves each cue against Whisper words → absolute `start`/`end`. Long holds (> `max_hold_sec`, default 7s) get an auto mid-cue. Writes `scene_manifest.json` with full Z-Image 6-part prompts.
+### Scenes — `plan-scenes`
+
+LLM picks ordered **display cues** (exact phrases from the script). Code resolves each cue against Whisper words → absolute `start`/`end`. Long holds (> `max_hold_sec`, default 7s) get an auto mid-cue.
+
+Image prompts are labeled 6-part stills (same shape for `zimage` and `krea2`). See [Switch stills backend](#switch-stills-backend-z-image--krea-2).
 
 ```bash
 content-machine plan-scenes "$PROJECT"
 # cap stills: content-machine plan-scenes "$PROJECT" --max-scenes 10 --force
-# redo:      content-machine plan-scenes "$PROJECT" --force
 ```
 
 Inspect cues before spending GPU time:
@@ -123,17 +202,39 @@ content-machine list-scenes "$PROJECT"
 content-machine show-prompt "$PROJECT" '#3'
 ```
 
-### 6. Images — `generate-images`
 
-One ComfyUI still per scene → `images/scene_000.png` … + `image_manifests/scene.json`.
+
+### Publish pack — title / description / thumbnail plan
+
+```bash
+content-machine plan-title "$PROJECT"
+content-machine plan-description "$PROJECT"   # needs title; chapters from scene cues
+content-machine plan-thumbnail "$PROJECT"     # needs title
+```
+
+
+| File                                   | Contents                                                                         |
+| -------------------------------------- | -------------------------------------------------------------------------------- |
+| `title.txt` / `title.json`             | YouTube title                                                                    |
+| `description.txt` / `description.json` | Hook + body + CTA + **Chapters:** timestamps + hashtags                          |
+| `thumbnail_plan.json`                  | Overlay (2–5 short words tied to THIS script’s stakes) + hardened Z-Image prompt |
+
+
+Thumbnail planning auto-injects letter-perfect typography (exact overlay words) and Character A/B sheet expansion so spelling/cast locks apply on every future `plan-thumbnail`.
+
+### Images — `generate-images` / `generate-thumbnail`
+
+One ComfyUI still per scene → `images/`, plus optional thumbnail:
 
 ```bash
 content-machine generate-images "$PROJECT"
-# resume after interrupt (skip existing PNGs): same command, no --force
-# regenerate everything: content-machine generate-images "$PROJECT" --force
+content-machine generate-thumbnail "$PROJECT"
+# or both: content-machine generate-all-images "$PROJECT"
 ```
 
-### 7. Assemble — `assemble`
+`thumbnail.png` is 1280×720 (`--seed` to retry).
+
+### Assemble — `assemble`
 
 Absolute-timeline holds (first still from t=0, last still through end of audio) + full audio mux → `output.mp4`.
 
@@ -143,37 +244,65 @@ content-machine assemble "$PROJECT"
 
 No `--force` needed; always rebuilds clips from current manifests/images.
 
-### 8. Publish pack — title / description / thumbnail
+### Upload — `upload` (manual)
+
+Uploads `output.mp4` + `title.txt` + `description.txt` + `thumbnail.png` to YouTube as **public**. Not wired into `run` — review the project first, then:
 
 ```bash
-content-machine plan-title "$PROJECT"
-content-machine plan-description "$PROJECT"   # needs title; chapters from scene cues
-content-machine plan-thumbnail "$PROJECT"     # needs title
-content-machine generate-thumbnail "$PROJECT"
+pip install -e '.[youtube]'   # once
+content-machine upload "$PROJECT"
 ```
 
-Outputs:
-| File | Contents |
-|------|----------|
-| `title.txt` / `title.json` | YouTube title |
-| `description.txt` / `description.json` | Hook + body + CTA + **Chapters:** timestamps + hashtags |
-| `thumbnail_plan.json` | Overlay (2–5 short words, ≤7 letters each) + hardened Z-Image prompt |
-| `thumbnail.png` | 1280×720 still (`--seed` to retry) |
+**Setup (once):**
 
-Thumbnail planning auto-injects letter-perfect typography (`H-E / S-L-E-P-T-!`) and Character A/B sheet expansion so spelling/cast locks apply on every future `plan-thumbnail`.
+1. Google Cloud → enable **YouTube Data API v3** → OAuth consent screen → create **Desktop** OAuth client
+2. Save the downloaded JSON as `secrets/client_secret.json` (already gitignored)
+3. First `upload` opens a browser; sign in with the channel account → writes `secrets/youtube_token.json`
 
-### One-shot
-
-```bash
-content-machine run "$PROJECT"
-# content-machine run "$PROJECT" --force
-```
-
-Runs: style → voice → TTS → align → characters → scenes → images → assemble → title → description → thumbnail.
+Re-auth later: `content-machine upload "$PROJECT" --reauth`
 
 ---
 
-## Fixing one bad scene
+
+
+## How it works
+
+
+
+### Timing
+
+1. **Align** maps every script word to a Whisper timestamp.
+2. **plan-scenes** asks the LLM for cut-in phrases (`cue_text`), not sentence groups.
+3. Cues resolve to wall-clock times; each still holds until the next cue (last still to end of audio).
+4. **Assemble** builds that absolute timeline and muxes the **full** audio file (no compacted concat / `-shortest` truncation).
+
+Config (`config/default.yaml`):
+
+```yaml
+scene_planner:
+  max_scenes_per_minute: 12
+  max_hold_sec: 7.0
+```
+
+
+
+### Characters & prompts
+
+- Each character: `name` + detailed visual `description` in YAML (wardrobe/markings encouraged for identity lock).
+- Scene Subject uses `[hare]`-style tokens → expanded to `Name (description)`.
+- Character A/B labeled blocks keep appearance+pose grouped (reduces trait bleed).
+- Stills backend: set `comfyui.image_backend` to `zimage` or `krea2` (see [Switch stills backend](#switch-stills-backend-z-image--krea-2)). Code injects prompt/seed/filename/negatives/size.
+- Narration TTS uses **direct** `qwen-tts` (`tts.model_path`). VoiceDesign for synthesis; if Base weights are present, design→clone keeps the narrator consistent across chunks.
+
+---
+
+
+
+## Troubleshooting
+
+
+
+### Fixing one bad scene
 
 Re-prompt (and optionally re-render) without redoing the whole project:
 
@@ -189,24 +318,26 @@ content-machine assemble "$PROJECT"
 
 Selectors: `scene_008`, `#9`, or `9` (see `list-scenes`).
 
----
+### When to re-run what
 
-## When to re-run what
 
-| You changed… | Re-run |
-|--------------|--------|
-| `style_brief.txt` / want new look | `plan-style --force` → usually `plan-characters --force` → `plan-scenes --force` → `generate-images --force` → `assemble` |
-| `voice_brief.txt` / want new narrator | `plan-voice --force` → `generate-voice --force` → `align --force` → `plan-scenes --force` → images → assemble |
-| `characters/*.yaml` only | `plan-scenes --force` (prompts pick up new sheets) → `generate-images --force` → `assemble` |
-| `script.txt` | `generate-voice --force` → `align --force` → `plan-scenes --force` → images → assemble |
-| Cue timing / scene count only | `plan-scenes --force` → images (or only missing) → `assemble` |
-| One ugly still | `regenerate-scene-prompt … --note "…" --generate` → `assemble` |
-| Title / description / thumb copy | `plan-title --force` / `plan-description --force` / `plan-thumbnail --force` |
-| Thumbnail image only | `generate-thumbnail --force` |
+| You changed…                          | Re-run                                                                                                                                  |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `style_brief.txt` / want new look     | `initialize-project --force` → usually `prepare-project --force` → `generate-all-images --force` → `assemble`                           |
+| `voice_brief.txt` / want new narrator | `initialize-project --force` → `generate-voice --force` → `align --force` → `prepare-project --force` → images → assemble               |
+| `characters/*.yaml` only              | `generate-images --force` → `assemble` (legacy baked manifests: still works; re-run `plan-scenes --force` once to switch to `[tokens]`) |
+| `script.txt`                          | `generate-voice --force` → `align --force` → `prepare-project --force` → images → assemble                                              |
+| Cue timing / scene count only         | `plan-scenes --force` → images (or only missing) → `assemble`                                                                           |
+| One ugly still                        | `regenerate-scene-prompt … --note "…" --generate` → `assemble`                                                                          |
+| Title / description / thumb copy      | `plan-title --force` / `plan-description --force` / `plan-thumbnail --force` (or `prepare-project --force`)                             |
+| Thumbnail image only                  | `generate-thumbnail --force`                                                                                                            |
+
 
 Stages that already have outputs are skipped unless you pass `--force` (assemble always rebuilds).
 
 ---
+
+
 
 ## Project layout
 
@@ -221,7 +352,7 @@ projects/my-video/
   characters/*.yaml
   whisper_raw.json
   aligned_timing.json       # sentences + words (cue clock)
-  scene_manifest.json       # cues, windows, Z-Image prompts
+  scene_manifest.json       # cues, windows, image prompts
   images/scene_XXX.png
   image_manifests/scene.json
   clips/scene/              # intermediate ffmpeg holds
@@ -230,6 +361,7 @@ projects/my-video/
   description.txt / description.json
   thumbnail_plan.json
   thumbnail.png
+  youtube_upload.json       # after upload: video_id + URL
   logs/
     pipeline.jsonl
     pipeline.log
@@ -238,42 +370,19 @@ projects/my-video/
 
 ---
 
-## How timing works
 
-1. **Align** maps every script word to a Whisper timestamp.
-2. **plan-scenes** asks the LLM for cut-in phrases (`cue_text`), not sentence groups.
-3. Cues resolve to wall-clock times; each still holds until the next cue (last still to end of audio).
-4. **Assemble** builds that absolute timeline and muxes the **full** audio file (no compacted concat / `-shortest` truncation).
-
-Config (`config/default.yaml`):
-
-```yaml
-scene_planner:
-  max_scenes_per_minute: 12
-  max_hold_sec: 7.0
-```
-
----
-
-## Characters & prompts
-
-- Each character: `name` + visual `description` in YAML.
-- Scene Subject uses `[hare]`-style tokens → expanded to `Name (description)`.
-- Character A/B labeled blocks keep appearance+pose grouped (reduces trait bleed).
-- All stills use **`comfy-ui/Final.json`** (model/LoRA/sampler live in the graph). Code injects positive, negative, seed, filename (and optional width/height from `style.yaml` → `generation`).
-- Narration TTS uses **direct `qwen-tts`** (`tts.model_path`). VoiceDesign for synthesis; if Base weights are present, design→clone keeps the narrator consistent across chunks.
-
----
 
 ## Logs
 
 Every CLI stage appends to `logs/`:
 
-- **`pipeline.jsonl`** — structured events
-- **`pipeline.log`** — human-readable (full LLM payloads, image prompts)
-- **`sessions/<timestamp>-<stage>.log`** — per invocation
+- `pipeline.jsonl` — structured events
+- `pipeline.log` — human-readable (full LLM payloads, image prompts)
+- `sessions/<timestamp>-<stage>.log` — per invocation
 
 ---
+
+
 
 ## Failure policy
 
@@ -281,10 +390,13 @@ No silent fallbacks: Whisper/LLM/ComfyUI/missing images fail loudly. Fix the cau
 
 ---
 
-## Benchmark (short smoke)
+
+
+## Benchmark
 
 ```bash
 content-machine init-sample-benchmark
 content-machine benchmark projects/sample-benchmark/ --scenes 3 --images-only --force
 content-machine benchmark projects/sample-benchmark/ --scenes 3 --assemble-only
 ```
+

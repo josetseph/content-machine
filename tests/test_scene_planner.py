@@ -1,11 +1,78 @@
 from content_machine.characters import characters_in_text
 from content_machine.models import Scene, SceneManifest, SentenceTiming
 from content_machine.scene_planner import (
+    _assemble_scene,
+    _extract_scene_detail,
     _repair_sentence_coverage,
     _resolve_scene,
     _validate_groups,
     _validate_scenes,
 )
+
+
+def test_assemble_scene_keeps_character_tokens():
+    detail = {
+        "characters": ["Hare"],
+        "positive_prompt": "1. Subject: Character A: [hare], standing.",
+        "negative_prompt": "blurry",
+    }
+    project_chars = {"Hare": {"name": "Hare", "description": "white fur"}}
+    characters = {"Hare": "white fur"}
+    scene = _assemble_scene(
+        detail,
+        project_chars,
+        characters,
+        index=0,
+        cue_text="cue",
+        narration="narration",
+        start=0.0,
+        end=1.0,
+        sentence_ids=[0],
+    )
+    assert "[hare]" in scene.positive_prompt
+    assert "white fur" not in scene.positive_prompt
+
+
+def test_assemble_scene_strips_llm_inlined_sheets_to_tokens():
+    detail = {
+        "characters": ["Hare"],
+        "positive_prompt": "1. Subject: Character A: Hare (white fur), standing.",
+        "negative_prompt": "blurry",
+    }
+    project_chars = {"Hare": {"name": "Hare", "description": "white fur"}}
+    characters = {"Hare": "white fur"}
+    scene = _assemble_scene(
+        detail,
+        project_chars,
+        characters,
+        index=0,
+        cue_text="cue",
+        narration="narration",
+        start=0.0,
+        end=1.0,
+        sentence_ids=[0],
+    )
+    assert "[hare]" in scene.positive_prompt.lower()
+    assert "white fur" not in scene.positive_prompt
+
+
+def test_extract_scene_detail_accepts_wrapped_and_flat():
+    wrapped = {
+        "scene": {
+            "characters": ["Fox"],
+            "positive_prompt": "1. Subject: Character A: [fox]",
+            "negative_prompt": "blurry",
+        }
+    }
+    flat = {
+        "characters": ["Fox"],
+        "positive_prompt": "1. Subject: Character A: [fox]",
+        "negative_prompt": "blurry",
+    }
+    assert _extract_scene_detail(wrapped)["positive_prompt"].startswith("1. Subject")
+    assert _extract_scene_detail(flat)["positive_prompt"].startswith("1. Subject")
+    assert _extract_scene_detail({}) == {}
+    assert _extract_scene_detail(None) == {}
 
 
 def test_characters_in_text_no_default_when_unmentioned():

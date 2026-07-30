@@ -56,10 +56,11 @@ def character_planning(style: dict[str, Any]) -> dict[str, Any]:
     """Style-specific rules for LLM character extraction."""
     return style.get("character_planning") or {
         "guide": (
-            "Invent a simple body-only visual design for each character — few strong "
-            "anatomical traits plus one standout body feature — even when the script is vague. "
-            "No clothing or accessories (no gloves, bowties, collars, ribbons). "
-            "Prefer short stable sheets over long detail piles."
+            "Invent DETAILED ORIGINAL lockable designs that match this project's style "
+            "presentation — silhouette, face anchors, one pinned marking, and extremities "
+            "unique to each character. Clothing only when the style needs it, and then "
+            "invented per character. Do not recycle stock costume tropes. "
+            "Write coherent prose as long as needed; no sentence-count quota."
         ),
         "example": "",
     }

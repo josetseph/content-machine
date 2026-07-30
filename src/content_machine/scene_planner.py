@@ -29,8 +29,7 @@ from content_machine.llm_instructions import (
 )
 from content_machine.models import AlignedTiming, Scene, SceneManifest, SentenceTiming
 from content_machine.project_style import load_project_style
-from content_machine.prompt_builder import expand_character_tokens
-from content_machine.sanitize import sanitize_visual_text
+from content_machine.prompt_builder import collapse_inline_sheets_to_tokens
 
 _JSON_ONLY = "Return JSON only. No reasoning, planning, or markdown outside the JSON."
 
@@ -64,13 +63,14 @@ def plan_scenes(
     force: bool = False,
     unload_after: bool = True,
 ) -> SceneManifest:
+    """Plan scene cues + labeled still prompts for ComfyUI (zimage / krea2)."""
     out = project_dir / "scene_manifest.json"
-    if out.exists() and not force:
-        print(f"Skipping plan-scenes (exists): {out}", flush=True)
-        return SceneManifest.model_validate_json(out.read_text())
-
     try:
-        print("Planning scenes (LLM cue-based)...", flush=True)
+        if out.exists() and not force:
+            print(f"Skipping plan-scenes (exists): {out}", flush=True)
+            return SceneManifest.model_validate_json(out.read_text())
+
+        print("Planning scenes (cues + still prompts)...", flush=True)
         aligned = AlignedTiming.model_validate_json(
             (project_dir / "aligned_timing.json").read_text()
         )
@@ -88,7 +88,9 @@ def plan_scenes(
                 project_dir, force=False, unload_after=False
             )
 
-        char_map = {name: character_description(data) for name, data in project_chars.items()}
+        char_map = {
+            name: character_description(data) for name, data in project_chars.items()
+        }
         style_data = load_project_style(project_dir)
         style_name = style_data.get("name", "custom")
 
@@ -117,7 +119,7 @@ def regenerate_scene_prompt(
     note: str | None = None,
     unload_after: bool = True,
 ) -> Scene:
-    """Re-run the LLM detail pass for ONE existing scene; keep timings/cue/narration."""
+    """Re-run image-prompt LLM for ONE scene; keep timings/cue/narration."""
     out = project_dir / "scene_manifest.json"
     if not out.exists():
         raise FileNotFoundError(f"Missing {out}. Run plan-scenes first.")
@@ -125,26 +127,28 @@ def regenerate_scene_prompt(
     try:
         manifest = SceneManifest.model_validate_json(out.read_text())
         scene = _resolve_scene(manifest, scene_query)
+        style_data = load_project_style(project_dir)
+        project_chars = load_project_characters(project_dir)
+        char_map = {
+            name: character_description(data) for name, data in project_chars.items()
+        }
+
         print(
-            f"Re-planning prompt for scene {scene.id} "
+            f"Re-planning still prompt for scene {scene.id} "
             f"(cue={scene.cue_text!r}, {scene.start:.2f}–{scene.end:.2f}s)...",
             flush=True,
         )
         if note and note.strip():
             print(f"Revision note: {note.strip()}", flush=True)
 
-        aligned = AlignedTiming.model_validate_json(
-            (project_dir / "aligned_timing.json").read_text()
-        )
-        project_chars = load_project_characters(project_dir)
         if not project_chars:
             raise RuntimeError(
                 f"No characters in {project_dir / 'characters'}. Run plan-characters first."
             )
-        char_map = {
-            name: character_description(data) for name, data in project_chars.items()
-        }
-        style_data = load_project_style(project_dir)
+
+        aligned = AlignedTiming.model_validate_json(
+            (project_dir / "aligned_timing.json").read_text()
+        )
 
         LLMClient().require_configured_model()
         full_script = _full_script_text(aligned.sentences)
@@ -496,7 +500,7 @@ def _detail_one_scene(
 
     user = json.dumps(payload, indent=2)
     data = LLMClient().complete_json(_SCENE_DETAIL_SYSTEM, user)
-    detail = data.get("scene", {}) if isinstance(data, dict) else {}
+    detail = _extract_scene_detail(data)
     return _assemble_scene(
         detail,
         project_chars,
@@ -508,6 +512,21 @@ def _detail_one_scene(
         end=end,
         sentence_ids=sentence_ids,
     )
+
+
+def _extract_scene_detail(data: Any) -> dict[str, Any]:
+    """Accept {"scene": {...}} or a flat scene object from the LLM."""
+    if not isinstance(data, dict):
+        return {}
+    nested = data.get("scene")
+    if isinstance(nested, dict) and (
+        nested.get("positive_prompt") or nested.get("action") or nested.get("characters")
+    ):
+        return nested
+    # Flat response (common with local LLMs that drop the wrapper).
+    if data.get("positive_prompt") or data.get("action") or data.get("characters"):
+        return data
+    return nested if isinstance(nested, dict) else {}
 
 
 def _scene_continuity_note(index: int, total: int) -> str:
@@ -549,12 +568,9 @@ def _assemble_scene(
             f"LLM scene planning returned empty positive_prompt for scene index {index}."
         )
 
-    def _describe(name: str) -> str:
-        return sanitize_visual_text(characters.get(name, "").strip())
-
-    positive, _ = expand_character_tokens(
-        positive, characters, inline=True, describe=_describe
-    )
+    # Keep [character_token] placeholders in the saved manifest; YAML sheets are
+    # expanded into Comfy prompts at generate-images time (build_scene_prompt).
+    positive = collapse_inline_sheets_to_tokens(positive, characters)
     negative = " ".join(str(detail.get("negative_prompt", "")).split()).strip()
 
     return Scene(
@@ -575,28 +591,32 @@ def _assemble_scene(
     )
 
 
-def _validate_scenes(scenes: list[Scene]) -> None:
+def _validate_scene_timing(scenes: list[Scene]) -> None:
+    """Timing/cue checks only (Ideogram path has no Z-Image positive_prompt)."""
     if not scenes:
         raise RuntimeError("LLM scene planning produced zero scenes")
-
     prev_end = -1.0
     for scene in scenes:
-        if not scene.positive_prompt.strip():
-            raise RuntimeError(f"Scene {scene.id} has empty positive_prompt")
         if not scene.cue_text.strip():
             raise RuntimeError(f"Scene {scene.id} has empty cue_text")
         if scene.end <= scene.start:
             raise RuntimeError(
                 f"Scene {scene.id} has invalid window {scene.start}–{scene.end}"
             )
-        if prev_end >= 0 and abs(scene.start - prev_end) > 0.05:
-            # Allow tiny float noise; gapless timeline expected.
-            if scene.start < prev_end - 0.05:
-                raise RuntimeError(
-                    f"Scene {scene.id} overlaps previous (starts {scene.start}, "
-                    f"previous ended {prev_end})"
-                )
+        if prev_end >= 0 and scene.start < prev_end - 0.05:
+            raise RuntimeError(
+                f"Scene {scene.id} overlaps previous (starts {scene.start}, "
+                f"previous ended {prev_end})"
+            )
         prev_end = scene.end
+
+
+def _validate_scenes(scenes: list[Scene]) -> None:
+    _validate_scene_timing(scenes)
+
+    for scene in scenes:
+        if not scene.positive_prompt.strip():
+            raise RuntimeError(f"Scene {scene.id} has empty positive_prompt")
 
     copied = 0
     for scene in scenes:
@@ -612,7 +632,6 @@ def _validate_scenes(scenes: list[Scene]) -> None:
             "LLM scene planning copied narration into positive_prompt fields instead of "
             "writing visual prompts. Retry or check the model."
         )
-
 
 # Kept for tests / callers that still import the old helpers.
 def _validate_groups(groups: list[list[int]], expected_ids: list[int]) -> None:

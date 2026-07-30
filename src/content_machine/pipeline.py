@@ -5,13 +5,14 @@ from pathlib import Path
 
 from content_machine.align import align_script_to_whisper
 from content_machine.characters import plan_characters_from_script
-from content_machine.image_client import get_image_client
+from content_machine.image_client import get_image_client, resolve_image_backend
 from content_machine.config import default_motion_mode, load_config, repo_root
 from content_machine.llm_client import unload_llm_models
 from content_machine.models import AlignedTiming, BenchmarkEntry, ImageJob, WhisperRaw
 from content_machine.style_planner import ensure_project_style
 from content_machine.voice_planner import ensure_project_voice
 from content_machine.project_voice import load_project_voice, voice_brief_path
+from content_machine.project_style import load_project_style
 from content_machine.voice_client import QwenTtsClient
 from content_machine.prompt_builder import (
     MOTION_MODE,
@@ -78,16 +79,20 @@ def generate_images(
     from content_machine.models import SceneManifest
 
     motion_mode = motion_mode or default_motion_mode()
+    backend_name = resolve_image_backend()
     manifest = SceneManifest.model_validate_json(
         (project_dir / "scene_manifest.json").read_text()
     )
-
     jobs = build_image_jobs(project_dir, manifest)
+
     client = get_image_client()
     if not client.health_check():
         raise RuntimeError("ComfyUI is not reachable. Start ComfyUI before generate-images.")
 
-    print(f"=== generate-images ({motion_mode}, {len(jobs)} jobs) ===", flush=True)
+    print(
+        f"=== generate-images ({backend_name}, {motion_mode}, {len(jobs)} jobs) ===",
+        flush=True,
+    )
     images_dir = images_dir_for(project_dir)
     paths = client.generate_images_batch(
         jobs, images_dir, force=force, benchmark=benchmark, project_dir=project_dir
@@ -137,6 +142,7 @@ def regenerate_image(
 ) -> Path:
     """Regenerate one scene image by #index or filename prefix (e.g. #3 or scene_003)."""
     motion_mode = motion_mode or default_motion_mode()
+    backend_name = resolve_image_backend()
     jobs = _build_image_jobs(project_dir)
     job = select_job(jobs, image_name)
     if seed is not None:
@@ -148,7 +154,7 @@ def regenerate_image(
 
     images_dir = images_dir_for(project_dir)
     dest = images_dir / f"{job.filename}.png"
-    label = f"{job.filename} (scene #{job.scene_id})"
+    label = f"{job.filename} (scene #{job.scene_id}, {backend_name})"
     print(f"Regenerating {label}...", flush=True)
     path, elapsed = client.generate_image(job, dest, force=True, project_dir=project_dir)
     update_image_manifest_entry(project_dir, motion_mode, job, path)
@@ -226,6 +232,72 @@ def generate_voice_for_project(
     return path
 
 
+def initialize_project(project_dir: Path, force: bool = False) -> None:
+    """Load the LLM once for plan-style + plan-voice (skips existing outputs)."""
+    print("=== initialize-project (LLM: style + voice) ===", flush=True)
+    try:
+        print("--- plan-style ---", flush=True)
+        ensure_project_style(project_dir, force=force, unload_after=False)
+        print("--- plan-voice ---", flush=True)
+        ensure_project_voice(project_dir, force=force, unload_after=False)
+    finally:
+        unload_llm_models()
+    print("=== initialize-project complete ===", flush=True)
+
+
+def prepare_project(
+    project_dir: Path,
+    force: bool = False,
+    max_scenes: int | None = None,
+) -> None:
+    """Load the LLM once for characters, scenes, title, description, thumbnail plan."""
+    print(
+        "=== prepare-project (LLM: characters + scenes + publish plans) ===",
+        flush=True,
+    )
+    try:
+        print("--- plan-characters ---", flush=True)
+        plan_characters_from_script(project_dir, force=force, unload_after=False)
+        print("--- plan-scenes ---", flush=True)
+        plan_scenes(
+            project_dir,
+            max_scenes=max_scenes,
+            force=force,
+            unload_after=False,
+        )
+        print("--- plan-title ---", flush=True)
+        plan_title(project_dir, force=force, unload_after=False)
+        print("--- plan-description ---", flush=True)
+        plan_description(project_dir, force=force, unload_after=False)
+        print("--- plan-thumbnail ---", flush=True)
+        plan_thumbnail(project_dir, force=force, unload_after=False)
+    finally:
+        unload_llm_models()
+    print("=== prepare-project complete ===", flush=True)
+
+
+def generate_all_images(
+    project_dir: Path,
+    force: bool = False,
+    motion_mode: str | None = None,
+) -> tuple[list[Path], Path]:
+    """Generate scene stills, then the thumbnail (ComfyUI keeps models warm)."""
+    motion_mode = motion_mode or default_motion_mode()
+    print("=== generate-all-images (scenes + thumbnail) ===", flush=True)
+    print("--- generate-images ---", flush=True)
+    scene_paths = generate_images(
+        project_dir, motion_mode=motion_mode, force=force
+    )
+    print("--- generate-thumbnail ---", flush=True)
+    thumb_path = generate_thumbnail(project_dir, force=force)
+    print(
+        f"=== generate-all-images complete "
+        f"({len(scene_paths)} scenes + thumbnail) ===",
+        flush=True,
+    )
+    return scene_paths, thumb_path
+
+
 def run_pipeline(
     project_dir: Path,
     motion_mode: str | None = None,
@@ -234,36 +306,21 @@ def run_pipeline(
     output_name: str = "output.mp4",
 ) -> Path:
     motion_mode = motion_mode or default_motion_mode()
-    print(f"=== pipeline start ({motion_mode}) ===", flush=True)
-    print("--- plan-style ---", flush=True)
-    ensure_project_style(project_dir, force=force, unload_after=False)
-    print("--- plan-voice ---", flush=True)
-    ensure_project_voice(project_dir, force=force, unload_after=True)
+    backend_name = resolve_image_backend()
+    print(f"=== pipeline start ({motion_mode}, images={backend_name}) ===", flush=True)
+    initialize_project(project_dir, force=force)
     print("--- generate-voice ---", flush=True)
     generate_voice_for_project(project_dir, force=force)
     print("--- align ---", flush=True)
     align_project(project_dir, force=force)
-    print("--- plan-characters ---", flush=True)
-    plan_characters_from_script(project_dir, force=force, unload_after=False)
-    print("--- plan-scenes ---", flush=True)
-    plan_scenes(project_dir, max_scenes=max_scenes, force=force, unload_after=False)
-
-    unload_llm_models()
-    print("--- generate-images ---", flush=True)
-    generate_images(project_dir, motion_mode=motion_mode, force=force)
-
+    prepare_project(project_dir, force=force, max_scenes=max_scenes)
+    generate_all_images(project_dir, force=force, motion_mode=motion_mode)
     print("--- assemble ---", flush=True)
     video_path = assemble_video(
         project_dir,
         motion_mode=motion_mode,
         output_name=output_name,
     )
-
-    print("--- plan-title / description / thumbnail ---", flush=True)
-    plan_title(project_dir, force=force)
-    plan_description(project_dir, force=force)
-    plan_thumbnail(project_dir, force=force)
-    generate_thumbnail(project_dir, force=force)
     print(f"=== pipeline complete → {video_path} ===", flush=True)
     return video_path
 

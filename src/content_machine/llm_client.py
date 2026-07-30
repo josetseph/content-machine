@@ -510,8 +510,15 @@ def _unload_llama() -> None:
                 close()
         except Exception:
             pass
+        try:
+            del _llama_instance
+        except Exception:
+            pass
     _llama_instance = None
     _llama_path = None
+    from content_machine.memory import release_accelerator_memory
+
+    release_accelerator_memory()
 
 
 def _assistant_text(message: Any) -> str:
@@ -527,16 +534,39 @@ def _assistant_text(message: Any) -> str:
     return (reasoning or "").strip()
 
 
+def _repair_llm_json(text: str) -> str:
+    """Best-effort fixups for common LLM JSON mistakes."""
+    # `,"}` / `,"]` — started next key then abandoned the object/array.
+    text = re.sub(r',\s*"\s*([}\]])', r"\1", text)
+    # `},"{"next` — stray quote between array objects.
+    text = re.sub(r'\}\s*,\s*"\s*\{', "},{", text)
+    # Trailing commas before } or ].
+    prev = None
+    while prev != text:
+        prev = text
+        text = re.sub(r",(\s*[}\]])", r"\1", text)
+    return text
+
+
 def _parse_json(text: str) -> Any:
     text = strip_thinking(text.strip())
     fence = re.search(r"```(?:json)?\s*([\s\S]*?)```", text)
     if fence:
         text = fence.group(1).strip()
+    candidates: list[str] = []
     for pattern in (r"\{[\s\S]*\}", r"\[[\s\S]*\]"):
         match = re.search(pattern, text)
         if match:
+            candidates.append(match.group(0))
+    candidates.append(text)
+
+    last_error: Exception | None = None
+    for candidate in candidates:
+        for attempt in (candidate, _repair_llm_json(candidate)):
             try:
-                return json.loads(match.group(0))
-            except json.JSONDecodeError:
-                continue
+                return json.loads(attempt)
+            except json.JSONDecodeError as exc:
+                last_error = exc
+    if last_error is not None:
+        raise last_error
     return json.loads(text)

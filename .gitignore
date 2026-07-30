@@ -11,3 +11,10 @@ projects/
 
 .DS_Store
 .env
+
+# YouTube OAuth + local secrets (never commit)
+secrets/*
+!secrets/README.md
+client_secret*.json
+*_client_secret.json
+youtube_token.json

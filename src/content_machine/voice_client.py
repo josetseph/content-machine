@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import gc
 import re
 import shutil
 import subprocess
@@ -11,6 +10,7 @@ from typing import Any
 import numpy as np
 
 from content_machine.config import load_config, resolve_path
+from content_machine.memory import release_accelerator_memory
 
 # Short line used only when design→clone builds a reusable speaker prompt.
 _CLONE_REF_TEXT = (
@@ -171,19 +171,10 @@ def _write_audio(wav: np.ndarray, sr: int, dest: Path) -> Path:
 
 def _unload_model(model: Any) -> None:
     try:
-        import torch
-
         del model
-        gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-        if getattr(torch, "mps", None) is not None:
-            try:
-                torch.mps.empty_cache()
-            except Exception:
-                pass
     except Exception:
         pass
+    release_accelerator_memory()
 
 
 class QwenTtsClient:

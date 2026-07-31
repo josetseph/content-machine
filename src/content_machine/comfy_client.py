@@ -17,33 +17,45 @@ from content_machine.project_log import log_image_job
 # ComfyUI INT seed bounds (rgthree Seed node / KSampler / RandomNoise).
 COMFYUI_MAX_SEED = 2**50
 
-# Single-branch template node IDs (zimage / krea2 share this layout).
-DEFAULT_ZIMAGE_PATCH = {
+# Phase template node maps (single-branch templates; Python clones per job).
+DEFAULT_CLIP_PATCH = {
     "prompt": ("20", "text"),
-    "seed": ("54", "seed"),
-    "prefix": ("151", "filename_prefix"),
-    "width": ("167", "width"),
-    "height": ("167", "height"),
-    "zero_out": ("182", "conditioning"),
-    "sampler": ("17", "positive"),
-    "decode": ("11", "samples"),
-    "save": ("151", "images"),
+    "save_conditioning": ("211", "filename_prefix"),
 }
 
-# Back-compat alias for older tests/imports.
-DEFAULT_WORKFLOW_PATCH = DEFAULT_ZIMAGE_PATCH
+DEFAULT_DIFFUSION_PATCH = {
+    "seed": ("54", "seed"),
+    "width": ("167", "width"),
+    "height": ("167", "height"),
+    "load_conditioning": ("209", "path"),
+    "zero_out": ("182", "conditioning"),
+    "sampler": ("17", "positive"),
+    "save_latent": ("205", "filename_prefix"),
+}
 
-# Shared loaders / sampling / latent — kept once across all branches.
-_SHARED_NODE_IDS = frozenset({"2", "127", "149", "157", "163", "167"})
+DEFAULT_VAE_PATCH = {
+    "load_latent": ("216", "path"),
+    "decode": ("11", "samples"),
+    "save": ("151", "filename_prefix"),
+}
 
-# Branch template nodes cloned per job (encode / zero / seed / sampler / decode / save).
-_BRANCH_NODE_KEYS = ("prompt", "zero_out", "seed", "sampler", "decode", "save")
+# Back-compat aliases for older tests/imports.
+DEFAULT_WORKFLOW_PATCH = DEFAULT_DIFFUSION_PATCH
+DEFAULT_ZIMAGE_PATCH = DEFAULT_DIFFUSION_PATCH
+DEFAULT_DECODE_PATCH = DEFAULT_VAE_PATCH
 
-# Node IDs for SyncBarrierN when N >= 2.
-_CLIP_BARRIER_ID = "9000"
-_UNET_BARRIER_ID = "9001"
+_CLIP_BRANCH_KEYS = ("prompt", "save_conditioning")
+_DIFFUSION_BRANCH_KEYS = (
+    "load_conditioning",
+    "zero_out",
+    "seed",
+    "sampler",
+    "save_latent",
+)
+_VAE_BRANCH_KEYS = ("load_latent", "decode", "save")
 
-# Per-branch ID block starts here (branch i uses 10000 + i*10 …).
+_SHARED_DIFFUSION_IDS = frozenset({"2", "157", "167"})
+
 _BRANCH_ID_BASE = 10000
 
 
@@ -63,6 +75,23 @@ def _branch_node_id(branch_index: int, slot: int) -> str:
     return str(_BRANCH_ID_BASE + branch_index * 10 + slot)
 
 
+def _conditioning_prefix(filename: str) -> str:
+    return f"conditionings/{filename}"
+
+
+def _latent_prefix(filename: str) -> str:
+    return f"latents/{filename}"
+
+
+def _latest_in_dir(directory: Path, filename: str, ext: str) -> Path | None:
+    if not directory.is_dir():
+        return None
+    matches = sorted(directory.glob(f"{filename}_*.{ext.lstrip('.')}"))
+    if not matches:
+        matches = sorted(directory.glob(f"{filename}*.{ext.lstrip('.')}"))
+    return matches[-1] if matches else None
+
+
 class ComfyClient:
     def __init__(self, backend: str | None = None) -> None:
         cfg = load_config()["comfyui"]
@@ -75,7 +104,7 @@ class ComfyClient:
     def _ensure_backend(self) -> str:
         backend = getattr(self, "backend", None)
         if not backend:
-            backend = (self.cfg.get("image_backend") or "zimage")
+            backend = self.cfg.get("image_backend") or "zimage"
             self.backend = str(backend).strip().lower()
         return self.backend
 
@@ -86,42 +115,73 @@ class ComfyClient:
             entry = backends[backend]
             if not isinstance(entry, dict):
                 raise RuntimeError(
-                    f"comfyui.backends.{backend} must be a mapping with workflow/…"
+                    f"comfyui.backends.{backend} must be a mapping with workflows."
                 )
             return entry
 
-        # Legacy single-workflow config (pre-backends).
         if self.cfg.get("workflow"):
-            return {
-                "workflow": self.cfg["workflow"],
-                "workflow_patch": {},
-            }
+            return {"workflow": self.cfg["workflow"]}
         raise RuntimeError(
             f"Unknown image backend {backend!r}. "
             f"Configure comfyui.backends.{backend} in config/default.yaml."
         )
 
-    def _patch_spec(self) -> dict[str, Any]:
-        backend = self._backend_cfg()
-        raw = backend.get("workflow_patch") or {}
-        # Top-level workflow_patch still overrides for the active backend.
-        overrides = self.cfg.get("workflow_patch") or {}
-        merged = {**DEFAULT_ZIMAGE_PATCH, **raw, **overrides}
+    def _merge_patch(
+        self,
+        defaults: dict[str, tuple[str, str]],
+        raw: dict[str, Any] | None,
+        overrides: dict[str, Any] | None = None,
+    ) -> dict[str, tuple[str, str]]:
+        merged = {**defaults, **(raw or {}), **(overrides or {})}
         return {key: _as_patch_tuple(val) for key, val in merged.items()}
 
-    def _workflow_path(self) -> Path:
+    def _clip_patch_spec(self) -> dict[str, tuple[str, str]]:
+        backend = self._backend_cfg()
+        return self._merge_patch(
+            DEFAULT_CLIP_PATCH,
+            backend.get("clip_patch") or {},
+            self.cfg.get("clip_patch") or {},
+        )
+
+    def _diffusion_patch_spec(self) -> dict[str, tuple[str, str]]:
+        backend = self._backend_cfg()
+        # Prefer diffusion_patch; fall back to legacy workflow_patch keys.
+        return self._merge_patch(
+            DEFAULT_DIFFUSION_PATCH,
+            backend.get("diffusion_patch") or backend.get("workflow_patch") or {},
+            self.cfg.get("diffusion_patch") or self.cfg.get("workflow_patch") or {},
+        )
+
+    def _vae_patch_spec(self) -> dict[str, tuple[str, str]]:
+        backend = self._backend_cfg()
+        return self._merge_patch(
+            DEFAULT_VAE_PATCH,
+            backend.get("vae_patch") or backend.get("decode_patch") or {},
+            self.cfg.get("vae_patch") or self.cfg.get("decode_patch") or {},
+        )
+
+    def _phase_workflow_path(self, phase: str) -> Path:
         name = self._ensure_backend()
         backend = self._backend_cfg()
-        raw = backend.get("workflow") or self.cfg.get("workflow")
+        key = f"{phase}_workflow"
+        raw = backend.get(key)
+        # Legacy aliases.
+        if not raw and phase == "clip":
+            raw = backend.get("workflow")
+        if not raw and phase == "vae":
+            raw = backend.get("decode_workflow")
         if not raw:
             raise RuntimeError(
-                f"Set comfyui.backends.{name}.workflow "
-                "(e.g. comfy-ui/zimage.json or comfy-ui/krea2.json)."
+                f"Set comfyui.backends.{name}.{key} "
+                f"(e.g. comfy-ui/{name}_{phase}.json)."
             )
         return resolve_path(raw)
 
-    def _load_workflow(self) -> dict[str, Any]:
-        path = self._workflow_path()
+    def _workflow_path(self) -> Path:
+        """Back-compat: Part-1 / clip path."""
+        return self._phase_workflow_path("clip")
+
+    def _load_workflow(self, path: Path) -> dict[str, Any]:
         if not path.exists():
             raise FileNotFoundError(f"ComfyUI workflow not found: {path}")
         return json.loads(path.read_text())
@@ -130,7 +190,7 @@ class ComfyClient:
         if node not in wf:
             raise RuntimeError(
                 f"ComfyUI workflow missing required node {node!r} "
-                f"(backend={self.backend}). Update workflow_patch in config."
+                f"(backend={self.backend}). Update phase patch in config."
             )
         inputs = wf[node].get("inputs")
         if not isinstance(inputs, dict) or field not in inputs:
@@ -142,49 +202,124 @@ class ComfyClient:
         self._require_node(wf, node, field)
         wf[node]["inputs"][field] = value
 
-    def _patch(self, workflow: dict, job: ImageJob) -> dict[str, Any]:
-        """Legacy single-job patch — prefer ``build_txt2img_workflow`` for new code."""
-        return self.build_txt2img_workflow([job], template=workflow)
+    def _clone_branch_nodes(
+        self,
+        wf: dict[str, Any],
+        template: dict[str, Any],
+        branch_src: dict[str, str],
+        keys: tuple[str, ...],
+        branch_index: int,
+    ) -> dict[str, str]:
+        ids: dict[str, str] = {}
+        for slot, key in enumerate(keys):
+            src_id = branch_src[key]
+            if src_id not in template:
+                raise RuntimeError(
+                    f"Template missing branch node {src_id!r} for {key} "
+                    f"(backend={self.backend})."
+                )
+            new_id = _branch_node_id(branch_index, slot)
+            wf[new_id] = copy.deepcopy(template[src_id])
+            ids[key] = new_id
+        return ids
 
-    def build_txt2img_workflow(
+    def find_output_conditioning(self, filename: str) -> Path | None:
+        return _latest_in_dir(self.output_dir / "conditionings", filename, "conditioning")
+
+    def find_output_latent(self, filename: str) -> Path | None:
+        found = _latest_in_dir(self.output_dir / "latents", filename, "latent")
+        if found:
+            return found
+        return _latest_in_dir(self.output_dir, filename, "latent")
+
+    def find_output_image(self, prefix: str) -> Path | None:
+        matches = sorted(self.output_dir.glob(f"{prefix}_*.png"))
+        if not matches:
+            matches = sorted(self.output_dir.glob(f"{prefix}*.png"))
+        return matches[-1] if matches else None
+
+    def _rel_output_path(self, path: Path) -> str:
+        """Path relative to Comfy output_dir for Load* ``path`` overrides."""
+        try:
+            return path.resolve().relative_to(self.output_dir.resolve()).as_posix()
+        except ValueError:
+            return str(path.resolve())
+
+    def build_clip_workflow(
         self,
         jobs: list[ImageJob],
         *,
         template: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Build a txt2img graph for N jobs.
-
-        N=1: single branch, no SyncBarrierN.
-        N>=2: clone branches + SyncBarrierN after CLIP and after KSampler
-        (requires ComfyUI-ModelPhaseSync).
-        """
+        """CLIP phase: shared CLIPLoader → encode → SaveConditioning per job."""
         if not jobs:
-            raise ValueError("build_txt2img_workflow requires at least one ImageJob")
+            raise ValueError("build_clip_workflow requires at least one ImageJob")
         for job in jobs:
             if job.reference_image:
                 raise ValueError(
                     "reference_image is not supported. Stills use txt2img workflows only."
                 )
 
-        template = template if template is not None else self._load_workflow()
-        patch = self._patch_spec()
+        template = template if template is not None else self._load_workflow(
+            self._phase_workflow_path("clip")
+        )
+        patch = self._clip_patch_spec()
+        branch_src = {key: patch[key][0] for key in _CLIP_BRANCH_KEYS if key in patch}
+        for key in _CLIP_BRANCH_KEYS:
+            if key not in branch_src:
+                raise RuntimeError(f"clip_patch missing {key!r}.")
 
-        # Resolve template branch node IDs from patch map.
-        branch_src: dict[str, str] = {}
-        for key in _BRANCH_NODE_KEYS:
-            if key not in patch:
-                raise RuntimeError(
-                    f"workflow_patch missing {key!r} (needed to clone branches)."
-                )
-            branch_src[key] = patch[key][0]
-
-        # Shared graph: loaders + sampling + latent (+ optional lora toggle).
         wf: dict[str, Any] = {}
-        for nid in _SHARED_NODE_IDS:
+        if "149" in template:
+            wf["149"] = copy.deepcopy(template["149"])
+
+        for i, job in enumerate(jobs):
+            ids = self._clone_branch_nodes(
+                wf, template, branch_src, _CLIP_BRANCH_KEYS, i
+            )
+            self._set_input(wf, ids["prompt"], "text", job.prompt)
+            wf[ids["prompt"]]["inputs"]["clip"] = ["149", 0]
+            self._set_input(
+                wf,
+                ids["save_conditioning"],
+                "filename_prefix",
+                _conditioning_prefix(job.filename),
+            )
+            wf[ids["save_conditioning"]]["inputs"]["conditioning"] = [
+                ids["prompt"],
+                0,
+            ]
+
+        return wf
+
+    def build_diffusion_workflow(
+        self,
+        jobs: list[ImageJob],
+        *,
+        conditioning_paths: dict[str, str] | None = None,
+        template: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Diffusion phase: LoadConditioning → KSampler → SaveLatent (no CLIP/VAE)."""
+        if not jobs:
+            raise ValueError("build_diffusion_workflow requires at least one ImageJob")
+
+        template = template if template is not None else self._load_workflow(
+            self._phase_workflow_path("diffusion")
+        )
+        patch = self._diffusion_patch_spec()
+        branch_src = {
+            key: patch[key][0] for key in _DIFFUSION_BRANCH_KEYS if key in patch
+        }
+        for key in _DIFFUSION_BRANCH_KEYS:
+            if key not in branch_src:
+                raise RuntimeError(f"diffusion_patch missing {key!r}.")
+
+        paths = conditioning_paths or {}
+        wf: dict[str, Any] = {}
+        for nid in _SHARED_DIFFUSION_IDS:
             if nid in template:
                 wf[nid] = copy.deepcopy(template[nid])
 
-        # Shared size from first job (scene stills share style.yaml dimensions).
         first = jobs[0]
         if "167" in wf:
             if first.width:
@@ -192,38 +327,32 @@ class ComfyClient:
             if first.height:
                 wf["167"]["inputs"]["height"] = int(first.height)
 
-        n = len(jobs)
-        use_barriers = n >= 2
-        encode_ids: list[str] = []
-        sampler_ids: list[str] = []
-        decode_ids: list[str] = []
-
         for i, job in enumerate(jobs):
-            ids = {
-                "prompt": _branch_node_id(i, 0),
-                "zero_out": _branch_node_id(i, 1),
-                "seed": _branch_node_id(i, 2),
-                "sampler": _branch_node_id(i, 3),
-                "decode": _branch_node_id(i, 4),
-                "save": _branch_node_id(i, 5),
-            }
-            for key, new_id in ids.items():
-                src_id = branch_src[key]
-                if src_id not in template:
-                    raise RuntimeError(
-                        f"Template missing branch node {src_id!r} for {key} "
-                        f"(backend={self.backend})."
+            ids = self._clone_branch_nodes(
+                wf, template, branch_src, _DIFFUSION_BRANCH_KEYS, i
+            )
+
+            cond_path = paths.get(job.filename)
+            if not cond_path:
+                found = self.find_output_conditioning(job.filename)
+                if found is None:
+                    raise FileNotFoundError(
+                        f"No conditioning for {job.filename!r} "
+                        f"(expected under {self.output_dir / 'conditionings'})"
                     )
-                wf[new_id] = copy.deepcopy(template[src_id])
+                cond_path = self._rel_output_path(found)
 
-            # Prompt + CLIP wiring.
-            self._set_input(wf, ids["prompt"], "text", job.prompt)
-            wf[ids["prompt"]]["inputs"]["clip"] = ["149", 0]
+            load = wf[ids["load_conditioning"]]
+            load.setdefault("inputs", {})
+            load["inputs"]["path"] = cond_path
+            # Dropdown still required by node schema; path override wins at runtime.
+            load["inputs"].setdefault("conditioning_file", Path(cond_path).name)
 
-            # Zero-out negative from this branch's positive.
-            wf[ids["zero_out"]]["inputs"]["conditioning"] = [ids["prompt"], 0]
+            wf[ids["zero_out"]]["inputs"]["conditioning"] = [
+                ids["load_conditioning"],
+                0,
+            ]
 
-            # Per-job seed.
             seed_val = (
                 clamp_comfy_seed(job.seed)
                 if job.seed is not None
@@ -231,55 +360,104 @@ class ComfyClient:
             )
             self._set_input(wf, ids["seed"], "seed", seed_val)
 
-            # KSampler wiring.
             samp = wf[ids["sampler"]]["inputs"]
             samp["seed"] = [ids["seed"], 0]
             samp["model"] = ["2", 0]
+            samp["positive"] = [ids["load_conditioning"], 0]
             samp["negative"] = [ids["zero_out"], 0]
             samp["latent_image"] = ["167", 0]
-            if use_barriers:
-                # positive filled after barrier node is created
-                pass
-            else:
-                samp["positive"] = [ids["prompt"], 0]
 
-            # VAE decode + save.
-            if use_barriers:
-                # samples filled after UNet barrier
-                pass
-            else:
-                wf[ids["decode"]]["inputs"]["samples"] = [ids["sampler"], 0]
+            self._set_input(
+                wf, ids["save_latent"], "filename_prefix", _latent_prefix(job.filename)
+            )
+            wf[ids["save_latent"]]["inputs"]["samples"] = [ids["sampler"], 0]
+
+        return wf
+
+    def build_vae_workflow(
+        self,
+        jobs: list[ImageJob],
+        *,
+        latent_paths: dict[str, str] | None = None,
+        template: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """VAE phase: LoadLatentUpload → VAEDecode → SaveImage."""
+        if not jobs:
+            raise ValueError("build_vae_workflow requires at least one ImageJob")
+
+        template = template if template is not None else self._load_workflow(
+            self._phase_workflow_path("vae")
+        )
+        patch = self._vae_patch_spec()
+        branch_src = {key: patch[key][0] for key in _VAE_BRANCH_KEYS if key in patch}
+        for key in _VAE_BRANCH_KEYS:
+            if key not in branch_src:
+                raise RuntimeError(f"vae_patch missing {key!r}.")
+
+        paths = latent_paths or {}
+        wf: dict[str, Any] = {}
+        if "127" in template:
+            wf["127"] = copy.deepcopy(template["127"])
+
+        for i, job in enumerate(jobs):
+            ids = self._clone_branch_nodes(
+                wf, template, branch_src, _VAE_BRANCH_KEYS, i
+            )
+
+            lat_path = paths.get(job.filename)
+            if not lat_path:
+                found = self.find_output_latent(job.filename)
+                if found is None:
+                    raise FileNotFoundError(
+                        f"No latent for {job.filename!r} "
+                        f"(expected under {self.output_dir / 'latents'})"
+                    )
+                lat_path = self._rel_output_path(found)
+
+            load = wf[ids["load_latent"]]
+            load.setdefault("inputs", {})
+            load["inputs"]["path"] = lat_path
+            load["inputs"].setdefault("latent_file", Path(lat_path).name)
+
+            wf[ids["decode"]]["inputs"]["samples"] = [ids["load_latent"], 0]
             wf[ids["decode"]]["inputs"]["vae"] = ["127", 0]
             self._set_input(wf, ids["save"], "filename_prefix", job.filename)
             wf[ids["save"]]["inputs"]["images"] = [ids["decode"], 0]
 
-            encode_ids.append(ids["prompt"])
-            sampler_ids.append(ids["sampler"])
-            decode_ids.append(ids["decode"])
-
-        if use_barriers:
-            clip_inputs = {
-                f"in_{i + 1}": [eid, 0] for i, eid in enumerate(encode_ids)
-            }
-            wf[_CLIP_BARRIER_ID] = {
-                "inputs": clip_inputs,
-                "class_type": "SyncBarrierN",
-                "_meta": {"title": "CLIP Barrier (N-way)"},
-            }
-            unet_inputs = {
-                f"in_{i + 1}": [sid, 0] for i, sid in enumerate(sampler_ids)
-            }
-            wf[_UNET_BARRIER_ID] = {
-                "inputs": unet_inputs,
-                "class_type": "SyncBarrierN",
-                "_meta": {"title": "UNet Barrier (N-way)"},
-            }
-            for i, sid in enumerate(sampler_ids):
-                wf[sid]["inputs"]["positive"] = [_CLIP_BARRIER_ID, i]
-            for i, did in enumerate(decode_ids):
-                wf[did]["inputs"]["samples"] = [_UNET_BARRIER_ID, i]
-
         return wf
+
+    # --- Back-compat aliases used by older tests / callers ---
+
+    def build_latent_workflow(
+        self,
+        jobs: list[ImageJob],
+        *,
+        template: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return self.build_clip_workflow(jobs, template=template)
+
+    def build_txt2img_workflow(
+        self,
+        jobs: list[ImageJob],
+        *,
+        template: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return self.build_clip_workflow(jobs, template=template)
+
+    def build_decode_workflow(
+        self,
+        jobs: list[ImageJob],
+        *,
+        latent_names: dict[str, str] | None = None,
+        template: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        paths = None
+        if latent_names:
+            paths = {k: v for k, v in latent_names.items()}
+        return self.build_vae_workflow(jobs, latent_paths=paths, template=template)
+
+    def _patch(self, workflow: dict, job: ImageJob) -> dict[str, Any]:
+        return self.build_clip_workflow([job], template=workflow)
 
     def queue_prompt(self, workflow: dict[str, Any]) -> str:
         client_id = str(uuid.uuid4())
@@ -321,12 +499,6 @@ class ComfyClient:
                 time.sleep(2.0)
         raise TimeoutError(f"ComfyUI prompt {prompt_id} timed out")
 
-    def find_output_image(self, prefix: str) -> Path | None:
-        matches = sorted(self.output_dir.glob(f"{prefix}_*.png"))
-        if not matches:
-            matches = sorted(self.output_dir.glob(f"{prefix}*.png"))
-        return matches[-1] if matches else None
-
     def health_check(self) -> bool:
         try:
             with httpx.Client(timeout=5.0) as client:
@@ -335,6 +507,72 @@ class ComfyClient:
         except Exception:
             return False
 
+    def _run_phases(
+        self,
+        *,
+        need_clip: list[ImageJob],
+        need_diffusion: list[ImageJob],
+        need_vae: list[ImageJob],
+    ) -> float:
+        """Queue CLIP → diffusion → VAE for the given job subsets. Returns elapsed."""
+        elapsed = 0.0
+
+        if need_clip:
+            print(
+                f"  Phase CLIP ({len(need_clip)}): "
+                + ", ".join(j.filename for j in need_clip),
+                flush=True,
+            )
+            wf = self.build_clip_workflow(need_clip)
+            t0 = time.time()
+            prompt_id = self.queue_prompt(wf)
+            self.wait_for_prompt(prompt_id)
+            elapsed += time.time() - t0
+
+        if need_diffusion:
+            cond_paths: dict[str, str] = {}
+            for job in need_diffusion:
+                found = self.find_output_conditioning(job.filename)
+                if found is None:
+                    raise FileNotFoundError(
+                        f"No conditioning for {job.filename!r} before diffusion"
+                    )
+                cond_paths[job.filename] = self._rel_output_path(found)
+            print(
+                f"  Phase diffusion ({len(need_diffusion)}): "
+                + ", ".join(j.filename for j in need_diffusion),
+                flush=True,
+            )
+            wf = self.build_diffusion_workflow(
+                need_diffusion, conditioning_paths=cond_paths
+            )
+            t0 = time.time()
+            prompt_id = self.queue_prompt(wf)
+            self.wait_for_prompt(prompt_id)
+            elapsed += time.time() - t0
+
+        if need_vae:
+            lat_paths: dict[str, str] = {}
+            for job in need_vae:
+                found = self.find_output_latent(job.filename)
+                if found is None:
+                    raise FileNotFoundError(
+                        f"No latent for {job.filename!r} before VAE"
+                    )
+                lat_paths[job.filename] = self._rel_output_path(found)
+            print(
+                f"  Phase VAE ({len(need_vae)}): "
+                + ", ".join(j.filename for j in need_vae),
+                flush=True,
+            )
+            wf = self.build_vae_workflow(need_vae, latent_paths=lat_paths)
+            t0 = time.time()
+            prompt_id = self.queue_prompt(wf)
+            self.wait_for_prompt(prompt_id)
+            elapsed += time.time() - t0
+
+        return elapsed
+
     def generate_image(
         self,
         job: ImageJob,
@@ -342,7 +580,7 @@ class ComfyClient:
         force: bool = False,
         project_dir: Path | None = None,
     ) -> tuple[Path, float]:
-        """Render one still (N=1 graph, no SyncBarrier)."""
+        """Render one still through CLIP → diffusion → VAE."""
         del project_dir
         if dest.exists() and not force:
             log_image_job(
@@ -357,11 +595,23 @@ class ComfyClient:
             )
             return dest, 0.0
 
-        workflow = self.build_txt2img_workflow([job])
+        need_clip = (
+            [job]
+            if force or self.find_output_conditioning(job.filename) is None
+            else []
+        )
+        need_diffusion = (
+            [job] if force or self.find_output_latent(job.filename) is None else []
+        )
+        need_vae = [job]
+
         start = time.time()
         try:
-            prompt_id = self.queue_prompt(workflow)
-            self.wait_for_prompt(prompt_id)
+            self._run_phases(
+                need_clip=need_clip,
+                need_diffusion=need_diffusion,
+                need_vae=need_vae,
+            )
             elapsed = time.time() - start
 
             src = self.find_output_image(job.filename)
@@ -403,10 +653,11 @@ class ComfyClient:
         project_dir: Path | None = None,
         dest_overrides: dict[str, Path] | None = None,
     ) -> list[Path]:
-        """Generate stills in one ComfyUI prompt (SyncBarrierN when N>=2).
+        """Three-phase generation for all jobs: CLIP → diffusion → VAE.
 
-        ``dest_overrides`` maps ``job.filename`` → output path (e.g. thumbnail.png
-        outside ``images/``). Unlisted jobs write to ``images_dir / f"{filename}.png"``.
+        Each phase is a single ComfyUI prompt covering every job that still
+        needs that phase. Intermediate outputs on disk enable resume after a
+        crash (conditioning / latent / PNG).
         """
         del project_dir
         images_dir.mkdir(parents=True, exist_ok=True)
@@ -437,77 +688,94 @@ class ComfyClient:
             else:
                 pending.append(job)
 
+        need_clip = [
+            job
+            for job in pending
+            if force or self.find_output_conditioning(job.filename) is None
+        ]
+        need_diffusion = [
+            job
+            for job in pending
+            if force or self.find_output_latent(job.filename) is None
+        ]
+        need_vae = list(pending)
+
         print(
-            f"ComfyUI backend={self.backend} workflow={self._workflow_path().name} "
-            f"({len(pending)} to render / {total} total"
-            f"{', SyncBarrierN' if len(pending) >= 2 else ', single-branch'})",
+            f"ComfyUI backend={self.backend} "
+            f"CLIP={self._phase_workflow_path('clip').name} "
+            f"diffusion={self._phase_workflow_path('diffusion').name} "
+            f"VAE={self._phase_workflow_path('vae').name} "
+            f"({len(pending)} to render / {total} total; "
+            f"clip={len(need_clip)} diffusion={len(need_diffusion)} "
+            f"vae={len(need_vae)})",
             flush=True,
         )
 
-        if pending:
-            for i, job in enumerate(pending, start=1):
-                print(
-                    f"  batch [{i}/{len(pending)}] {job.filename} "
-                    f"(seed={job.seed})",
-                    flush=True,
-                )
-            workflow = self.build_txt2img_workflow(pending)
-            start = time.time()
-            try:
-                prompt_id = self.queue_prompt(workflow)
-                self.wait_for_prompt(prompt_id)
-                elapsed = time.time() - start
-                per = elapsed / max(len(pending), 1)
-                for job in pending:
-                    dest = _dest_for(job)
-                    src = self.find_output_image(job.filename)
-                    if src is None:
-                        raise FileNotFoundError(
-                            f"No output image for prefix {job.filename}"
-                        )
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(src, dest)
-                    paths_by_name[job.filename] = dest
-                    log_image_job(
-                        filename=job.filename,
-                        prompt=job.prompt,
-                        negative_prompt=job.negative_prompt,
-                        seed=job.seed,
-                        dest=str(dest),
-                        source=str(src),
-                        elapsed_sec=per,
-                        scene_id=job.scene_id,
-                        beat_id=job.beat_id,
+        if not pending:
+            return [paths_by_name[job.filename] for job in jobs]
+
+        for job in pending:
+            print(f"  {job.filename} (seed={job.seed})", flush=True)
+
+        try:
+            elapsed = self._run_phases(
+                need_clip=need_clip,
+                need_diffusion=need_diffusion,
+                need_vae=need_vae,
+            )
+            per = elapsed / max(len(pending), 1)
+            for job in pending:
+                dest = _dest_for(job)
+                src = self.find_output_image(job.filename)
+                if src is None:
+                    raise FileNotFoundError(
+                        f"No output image for prefix {job.filename}"
                     )
-                    if benchmark is not None:
-                        benchmark.append(
-                            BenchmarkEntry(
-                                stage="image",
-                                item=job.filename,
-                                elapsed_sec=per,
-                                extra={
-                                    "backend": self.backend,
-                                    "scene_id": job.scene_id,
-                                    "batch_size": len(pending),
-                                },
-                            )
-                        )
-                print(
-                    f"  batch done ({len(pending)} images in {elapsed:.1f}s)",
-                    flush=True,
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, dest)
+                paths_by_name[job.filename] = dest
+                log_image_job(
+                    filename=job.filename,
+                    prompt=job.prompt,
+                    negative_prompt=job.negative_prompt,
+                    seed=job.seed,
+                    dest=str(dest),
+                    source=str(src),
+                    elapsed_sec=per,
+                    scene_id=job.scene_id,
+                    beat_id=job.beat_id,
                 )
-            except Exception as exc:
-                for job in pending:
-                    log_image_job(
-                        filename=job.filename,
-                        prompt=job.prompt,
-                        negative_prompt=job.negative_prompt,
-                        seed=job.seed,
-                        dest=str(_dest_for(job)),
-                        error=f"{type(exc).__name__}: {exc}",
-                        scene_id=job.scene_id,
-                        beat_id=job.beat_id,
+                if benchmark is not None:
+                    benchmark.append(
+                        BenchmarkEntry(
+                            stage="image",
+                            item=job.filename,
+                            elapsed_sec=per,
+                            extra={
+                                "backend": self.backend,
+                                "scene_id": job.scene_id,
+                                "batch_size": len(pending),
+                                "clip": job in need_clip,
+                                "diffusion": job in need_diffusion,
+                            },
+                        )
                     )
-                raise
+            print(
+                f"  done ({len(pending)} images in {elapsed:.1f}s)",
+                flush=True,
+            )
+        except Exception as exc:
+            for job in pending:
+                log_image_job(
+                    filename=job.filename,
+                    prompt=job.prompt,
+                    negative_prompt=job.negative_prompt,
+                    seed=job.seed,
+                    dest=str(_dest_for(job)),
+                    error=f"{type(exc).__name__}: {exc}",
+                    scene_id=job.scene_id,
+                    beat_id=job.beat_id,
+                )
+            raise
 
         return [paths_by_name[job.filename] for job in jobs]

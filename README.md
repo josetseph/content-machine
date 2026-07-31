@@ -14,8 +14,8 @@ pip install -e '.[tts]'
 
 Requires:
 
-- ComfyUI at `http://127.0.0.1:8188` with the workflow for your chosen stills backend (`comfy-ui/zimage.json` and/or `comfy-ui/krea2.json`)
-- For multi-scene batches (`generate-images` / `run`): install [ComfyUI-ModelPhaseSync](https://github.com/josetseph/ComfyUI-ModelPhaseSync) so `SyncBarrierN` can keep CLIP → UNet → VAE as one load cycle each
+- ComfyUI at `http://127.0.0.1:8188` with three-phase workflows per stills backend (`*_clip.json`, `*_diffusion.json`, `*_vae.json`)
+- Install [ComfyUI-ModelPhaseSync](https://github.com/josetseph/ComfyUI-ModelPhaseSync) for `SaveConditioning` / `LoadConditioning` / `LoadLatentUpload`
 - Qwen3-TTS VoiceDesign on disk (`tts.model_path` in `config/default.yaml`)
   - Optional sibling `Qwen3-TTS-12Hz-1.7B-Base` enables design→clone for more stable long narration
 - Local GGUF LLM via **llama-cpp-python** (default: `/Volumes/NAS/Projects/models/gemma-4-12B-it-QAT-GGUF`)
@@ -48,8 +48,10 @@ comfyui:
 
 | Backend  | Workflow               | Prompts                          |
 | -------- | ---------------------- | -------------------------------- |
-| `zimage` | `comfy-ui/zimage.json` | Same labeled 6-part still prompt |
-| `krea2`  | `comfy-ui/krea2.json`  | Same labeled 6-part still prompt |
+| Backend  | CLIP                         | Diffusion                         | VAE                         |
+| -------- | ---------------------------- | --------------------------------- | --------------------------- |
+| `zimage` | `comfy-ui/zimage_clip.json`  | `comfy-ui/zimage_diffusion.json`  | `comfy-ui/zimage_vae.json`  |
+| `krea2`  | `comfy-ui/krea2_clip.json`   | `comfy-ui/krea2_diffusion.json`   | `comfy-ui/krea2_vae.json`   |
 
 
 Both use the same planning path — only the ComfyUI model/workflow changes. After switching:
@@ -102,7 +104,8 @@ content-machine prepare-project "$PROJECT"      # LLM once: characters + scenes 
 content-machine generate-all-images "$PROJECT"  # ComfyUI: scene stills, then thumbnail
 content-machine assemble "$PROJECT"             # always rebuilds output.mp4
 # Review title.txt / description.txt / thumbnail.png / output.mp4, then:
-content-machine upload "$PROJECT"               # YouTube PUBLIC (separate on purpose)
+content-machine upload "$PROJECT"               # YouTube PUBLIC, then auto-cleanup artifacts
+# or: content-machine cleanup-project "$PROJECT"  # clear artifacts without uploading
 ```
 
 
@@ -111,9 +114,10 @@ content-machine upload "$PROJECT"               # YouTube PUBLIC (separate on pu
 | `initialize-project`  | `plan-style`, `plan-voice`                                                           |
 | *(separate)*          | `generate-voice`, then `align`                                                       |
 | `prepare-project`     | `plan-characters`, `plan-scenes`, `plan-title`, `plan-description`, `plan-thumbnail` |
-| `generate-all-images` | `generate-images`, then `generate-thumbnail`                                         |
+| `generate-all-images` | scene stills + thumbnail (CLIP → diffusion → VAE; resume via disk artifacts)         |
 | `assemble`            | rebuild video from current manifests/images                                          |
-| `upload`              | *(manual)* public YouTube upload — not part of `run`                                 |
+| `upload`              | public YouTube upload, then cleanup artifacts (use `--keep-artifacts` to skip)       |
+| `cleanup-project`     | remove generated files; keep script / style / voice / voices                         |
 
 
 Batched LLM commands keep the model loaded for the whole group and unload once at the end. Re-running a batch after a crash skips finished outputs unless you pass `--force`.
@@ -225,7 +229,13 @@ Thumbnail planning auto-injects letter-perfect typography (exact overlay words) 
 
 ### Images — `generate-images` / `generate-thumbnail`
 
-Scene stills (+ thumbnail for `generate-all-images` / `run`) are submitted as **one ComfyUI prompt** with N prompt/sampler/decode branches. When N≥2, [ModelPhaseSync](https://github.com/josetseph/ComfyUI-ModelPhaseSync) `SyncBarrierN` nodes keep CLIP → UNet → VAE as single load phases. N=1 (`regenerate-image` / `generate-thumbnail`) uses the same template without barriers. Turbo backends use `ConditioningZeroOut` instead of CLIP negatives.
+Scene stills (+ thumbnail for `generate-all-images` / `run`) run as **three ComfyUI prompts** covering every pending still:
+
+1. **CLIP** — encode all prompts → `SaveConditioning` under `output/conditionings/`
+2. **Diffusion** — `LoadConditioning` → KSampler → `SaveLatent` under `output/latents/`
+3. **VAE** — `LoadLatentUpload` → decode → PNG
+
+No size chunking: each phase is one graph for all jobs that still need it. Resume is per artifact (conditioning / latent / PNG). Turbo backends use `ConditioningZeroOut` instead of CLIP negatives.
 
 ```bash
 content-machine generate-images "$PROJECT"
@@ -253,6 +263,12 @@ Uploads `output.mp4` + `title.txt` + `description.txt` + `thumbnail.png` to YouT
 ```bash
 pip install -e '.[youtube]'   # once
 content-machine upload "$PROJECT"
+```
+
+After a successful upload, generated artifacts are cleared automatically (keeps `script.txt`, `style.yaml`, `style_brief.txt`, `voice.yaml`, `voice_brief.txt`, and `voices/`). Skip with `--keep-artifacts`, or clear anytime with:
+
+```bash
+content-machine cleanup-project "$PROJECT"
 ```
 
 **Setup (once):**
@@ -293,7 +309,7 @@ scene_planner:
 - Each character: `name` + detailed visual `description` in YAML (wardrobe/markings encouraged for identity lock).
 - Scene Subject uses `[hare]`-style tokens → expanded to `Name (description)`.
 - Character A/B labeled blocks keep appearance+pose grouped (reduces trait bleed).
-- Stills backend: set `comfyui.image_backend` to `zimage` or `krea2` (see [Switch stills backend](#switch-stills-backend-z-image--krea-2)). Code builds an N-branch graph (prompt/seed/filename/size; ConditioningZeroOut instead of CLIP negatives).
+- Stills backend: set `comfyui.image_backend` to `zimage` or `krea2` (see [Switch stills backend](#switch-stills-backend-z-image--krea-2)). Code builds N-branch CLIP / diffusion / VAE graphs (ConditioningZeroOut instead of CLIP negatives).
 - Narration TTS uses **direct** `qwen-tts` (`tts.model_path`). VoiceDesign for synthesis; if Base weights are present, design→clone keeps the narrator consistent across chunks.
 
 ---

@@ -3,35 +3,46 @@ comfyui:
   port: 8188
   # Stills backend for the whole pipeline (plan-scenes / generate-images / thumbnail).
   # Switch once here: zimage | krea2
-  image_backend: zimage
+  image_backend: krea2
   backends:
     zimage:
-      workflow: comfy-ui/zimage.json
-      # Node IDs match the single-branch template; Python clones branches for N>1.
-      workflow_patch:
+      clip_workflow: comfy-ui/zimage_clip.json
+      diffusion_workflow: comfy-ui/zimage_diffusion.json
+      vae_workflow: comfy-ui/zimage_vae.json
+      clip_patch:
         prompt: ["20", "text"]
+        save_conditioning: ["211", "filename_prefix"]
+      diffusion_patch:
         seed: ["54", "seed"]
-        prefix: ["151", "filename_prefix"]
         width: ["167", "width"]
         height: ["167", "height"]
-        # Turbo models: negative is ConditioningZeroOut (node 182), not a CLIP encode.
+        load_conditioning: ["209", "path"]
         zero_out: ["182", "conditioning"]
         sampler: ["17", "positive"]
+        save_latent: ["205", "filename_prefix"]
+      vae_patch:
+        load_latent: ["216", "path"]
         decode: ["11", "samples"]
-        save: ["151", "images"]
+        save: ["151", "filename_prefix"]
     krea2:
-      workflow: comfy-ui/krea2.json
-      # Same node layout as zimage (prompt / seed / size / zero-out).
-      workflow_patch:
+      clip_workflow: comfy-ui/krea2_clip.json
+      diffusion_workflow: comfy-ui/krea2_diffusion.json
+      vae_workflow: comfy-ui/krea2_vae.json
+      clip_patch:
         prompt: ["20", "text"]
+        save_conditioning: ["211", "filename_prefix"]
+      diffusion_patch:
         seed: ["54", "seed"]
-        prefix: ["151", "filename_prefix"]
         width: ["167", "width"]
         height: ["167", "height"]
+        load_conditioning: ["209", "path"]
         zero_out: ["182", "conditioning"]
         sampler: ["17", "positive"]
+        save_latent: ["205", "filename_prefix"]
+      vae_patch:
+        load_latent: ["216", "path"]
         decode: ["11", "samples"]
-        save: ["151", "images"]
+        save: ["151", "filename_prefix"]
   output_dir: /Volumes/NAS/Projects/ComfyUI/output
   input_dir: /Users/josetseph/ComfyUI-Shared/input
 

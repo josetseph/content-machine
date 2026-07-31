@@ -1,0 +1,27 @@
+{
+  "20": {
+    "inputs": {
+      "text": "placeholder positive prompt",
+      "clip": ["149", 0]
+    },
+    "class_type": "CLIPTextEncode",
+    "_meta": {"title": "Positive Prompt"}
+  },
+  "149": {
+    "inputs": {
+      "clip_name": "qwen3vl_4b_fp8_scaled.safetensors",
+      "type": "krea2",
+      "device": "default"
+    },
+    "class_type": "CLIPLoader",
+    "_meta": {"title": "Load CLIP"}
+  },
+  "211": {
+    "inputs": {
+      "filename_prefix": "conditionings/placeholder",
+      "conditioning": ["20", 0]
+    },
+    "class_type": "SaveConditioning",
+    "_meta": {"title": "Save Conditioning"}
+  }
+}

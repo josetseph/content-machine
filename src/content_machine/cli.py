@@ -25,6 +25,7 @@ from content_machine.pipeline import (
     show_image_prompt,
 )
 from content_machine.project_log import log_artifact, project_logging
+from content_machine.project_cleanup import cleanup_project
 from content_machine.style_planner import plan_style_from_brief
 from content_machine.voice_planner import plan_voice_from_brief
 from content_machine.thumbnail_generator import generate_thumbnail
@@ -446,22 +447,57 @@ def generate_thumbnail_cmd(
     is_flag=True,
     help="Force a fresh browser OAuth login (rewrites secrets/youtube_token.json)",
 )
-@_with_project_log("upload")
-def upload(project_dir: Path, output_name: str, reauth: bool) -> None:
+@click.option(
+    "--keep-artifacts",
+    is_flag=True,
+    help="Do not delete generated project files after a successful upload",
+)
+def upload(
+    project_dir: Path,
+    output_name: str,
+    reauth: bool,
+    keep_artifacts: bool,
+) -> None:
     """Upload output.mp4 + title/description/thumbnail to YouTube as PUBLIC.
 
     Separate from `run` so you can review artifacts first. Requires:
       pip install -e '.[youtube]'
       secrets/client_secret.json  (Desktop OAuth client from Google Cloud)
     First run opens a browser; later runs reuse secrets/youtube_token.json.
+
+    After a successful upload, generated artifacts are cleared (keeps script,
+    style/voice briefs + yaml, and voices/). Pass --keep-artifacts to skip.
     """
-    result = upload_project(
-        project_dir,
-        output_name=output_name,
-        force_reauth=reauth,
+    with project_logging(project_dir, "upload") as session:
+        result = upload_project(
+            project_dir,
+            output_name=output_name,
+            force_reauth=reauth,
+        )
+        log_artifact(project_dir / "youtube_upload.json", note=result.url)
+        click.echo(f"Public: {result.url}")
+        click.echo(f"Log: {session}", err=True)
+
+    if keep_artifacts:
+        click.echo("Kept project artifacts (--keep-artifacts).")
+        return
+
+    removed = cleanup_project(project_dir)
+    click.echo(
+        f"Cleaned {len(removed)} artifact(s); kept script / style / voice / voices."
     )
-    log_artifact(project_dir / "youtube_upload.json", note=result.url)
-    click.echo(f"Public: {result.url}")
+
+
+@main.command("cleanup-project")
+@click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+def cleanup_project_cmd(project_dir: Path) -> None:
+    """Remove generated artifacts; keep script, style, voice briefs/yaml, and voices/."""
+    removed = cleanup_project(project_dir)
+    if not removed:
+        click.echo("Nothing to clean.")
+        return
+    click.echo(f"Removed: {', '.join(removed)}")
+    click.echo("Kept: script.txt, style.yaml, style_brief.txt, voice.yaml, voice_brief.txt, voices/")
 
 
 @main.command()

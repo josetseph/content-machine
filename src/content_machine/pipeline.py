@@ -280,7 +280,7 @@ def generate_all_images(
     force: bool = False,
     motion_mode: str | None = None,
 ) -> tuple[list[Path], Path]:
-    """Generate scene stills + thumbnail in one ComfyUI SyncBarrier batch."""
+    """Generate scene stills + thumbnail via CLIP → diffusion → VAE phases."""
     from content_machine.models import SceneManifest
     from content_machine.thumbnail_generator import (
         build_thumbnail_job,

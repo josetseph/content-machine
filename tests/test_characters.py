@@ -22,31 +22,76 @@ def test_character_similarity_detects_overlap():
     assert description_overlap(a, b) > 0.5
 
 
-def test_validate_character_distinction_raises_for_similar_pair():
-    chars = {
-        "Guard A": {
-            "name": "Guard A",
+def test_plan_characters_retries_on_distinction_failure(monkeypatch):
+    from content_machine.characters import _plan_characters_llm_with_retries
+
+    calls: list[str | None] = []
+    distinct = {
+        "Duck A": {
+            "name": "Duck A",
             "description": (
-                "Adult male palace guard. Broad-shouldered medium build with light tan skin. "
-                "Short brown hair parted on the left. Square jaw with ONE thin scar on the LEFT cheek. "
-                "Grey almond eyes and a straight narrow nose. Wears a blue uniform jacket with TWO "
-                "silver shoulder cords, tall black boots, white gloves, and a silver belt buckle. "
-                "Hands rest naturally at the sides. Steady upright posture silhouette."
+                "A plump round duck with a short thick neck and wide barrel body. "
+                "Feathers are pure white on the chest and cobalt blue on the wings. "
+                "Flat tangerine beak with a crooked tip. Round glossy black eyes. "
+                "ONE bright scarlet heart marking pinned on the RIGHT cheek. "
+                "Short stubby legs with orange webbing. Compact upright silhouette."
             ),
         },
-        "Guard B": {
-            "name": "Guard B",
+        "Duck B": {
+            "name": "Duck B",
             "description": (
-                "Adult male palace guard. Broad-shouldered medium build with light tan skin. "
-                "Short brown hair parted on the left. Square jaw with ONE thin scar on the LEFT cheek. "
-                "Grey almond eyes and a straight narrow nose. Wears a blue uniform jacket with TWO "
-                "silver shoulder cords, tall black boots, white gloves, and a silver belt buckle. "
-                "Hands rest naturally at the sides. Steady upright posture silhouette and a short cape."
+                "A lanky tall duck with an elongated S-curve neck and narrow wedge body. "
+                "Feathers are charcoal grey on the back and pale gold on the belly. "
+                "Long slender mustard beak with a smooth tip. Almond emerald eyes. "
+                "ONE jagged white lightning bolt marking pinned on the LEFT wing tip. "
+                "Long thin legs with dark grey webbing. Angular leaning silhouette."
             ),
         },
     }
-    with pytest.raises(RuntimeError, match="overly similar"):
-        validate_character_distinction(chars)
+    similar = {
+        "Duck 1": {
+            "name": "Duck 1",
+            "description": (
+                "A sleek aerodynamic duck with a long elegant neck and compact body. "
+                "Feathers are vibrant teal blue on the wings and soft cream white on the chest. "
+                "Flat orange beak with a small notch on the upper left edge. "
+                "Sharp almond-shaped glossy black eyes. "
+                "A thin bright yellow stripe runs horizontally across its left wing. "
+                "Webbed feet are saturated tangerine. Graceful upright posture."
+            ),
+        },
+        "Duck 2": {
+            "name": "Duck 2",
+            "description": (
+                "A sleek aerodynamic duck with a long elegant neck and compact body. "
+                "Feathers are deep forest green on the wings and pale lemon yellow on the chest. "
+                "Flat orange beak with a small notch on the upper left edge. "
+                "Sharp almond-shaped glossy black eyes. "
+                "A thin bright yellow stripe runs horizontally across its left wing. "
+                "Webbed feet are saturated tangerine. Graceful upright posture."
+            ),
+        },
+    }
+
+    def fake_plan(script, style, *, client=None, feedback=None):
+        calls.append(feedback)
+        return similar if len(calls) == 1 else distinct
+
+    class FakeClient:
+        temperature = 0.3
+
+    monkeypatch.setattr(
+        "content_machine.characters._plan_characters_llm", fake_plan
+    )
+    monkeypatch.setattr(
+        "content_machine.characters.LLMClient", FakeClient
+    )
+    out = _plan_characters_llm_with_retries("script", {"name": "custom"})
+    assert set(out) == {"Duck A", "Duck B"}
+    assert calls[0] is None
+    assert calls[1] is not None
+    assert "overly similar" in calls[1]
+
 
 
 def test_validate_character_distinction_rejects_short_sheet():

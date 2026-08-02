@@ -157,8 +157,9 @@ def validate_character_distinction(chars: dict[str, dict[str, Any]]) -> None:
             if overlap >= threshold:
                 raise RuntimeError(
                     f"Characters {name_a!r} and {name_b!r} have overly similar descriptions "
-                    f"(overlap {overlap:.2f} >= {threshold}). Edit characters/*.yaml or "
-                    "regenerate with --force after adding distinguishing visual traits."
+                    f"(overlap {overlap:.2f} >= {threshold}). They need DIFFERENT silhouettes, "
+                    "face anchors, and pinned markings — not a palette swap of the same template. "
+                    "Rewrite BOTH sheets with unique identity locks."
                 )
 
 
@@ -184,8 +185,7 @@ def plan_characters_from_script(
         print("Planning characters from script (LLM)...", flush=True)
         script = script_path.read_text()
         style = load_project_style(project_dir)
-        chars = _plan_characters_llm(script, style)
-        validate_character_distinction(chars)
+        chars = _plan_characters_llm_with_retries(script, style)
         for data in chars.values():
             save_character_file(project_dir, data)
         print(f"Wrote {len(chars)} character sheets → {cdir}", flush=True)
@@ -195,7 +195,49 @@ def plan_characters_from_script(
             LLMClient().unload_models()
 
 
-def _plan_characters_llm(script: str, style: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def _plan_characters_llm_with_retries(
+    script: str,
+    style: dict[str, Any],
+    *,
+    max_attempts: int = 3,
+) -> dict[str, dict[str, Any]]:
+    client = LLMClient()
+    base_temp = client.temperature
+    last_error: Exception | None = None
+    chars: dict[str, dict[str, Any]] | None = None
+    try:
+        for attempt in range(1, max_attempts + 1):
+            feedback = str(last_error) if last_error is not None else None
+            if last_error is not None:
+                client.temperature = min(0.85, base_temp + 0.2 * attempt)
+            try:
+                chars = _plan_characters_llm(
+                    script, style, client=client, feedback=feedback
+                )
+                validate_character_distinction(chars)
+                return chars
+            except (RuntimeError, ValueError, TypeError) as exc:
+                last_error = exc
+                chars = None
+                print(
+                    f"Character plan rejected (attempt {attempt}/{max_attempts}): {exc}",
+                    flush=True,
+                )
+                if attempt < max_attempts:
+                    print("Retrying with validation feedback…", flush=True)
+        assert last_error is not None
+        raise last_error
+    finally:
+        client.temperature = base_temp
+
+
+def _plan_characters_llm(
+    script: str,
+    style: dict[str, Any],
+    *,
+    client: LLMClient | None = None,
+    feedback: str | None = None,
+) -> dict[str, dict[str, Any]]:
     cp = character_planning(style)
     style_name = style.get("name", "custom")
     style_prompt = " ".join(str(style.get("style_prompt", "")).split()).strip()
@@ -226,8 +268,17 @@ def _plan_characters_llm(script: str, style: dict[str, Any]) -> dict[str, dict[s
     example = cp.get("example", "").strip()
     if example:
         user_payload["example_description"] = example
+    if feedback:
+        user_payload["previous_attempt_rejected"] = True
+        user_payload["fix"] = (
+            f"{feedback} "
+            "Return a NEW full characters list that fixes this. "
+            "Same-species characters must not share a template — change silhouette, "
+            "face anchors, and pinned marking location/shape for each."
+        )
 
-    data = LLMClient().complete_json(system, json.dumps(user_payload, indent=2))
+    llm = client or LLMClient()
+    data = llm.complete_json(system, json.dumps(user_payload, indent=2))
     result: dict[str, dict[str, Any]] = {}
     for raw in data.get("characters", []):
         name = raw.get("name", "").strip()

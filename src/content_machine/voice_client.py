@@ -4,11 +4,13 @@ import re
 import shutil
 import subprocess
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from content_machine.audio_utils import find_ffmpeg
 from content_machine.config import load_config, resolve_path
 from content_machine.memory import release_accelerator_memory
 
@@ -16,6 +18,154 @@ from content_machine.memory import release_accelerator_memory
 _CLONE_REF_TEXT = (
     "Hello. This is a clear sample of my speaking voice for narration."
 )
+
+VOICE_REF_STEM = "voice_ref"
+VOICE_REF_WAV_NAME = "voice_ref.wav"
+VOICE_REF_TXT_NAME = "voice_ref.txt"
+# Auto-built when the user drops mp3/m4a/etc. Regenerated if the source is newer.
+VOICE_REF_CONVERTED_NAME = "voice_ref.converted.wav"
+
+_VOICE_REF_SKIP_SUFFIXES = frozenset(
+    {".txt", ".json", ".md", ".yaml", ".yml", ".prompt", ".pt"}
+)
+_VOICE_REF_AUDIO_EXTS = frozenset(
+    {
+        ".wav",
+        ".wave",
+        ".mp3",
+        ".m4a",
+        ".aac",
+        ".ogg",
+        ".opus",
+        ".flac",
+        ".webm",
+        ".mp4",
+        ".wma",
+        ".aiff",
+        ".aif",
+        ".caf",
+    }
+)
+
+
+@dataclass(frozen=True)
+class VoiceRef:
+    """Clone reference under ``{project}/voices/``."""
+
+    wav_path: Path
+    original_path: Path
+    ref_text: str | None
+    x_vector_only: bool
+    source: str  # "user" | "designed"
+
+
+def voice_ref_wav_path(ref_cache_dir: Path) -> Path:
+    return Path(ref_cache_dir) / VOICE_REF_WAV_NAME
+
+
+def voice_ref_txt_path(ref_cache_dir: Path) -> Path:
+    return Path(ref_cache_dir) / VOICE_REF_TXT_NAME
+
+
+def find_voice_ref_source(ref_cache_dir: Path | None) -> Path | None:
+    """Find ``voices/voice_ref.<audio>`` (newest wins; wav preferred on equal mtime)."""
+    if ref_cache_dir is None:
+        return None
+    root = Path(ref_cache_dir)
+    if not root.is_dir():
+        return None
+    candidates: list[Path] = []
+    for path in root.iterdir():
+        if not path.is_file():
+            continue
+        # Only exact stem ``voice_ref`` (skips voice_ref.converted.wav).
+        if path.stem.lower() != VOICE_REF_STEM:
+            continue
+        suf = path.suffix.lower()
+        if suf in _VOICE_REF_SKIP_SUFFIXES or suf not in _VOICE_REF_AUDIO_EXTS:
+            continue
+        candidates.append(path)
+    if not candidates:
+        return None
+
+    def _rank(path: Path) -> tuple[int, int]:
+        is_wav = 1 if path.suffix.lower() in (".wav", ".wave") else 0
+        return (path.stat().st_mtime_ns, is_wav)
+
+    return max(candidates, key=_rank)
+
+
+def ensure_voice_ref_wav(source: Path, ref_cache_dir: Path) -> Path:
+    """Return a wav path for cloning; ffmpeg-convert non-wav sources to 24 kHz mono."""
+    source = Path(source)
+    if source.suffix.lower() in (".wav", ".wave"):
+        return source
+
+    dest = Path(ref_cache_dir) / VOICE_REF_CONVERTED_NAME
+    if dest.is_file() and dest.stat().st_mtime_ns >= source.stat().st_mtime_ns:
+        return dest
+
+    ffmpeg = find_ffmpeg()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    print(
+        f"Converting {source.name} → {dest.name} (mono 24kHz wav for clone)...",
+        flush=True,
+    )
+    cmd = [
+        ffmpeg,
+        "-y",
+        "-i",
+        str(source),
+        "-ac",
+        "1",
+        "-ar",
+        "24000",
+        str(dest),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0 or not dest.is_file():
+        raise RuntimeError(
+            f"ffmpeg failed converting {source.name} to wav "
+            f"({proc.returncode}): {(proc.stderr or proc.stdout)[-800:]}"
+        )
+    return dest
+
+
+def resolve_voice_ref(ref_cache_dir: Path | None) -> VoiceRef | None:
+    """Return a clone source from ``voices/voice_ref.*`` if present.
+
+    Accepts wav/mp3/m4a/ogg/…; non-wav files are converted automatically.
+    - ``voice_ref.txt`` present → use that transcript (best quality).
+    - audio only → x-vector-only mode (timbre; no transcript alignment).
+    """
+    if ref_cache_dir is None:
+        return None
+    source = find_voice_ref_source(ref_cache_dir)
+    if source is None:
+        return None
+    wav = ensure_voice_ref_wav(source, Path(ref_cache_dir))
+    txt_path = voice_ref_txt_path(ref_cache_dir)
+    if txt_path.is_file():
+        ref_text = " ".join(txt_path.read_text(encoding="utf-8").split()).strip()
+        if not ref_text:
+            raise RuntimeError(
+                f"{txt_path} is empty. Put the exact words spoken in "
+                f"{source.name} there, or delete the .txt to use x-vector-only mode."
+            )
+        return VoiceRef(
+            wav_path=wav,
+            original_path=source,
+            ref_text=ref_text,
+            x_vector_only=False,
+            source="user",
+        )
+    return VoiceRef(
+        wav_path=wav,
+        original_path=source,
+        ref_text=None,
+        x_vector_only=True,
+        source="user",
+    )
 
 
 def _tts_cfg() -> dict[str, Any]:
@@ -283,8 +433,13 @@ class QwenTtsClient:
 
         if not text.strip():
             raise RuntimeError("Voice generation requires non-empty script text.")
-        if not instruct.strip():
-            raise RuntimeError("Voice generation requires a non-empty instruct.")
+
+        existing_ref = resolve_voice_ref(ref_cache_dir)
+        if not instruct.strip() and existing_ref is None:
+            raise RuntimeError(
+                "Voice generation requires a non-empty instruct "
+                "(or provide voices/voice_ref.<audio> to clone a sample)."
+            )
 
         max_chars = int(self.cfg.get("chunk_chars") or 420)
         chunks = split_script_chunks(text, max_chars=max_chars)
@@ -295,9 +450,15 @@ class QwenTtsClient:
         base = self.base_model_path()
         use_clone = bool(self.cfg.get("use_clone", True)) and base is not None
 
-        if force and ref_cache_dir is not None:
-            stale = ref_cache_dir / "voice_ref.wav"
-            stale.unlink(missing_ok=True)
+        # Never delete voices/voice_ref.* on --force — that would wipe a user sample.
+        # To redesign a synthetic ref, delete voices/voice_ref.wav yourself.
+
+        if existing_ref is not None and not use_clone:
+            raise RuntimeError(
+                f"Found {existing_ref.original_path} but voice cloning is unavailable. "
+                "Install Qwen3-TTS-12Hz-1.7B-Base next to VoiceDesign "
+                "(or set tts.base_model_path) and keep tts.use_clone: true."
+            )
 
         if use_clone:
             wav, sr = self._generate_design_then_clone(
@@ -306,6 +467,7 @@ class QwenTtsClient:
                 language=language,
                 seed=seed,
                 ref_cache_dir=ref_cache_dir,
+                existing_ref=existing_ref,
             )
         else:
             wav, sr = self._generate_voice_design_only(
@@ -357,22 +519,50 @@ class QwenTtsClient:
         language: str,
         seed: int | None,
         ref_cache_dir: Path | None,
+        existing_ref: VoiceRef | None = None,
     ) -> tuple[np.ndarray, int]:
         import soundfile as sf
 
         base_path = self.base_model_path()
         assert base_path is not None
 
-        ref_wav_path: Path | None = None
-        if ref_cache_dir is not None:
-            ref_cache_dir.mkdir(parents=True, exist_ok=True)
-            ref_wav_path = ref_cache_dir / "voice_ref.wav"
-
-        # Reuse cached ref when present (same instruct/seed assumed by caller via force).
-        if ref_wav_path is not None and ref_wav_path.exists():
-            ref_audio = str(ref_wav_path)
-            ref_text = _CLONE_REF_TEXT
+        if existing_ref is not None:
+            ref = existing_ref
+            label = ref.original_path.name
+            if ref.original_path.resolve() != ref.wav_path.resolve():
+                label = f"{ref.original_path.name}→{ref.wav_path.name}"
+            if ref.x_vector_only:
+                print(
+                    f"Cloning from {label} (x-vector only — "
+                    f"add {VOICE_REF_TXT_NAME} with the spoken transcript for better quality)...",
+                    flush=True,
+                )
+            else:
+                print(
+                    f"Cloning from {label} + {VOICE_REF_TXT_NAME}...",
+                    flush=True,
+                )
+            ref_audio: Any = str(ref.wav_path)
+            ref_text = ref.ref_text
+            x_vector_only = ref.x_vector_only
         else:
+            if not instruct.strip():
+                raise RuntimeError(
+                    "No voices/voice_ref.<audio> and empty instruct — "
+                    "cannot design a narrator voice."
+                )
+            if ref_cache_dir is not None:
+                ref_cache_dir.mkdir(parents=True, exist_ok=True)
+                ref_wav_path = voice_ref_wav_path(ref_cache_dir)
+                ref_txt_path = voice_ref_txt_path(ref_cache_dir)
+            else:
+                ref_wav_path = None
+                ref_txt_path = None
+
+            print(
+                "Designing voice_ref.wav from instruct, then cloning narration...",
+                flush=True,
+            )
             design = self._load(self.model_path())
             try:
                 _set_seed(seed)
@@ -385,9 +575,13 @@ class QwenTtsClient:
                 if ref_wav_path is not None:
                     sf.write(str(ref_wav_path), ref_wavs[0], ref_sr)
                     ref_audio = str(ref_wav_path)
+                    # Keep transcript beside the designed sample for later reuse.
+                    if ref_txt_path is not None and not ref_txt_path.exists():
+                        ref_txt_path.write_text(_CLONE_REF_TEXT + "\n", encoding="utf-8")
                 else:
                     ref_audio = (np.asarray(ref_wavs[0], dtype=np.float32), int(ref_sr))
                 ref_text = _CLONE_REF_TEXT
+                x_vector_only = False
             finally:
                 if self.cfg.get("unload_after_use", True):
                     _unload_model(design)
@@ -395,11 +589,13 @@ class QwenTtsClient:
         clone = self._load(base_path)
         try:
             _set_seed(seed)
-            prompt = clone.create_voice_clone_prompt(
-                ref_audio=ref_audio,
-                ref_text=ref_text,
-                x_vector_only_mode=False,
-            )
+            prompt_kwargs: dict[str, Any] = {
+                "ref_audio": ref_audio,
+                "x_vector_only_mode": x_vector_only,
+            }
+            if not x_vector_only:
+                prompt_kwargs["ref_text"] = ref_text
+            prompt = clone.create_voice_clone_prompt(**prompt_kwargs)
             gen = self._gen_kwargs()
             batch_size = int(self.cfg.get("batch_size") or 4)
             wavs: list[np.ndarray] = []

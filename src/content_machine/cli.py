@@ -199,7 +199,11 @@ def generate_voice_cmd(
     force: bool,
     seed: int | None,
 ) -> None:
-    """Synthesize narration audio from script.txt + voice.yaml via Qwen3-TTS."""
+    """Synthesize narration from script.txt via Qwen3-TTS.
+
+    Uses voices/voice_ref.<audio> (+ optional voice_ref.txt) when present; otherwise
+    voice.yaml instruct via VoiceDesign→clone. --force keeps voice_ref.* intact.
+    """
     path = generate_voice_for_project(project_dir, force=force, seed=seed)
     log_artifact(path)
     click.echo(f"Wrote {path}")

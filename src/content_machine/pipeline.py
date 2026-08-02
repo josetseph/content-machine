@@ -13,7 +13,11 @@ from content_machine.style_planner import ensure_project_style
 from content_machine.voice_planner import ensure_project_voice
 from content_machine.project_voice import load_project_voice, voice_brief_path
 from content_machine.project_style import load_project_style
-from content_machine.voice_client import QwenTtsClient
+from content_machine.voice_client import (
+    VOICE_REF_TXT_NAME,
+    QwenTtsClient,
+    resolve_voice_ref,
+)
 from content_machine.prompt_builder import (
     MOTION_MODE,
     build_image_jobs,
@@ -175,7 +179,11 @@ def generate_voice_for_project(
     force: bool = False,
     seed: int | None = None,
 ) -> Path:
-    """Synthesize narration audio from script.txt + voice.yaml via direct Qwen3-TTS."""
+    """Synthesize narration audio from script.txt via direct Qwen3-TTS.
+
+    Prefer cloning from ``voices/voice_ref.*`` (+ optional ``voice_ref.txt``
+    transcript). Otherwise expand ``voice.yaml`` instruct via VoiceDesign→clone.
+    """
     dest = project_dir / "audio.mp3"
     existing = existing_audio(project_dir)
     if existing is not None and not force:
@@ -189,9 +197,19 @@ def generate_voice_for_project(
     if not script:
         raise RuntimeError(f"{script_path} is empty.")
 
-    if voice_brief_path(project_dir).exists() or (project_dir / "voice.yaml").exists():
-        ensure_project_voice(project_dir, force=False, unload_after=True)
-    voice = load_project_voice(project_dir)
+    voices_dir = project_dir / "voices"
+    user_ref = resolve_voice_ref(voices_dir)
+    voice: dict = {}
+    if user_ref is None:
+        if voice_brief_path(project_dir).exists() or (project_dir / "voice.yaml").exists():
+            ensure_project_voice(project_dir, force=False, unload_after=True)
+        voice = load_project_voice(project_dir)
+    elif (project_dir / "voice.yaml").exists():
+        # Optional: language / seed from an existing plan; instruct unused for clone.
+        try:
+            voice = load_project_voice(project_dir)
+        except (FileNotFoundError, RuntimeError):
+            voice = {}
 
     instruct = " ".join(str(voice.get("instruct", "")).split()).strip()
     language = " ".join(str(voice.get("language", "English")).split()).strip() or "English"
@@ -212,7 +230,16 @@ def generate_voice_for_project(
             "Set tts.model_path in config/default.yaml."
         )
 
-    mode = "design→clone" if client.base_model_path() and client.cfg.get("use_clone", True) else "VoiceDesign"
+    if user_ref is not None:
+        mode = (
+            f"clone ({user_ref.original_path.name}"
+            + ("" if user_ref.x_vector_only else f"+{VOICE_REF_TXT_NAME}")
+            + ")"
+        )
+    elif client.base_model_path() and client.cfg.get("use_clone", True):
+        mode = "design→clone"
+    else:
+        mode = "VoiceDesign"
     print(
         f"Generating voice via {mode} "
         f"(instruct={instruct[:60]!r}…, seed={voice_seed})...",
@@ -225,7 +252,7 @@ def generate_voice_for_project(
         seed=voice_seed,
         dest=dest,
         force=True,
-        ref_cache_dir=project_dir / "voices",
+        ref_cache_dir=voices_dir,
     )
     print(f"Wrote {path} ({elapsed:.1f}s)", flush=True)
     return path

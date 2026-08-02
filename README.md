@@ -152,7 +152,27 @@ Edit `style.yaml` by hand after this if you want to lock the look before charact
 
 ### Voice — `plan-voice` + `generate-voice`
 
-Expands `voice_brief.txt` → `voice.yaml` (`instruct` for Qwen3-TTS VoiceDesign + pinned seed), then synthesizes `audio.mp3` from `script.txt` via **direct** `qwen-tts` (no ComfyUI).
+Two ways to get narration:
+
+**A. Clone a voice you like (recommended when you have a sample)**
+
+1. Put a clear 5–15s recording at `voices/voice_ref.<audio>`  
+   (`.wav`, `.mp3`, `.m4a`, `.ogg`, `.flac`, … — non-wav is converted via ffmpeg)
+2. Put the **exact words spoken in that clip** in `voices/voice_ref.txt`
+3. Run `generate-voice` (needs Base weights + `tts.use_clone: true`)
+
+```bash
+mkdir -p "$PROJECT/voices"
+# voices/voice_ref.mp3  +  voices/voice_ref.txt   (or .wav / .m4a / …)
+content-machine generate-voice "$PROJECT"
+# redo narration only (keeps your sample): content-machine generate-voice "$PROJECT" --force
+```
+
+If the `.txt` is missing, cloning falls back to **x-vector-only** (timbre only — usually worse). `--force` regenerates `audio.mp3` and never deletes `voices/voice_ref.*`.
+
+**B. Design a voice from a brief**
+
+Expands `voice_brief.txt` → `voice.yaml` (`instruct` for Qwen3-TTS VoiceDesign + pinned seed), then synthesizes via VoiceDesign→clone (writes `voices/voice_ref.wav` + matching `.txt` on first run).
 
 `instruct` follows the [Qwen3 Voice Design recipe](https://voicecreator.pro/blog/voice-prompting-guide) (WHO + HOW + WHERE / seven dimensions).
 
@@ -311,7 +331,7 @@ scene_planner:
 - Scene Subject uses `[hare]`-style tokens → expanded to `Name (description)`.
 - Character A/B labeled blocks keep appearance+pose grouped (reduces trait bleed).
 - Stills backend: set `comfyui.image_backend` to `zimage` or `krea2` (see [Switch stills backend](#switch-stills-backend-z-image--krea-2)). Code builds N-branch CLIP / diffusion / VAE graphs (ConditioningZeroOut instead of CLIP negatives).
-- Narration TTS uses **direct** `qwen-tts` (`tts.model_path`). VoiceDesign for synthesis; if Base weights are present, design→clone keeps the narrator consistent across chunks.
+- Narration TTS uses **direct** `qwen-tts` (`tts.model_path`). Prefer cloning from `voices/voice_ref.*` + `voice_ref.txt` (any common audio type; auto-converts to wav); otherwise VoiceDesign→clone when Base weights are present.
 
 ---
 
@@ -364,7 +384,11 @@ Stages that already have outputs are skipped unless you pass `--force` (assemble
 projects/my-video/
   script.txt
   voice_brief.txt
-  voice.yaml                # instruct + language + seed (plan-voice)
+  voice.yaml                # instruct + language + seed (plan-voice); optional if cloning
+  voices/
+    voice_ref.wav|mp3|m4a…  # clone sample (any common audio type)
+    voice_ref.txt           # exact transcript of the sample (recommended)
+    voice_ref.converted.wav # auto cache when the sample wasn't wav
   audio.mp3                 # TTS (generate-voice) or your recording
   style_brief.txt
   style.yaml

@@ -447,16 +447,10 @@ def generate_thumbnail_cmd(
     is_flag=True,
     help="Force a fresh browser OAuth login (rewrites secrets/youtube_token.json)",
 )
-@click.option(
-    "--keep-artifacts",
-    is_flag=True,
-    help="Do not delete generated project files after a successful upload",
-)
 def upload(
     project_dir: Path,
     output_name: str,
     reauth: bool,
-    keep_artifacts: bool,
 ) -> None:
     """Upload output.mp4 + title/description/thumbnail to YouTube as PUBLIC.
 
@@ -465,8 +459,7 @@ def upload(
       secrets/client_secret.json  (Desktop OAuth client from Google Cloud)
     First run opens a browser; later runs reuse secrets/youtube_token.json.
 
-    After a successful upload, generated artifacts are cleared (keeps script,
-    style/voice briefs + yaml, and voices/). Pass --keep-artifacts to skip.
+    Does not delete project files — use `cleanup-project` when you are done.
     """
     with project_logging(project_dir, "upload") as session:
         result = upload_project(
@@ -477,15 +470,6 @@ def upload(
         log_artifact(project_dir / "youtube_upload.json", note=result.url)
         click.echo(f"Public: {result.url}")
         click.echo(f"Log: {session}", err=True)
-
-    if keep_artifacts:
-        click.echo("Kept project artifacts (--keep-artifacts).")
-        return
-
-    removed = cleanup_project(project_dir)
-    click.echo(
-        f"Cleaned {len(removed)} artifact(s); kept script / style / voice / voices."
-    )
 
 
 @main.command("cleanup-project")

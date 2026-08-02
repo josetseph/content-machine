@@ -104,8 +104,8 @@ content-machine prepare-project "$PROJECT"      # LLM once: characters + scenes 
 content-machine generate-all-images "$PROJECT"  # ComfyUI: scene stills, then thumbnail
 content-machine assemble "$PROJECT"             # always rebuilds output.mp4
 # Review title.txt / description.txt / thumbnail.png / output.mp4, then:
-content-machine upload "$PROJECT"               # YouTube PUBLIC, then auto-cleanup artifacts
-# or: content-machine cleanup-project "$PROJECT"  # clear artifacts without uploading
+content-machine upload "$PROJECT"               # YouTube PUBLIC
+content-machine cleanup-project "$PROJECT"      # clear artifacts when done
 ```
 
 
@@ -116,7 +116,7 @@ content-machine upload "$PROJECT"               # YouTube PUBLIC, then auto-clea
 | `prepare-project`     | `plan-characters`, `plan-scenes`, `plan-title`, `plan-description`, `plan-thumbnail` |
 | `generate-all-images` | scene stills + thumbnail (CLIP → diffusion → VAE; resume via disk artifacts)         |
 | `assemble`            | rebuild video from current manifests/images                                          |
-| `upload`              | public YouTube upload, then cleanup artifacts (use `--keep-artifacts` to skip)       |
+| `upload`              | public YouTube upload (video + title/description/thumbnail)                          |
 | `cleanup-project`     | remove generated files; keep script / style / voice / voices                         |
 
 
@@ -265,12 +265,13 @@ pip install -e '.[youtube]'   # once
 content-machine upload "$PROJECT"
 ```
 
-After a successful upload, generated artifacts are cleared automatically (keeps `script.txt`, `style.yaml`, `style_brief.txt`, `voice.yaml`, `voice_brief.txt`, and `voices/`). Skip with `--keep-artifacts`, or clear anytime with:
+Upload leaves project files in place. When you are done reviewing / iterating:
 
 ```bash
 content-machine cleanup-project "$PROJECT"
 ```
 
+That removes generated artifacts and keeps `script.txt`, `style.yaml`, `style_brief.txt`, `voice.yaml`, `voice_brief.txt`, and `voices/`.
 **Setup (once):**
 
 1. Google Cloud → enable **YouTube Data API v3** → OAuth consent screen → create **Desktop** OAuth client

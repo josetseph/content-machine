@@ -236,15 +236,21 @@ def generate_voice_for_project(
             + ("" if user_ref.x_vector_only else f"+{VOICE_REF_TXT_NAME}")
             + ")"
         )
-    elif client.base_model_path() and client.cfg.get("use_clone", True):
-        mode = "design→clone"
+        print(
+            f"Generating voice via {mode} "
+            f"(language={language}, seed={voice_seed}; instruct ignored)...",
+            flush=True,
+        )
     else:
-        mode = "VoiceDesign"
-    print(
-        f"Generating voice via {mode} "
-        f"(instruct={instruct[:60]!r}…, seed={voice_seed})...",
-        flush=True,
-    )
+        if client.base_model_path() and client.cfg.get("use_clone", True):
+            mode = "design→clone"
+        else:
+            mode = "VoiceDesign"
+        print(
+            f"Generating voice via {mode} "
+            f"(instruct={instruct[:60]!r}…, seed={voice_seed})...",
+            flush=True,
+        )
     path, elapsed = client.generate_voice(
         text=script,
         instruct=instruct,

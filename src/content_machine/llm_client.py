@@ -26,6 +26,12 @@ _THINK_TAG_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Degeneration signature seen with Gemma 4 under bad KV/SWA settings.
+_ORDINAL_LOOP_RE = re.compile(
+    r"(?:\bor the\b[\s\S]{0,40}?){12,}",
+    re.IGNORECASE,
+)
+
 # Process-wide llama.cpp handle so we don't reload a 7GB GGUF from NAS every call.
 _llama_instance: Any = None
 _llama_path: str | None = None
@@ -106,6 +112,7 @@ class LLMClient:
         self.enable_thinking = bool(cfg.get("enable_thinking", True))
         # Stream tokens to stderr live (LM Studio–style developer view).
         self.log_stream = bool(cfg.get("log_stream", True))
+        self.repeat_penalty = float(cfg.get("repeat_penalty", 1.12))
         self._openai = None
         self._server_base = ""
         if self.provider in ("lmstudio", "openai"):
@@ -255,17 +262,16 @@ class LLMClient:
             "messages": messages,
             "temperature": temperature,
             "max_tokens": self.max_tokens if self.max_tokens > 0 else None,
+            "repeat_penalty": self.repeat_penalty,
         }
-        create_kwargs["chat_template_kwargs"] = {
-            "enable_thinking": self.enable_thinking,
-        }
+        # Gemma thinking toggle — only when this llama-cpp build accepts it.
+        if _supports_chat_template_kwargs(llm):
+            create_kwargs["chat_template_kwargs"] = {
+                "enable_thinking": self.enable_thinking,
+            }
         if self.log_stream:
             return self._chat_llama_cpp_stream(llm, create_kwargs)
-        try:
-            response = llm.create_chat_completion(**create_kwargs)
-        except TypeError:
-            create_kwargs.pop("chat_template_kwargs", None)
-            response = llm.create_chat_completion(**create_kwargs)
+        response = llm.create_chat_completion(**create_kwargs)
         choice = response["choices"][0]["message"]
         raw = (choice.get("content") or "").strip()
         reasoning = (choice.get("reasoning_content") or "").strip()
@@ -273,6 +279,7 @@ class LLMClient:
             raw = f"<|channel>thought\n{reasoning}\n<channel|>{raw}"
         if not raw and reasoning:
             raw = reasoning
+        _raise_if_degeneration(raw)
         thinking, answer = extract_thinking(raw)
         if not thinking and reasoning:
             thinking = reasoning
@@ -286,20 +293,18 @@ class LLMClient:
         try:
             stream = llm.create_chat_completion(**stream_kwargs)
         except TypeError:
-            stream_kwargs.pop("chat_template_kwargs", None)
-            try:
-                stream = llm.create_chat_completion(**stream_kwargs)
-            except TypeError:
-                # Streaming unsupported — fall back to non-stream.
-                create_kwargs.pop("chat_template_kwargs", None)
-                response = llm.create_chat_completion(**create_kwargs)
-                choice = response["choices"][0]["message"]
-                raw = (choice.get("content") or "").strip()
-                thinking, answer = extract_thinking(raw)
-                if raw:
-                    print(raw, file=sys.stderr, flush=True)
-                print("─── end stream ───\n", file=sys.stderr, flush=True)
-                return ChatResult(raw=raw, thinking=thinking, answer=answer)
+            # Streaming unsupported — fall back to non-stream.
+            response = llm.create_chat_completion(
+                **{k: v for k, v in create_kwargs.items() if k != "stream"}
+            )
+            choice = response["choices"][0]["message"]
+            raw = (choice.get("content") or "").strip()
+            _raise_if_degeneration(raw)
+            thinking, answer = extract_thinking(raw)
+            if raw:
+                print(raw, file=sys.stderr, flush=True)
+            print("─── end stream ───\n", file=sys.stderr, flush=True)
+            return ChatResult(raw=raw, thinking=thinking, answer=answer)
 
         for chunk in stream:
             try:
@@ -311,8 +316,22 @@ class LLMClient:
                 continue
             parts.append(piece)
             print(piece, end="", file=sys.stderr, flush=True)
+            # Abort early so a runaway ordinal loop doesn't burn the full max_tokens.
+            if len(parts) % 32 == 0:
+                so_far = "".join(parts)
+                if _ORDINAL_LOOP_RE.search(so_far):
+                    print(
+                        "\n─── abort: repetition loop detected ───\n",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    raise RuntimeError(
+                        "LLM entered a repetition loop (ordinal/or-the cascade). "
+                        "Retrying with a fresh sample."
+                    )
         print("\n─── end stream ───\n", file=sys.stderr, flush=True)
         raw = "".join(parts).strip()
+        _raise_if_degeneration(raw)
         thinking, answer = extract_thinking(raw)
         return ChatResult(raw=raw, thinking=thinking, answer=answer)
 
@@ -483,22 +502,49 @@ def _get_llama(cfg: dict[str, Any]) -> Any:
     }
     if n_threads is not None:
         kwargs["n_threads"] = int(n_threads)
-    if cfg.get("flash_attn", True):
+    # Compact SWA KV (default full-size SWA OOMs Gemma 4 12B on ~24GB Metal).
+    if "swa_full" in cfg:
+        kwargs["swa_full"] = bool(cfg.get("swa_full"))
+    else:
+        kwargs["swa_full"] = False
+    # Gemma 4 + flash_attn has been flaky on Metal; opt-in only.
+    if cfg.get("flash_attn", False):
         kwargs["flash_attn"] = True
     try:
         _llama_instance = Llama(**kwargs)
-    except (TypeError, ValueError) as exc:
-        if "flash_attn" in kwargs:
-            print(
-                f"Warning: flash_attn unavailable ({exc}); retrying without it.",
-                file=sys.stderr,
-            )
-            kwargs.pop("flash_attn", None)
-            _llama_instance = Llama(**kwargs)
-        else:
+    except TypeError as exc:
+        cleaned = {
+            k: v for k, v in kwargs.items() if k not in ("swa_full", "flash_attn")
+        }
+        if cleaned.keys() == kwargs.keys():
             raise
+        print(
+            f"Warning: Llama() TypeError ({exc}); "
+            "retrying without swa_full/flash_attn.",
+            file=sys.stderr,
+        )
+        _llama_instance = Llama(**cleaned)
     _llama_path = gguf
     return _llama_instance
+
+
+def _supports_chat_template_kwargs(llm: Any) -> bool:
+    """True when create_chat_completion accepts chat_template_kwargs."""
+    try:
+        import inspect
+
+        params = inspect.signature(llm.create_chat_completion).parameters
+    except (TypeError, ValueError):
+        return False
+    return "chat_template_kwargs" in params
+
+
+def _raise_if_degeneration(text: str) -> None:
+    if text and _ORDINAL_LOOP_RE.search(text):
+        raise RuntimeError(
+            "LLM entered a repetition loop (ordinal/or-the cascade). "
+            "Retrying with a fresh sample."
+        )
 
 
 def _unload_llama() -> None:

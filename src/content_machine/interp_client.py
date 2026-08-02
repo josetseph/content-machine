@@ -53,8 +53,7 @@ class InterpClient(ComfyClient):
         wf["6"]["inputs"]["filename_prefix"] = output_prefix
 
         start = time.time()
-        prompt_id = self.queue_prompt(wf)
-        self.wait_for_prompt(prompt_id)
+        self._execute_prompt(wf, label="interp")
         elapsed = time.time() - start
 
         matches = sorted(self.output_dir.glob(f"**/{output_prefix}*.mp4"))

@@ -78,7 +78,7 @@ def plan_thumbnail(
                 "overlay_text MUST fit THIS script's unique stakes/moral/twist — "
                 "not a reusable stock hook from another fable. "
                 "Include hook_reason citing a concrete beat. "
-                "Prefer a 2–3 word ALL-CAPS hook with short common words. "
+                "Prefer a punchy ALL-CAPS hook (1–5 words) with short common words. "
                 "Subject must use Character A/B + [tokens]. "
                 "Pipeline will inject letter-perfect typography and character sheets."
             ),
@@ -95,16 +95,47 @@ def plan_thumbnail(
             user_payload["character_tokens"] = {
                 name: character_token(name) for name in characters
             }
-        user = json.dumps(user_payload, indent=2)
-        data = LLMClient().complete_json(system, user)
-        plan = _assemble_thumbnail(
-            data,
-            script,
-            title_plan.title,
-            characters,
-            style_prompt=style_prompt,
-        )
-        _validate_thumbnail(plan, title_plan.title, characters)
+
+        client = LLMClient()
+        plan: ThumbnailPlan | None = None
+        last_error: Exception | None = None
+        base_temp = client.temperature
+        for attempt in range(1, 4):
+            payload = dict(user_payload)
+            if last_error is not None:
+                payload["previous_attempt_rejected"] = True
+                payload["fix"] = (
+                    f"{last_error} "
+                    "Return a NEW plan that fixes this. Do not repeat the rejected overlay_text."
+                )
+                # Nudge sampling so retries aren't identical.
+                client.temperature = min(0.85, base_temp + 0.2 * attempt)
+            user = json.dumps(payload, indent=2)
+            try:
+                data = client.complete_json(system, user)
+                plan = _assemble_thumbnail(
+                    data,
+                    script,
+                    title_plan.title,
+                    characters,
+                    style_prompt=style_prompt,
+                )
+                _validate_thumbnail(plan, title_plan.title, characters)
+                break
+            except (RuntimeError, ValueError, TypeError) as exc:
+                last_error = exc
+                plan = None
+                print(
+                    f"Thumbnail plan rejected (attempt {attempt}/3): {exc}",
+                    flush=True,
+                )
+                if attempt < 3:
+                    print("Retrying with validation feedback…", flush=True)
+        client.temperature = base_temp
+        if plan is None:
+            assert last_error is not None
+            raise last_error
+
         out.write_text(plan.model_dump_json(indent=2))
         print(f"Wrote thumbnail plan → {out}", flush=True)
         print(f"Overlay: {plan.overlay_text!r}", flush=True)
@@ -241,10 +272,12 @@ def _validate_thumbnail(
         raise RuntimeError("LLM thumbnail planning returned empty image_prompt.")
 
     words = plan.overlay_text.split()
-    if len(words) < 2 or len(words) > 5:
+    if len(words) < 1 or len(words) > 5:
         raise RuntimeError(
-            f"overlay_text must be 2–5 words, got {len(words)}: {plan.overlay_text!r}"
+            f"overlay_text must be 1–5 words, got {len(words)}: {plan.overlay_text!r}"
         )
+    if not plan.overlay_text.strip():
+        raise RuntimeError("overlay_text is empty.")
 
     reason = " ".join(str(plan.hook_reason or "").split()).strip()
     if len(reason.split()) < 4:

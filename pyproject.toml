@@ -17,6 +17,7 @@ dependencies = [
     "faster-whisper>=1.0",
     "mutagen>=1.47",
     "llama-cpp-python>=0.3.0",
+    "websocket-client>=1.8",
 ]
 
 [project.optional-dependencies]

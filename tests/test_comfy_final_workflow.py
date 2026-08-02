@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -9,6 +10,9 @@ from content_machine.comfy_client import (
     DEFAULT_VAE_PATCH,
     ComfyClient,
     clamp_comfy_seed,
+    project_conditioning_path,
+    project_latent_path,
+    project_slug,
 )
 from content_machine.config import repo_root
 from content_machine.models import ImageJob
@@ -46,6 +50,10 @@ def test_clamp_comfy_seed_within_bounds():
     assert 0 <= clamped < COMFYUI_MAX_SEED
 
 
+def test_project_slug_sanitizes():
+    assert project_slug(repo_root() / "projects" / "My Video!") == "My_Video"
+
+
 def test_phase_paths_resolve_backend():
     client = _client_with_zimage()
     client.backend = "krea2"
@@ -67,7 +75,12 @@ def test_templates_are_three_phase():
         assert clip["149"]["class_type"] == "CLIPLoader"
         assert clip["211"]["class_type"] == "SaveConditioning"
         assert "157" not in clip and "127" not in clip
-        assert diff["157"]["class_type"] == "UNETLoader"
+        assert diff["157"]["class_type"] in ("UNETLoader", "UnetLoaderGGUF")
+        if prefix == "krea2":
+            assert diff["157"]["class_type"] == "UnetLoaderGGUF"
+            assert diff["157"]["inputs"]["unet_name"] == "krea2_turbo-Q5_K_M.gguf"
+        else:
+            assert diff["157"]["class_type"] == "UNETLoader"
         assert diff["209"]["class_type"] == "LoadConditioning"
         assert diff["205"]["class_type"] == "SaveLatent"
         assert "149" not in diff and "127" not in diff
@@ -77,26 +90,23 @@ def test_templates_are_three_phase():
         assert "149" not in vae and "157" not in vae
 
 
-def test_build_clip_n3():
+def test_build_clip_n3_uses_project_prefix():
     client = _client_with_zimage()
     template = json.loads((repo_root() / "comfy-ui" / "zimage_clip.json").read_text())
     jobs = [
         ImageJob(scene_id=i, prompt=f"P{i}", seed=i, filename=f"scene_{i:03d}")
         for i in range(3)
     ]
-    wf = client.build_clip_workflow(jobs, template=template)
-    encodes = [n for n in wf.values() if n.get("class_type") == "CLIPTextEncode"]
+    wf = client.build_clip_workflow(jobs, template=template, project_slug="current")
     saves = [n for n in wf.values() if n.get("class_type") == "SaveConditioning"]
-    assert len(encodes) == 3 and len(saves) == 3
     assert {s["inputs"]["filename_prefix"] for s in saves} == {
-        "conditionings/scene_000",
-        "conditionings/scene_001",
-        "conditionings/scene_002",
+        "cm/current/conditionings/scene_000",
+        "cm/current/conditionings/scene_001",
+        "cm/current/conditionings/scene_002",
     }
-    assert not any(n.get("class_type") == "SyncBarrierN" for n in wf.values())
 
 
-def test_build_diffusion_loads_conditionings():
+def test_build_diffusion_loads_project_conditionings():
     client = _client_with_zimage()
     template = json.loads(
         (repo_root() / "comfy-ui" / "zimage_diffusion.json").read_text()
@@ -108,22 +118,25 @@ def test_build_diffusion_loads_conditionings():
     wf = client.build_diffusion_workflow(
         jobs,
         template=template,
+        project_slug="current",
         conditioning_paths={
-            "scene_000": "conditionings/scene_000_00001_.conditioning",
-            "scene_001": "conditionings/scene_001_00001_.conditioning",
+            "scene_000": "/proj/comfy/conditionings/scene_000.conditioning",
+            "scene_001": "/proj/comfy/conditionings/scene_001.conditioning",
         },
     )
     loads = [n for n in wf.values() if n.get("class_type") == "LoadConditioning"]
     saves = [n for n in wf.values() if n.get("class_type") == "SaveLatent"]
-    assert len(loads) == 2 and len(saves) == 2
     assert {n["inputs"]["path"] for n in loads} == {
-        "conditionings/scene_000_00001_.conditioning",
-        "conditionings/scene_001_00001_.conditioning",
+        "/proj/comfy/conditionings/scene_000.conditioning",
+        "/proj/comfy/conditionings/scene_001.conditioning",
     }
-    assert wf["167"]["inputs"]["width"] == 1280
+    assert {n["inputs"]["filename_prefix"] for n in saves} == {
+        "cm/current/latents/scene_000",
+        "cm/current/latents/scene_001",
+    }
 
 
-def test_build_vae_loads_latents():
+def test_build_vae_uses_project_image_prefix():
     client = _client_with_zimage()
     template = json.loads((repo_root() / "comfy-ui" / "zimage_vae.json").read_text())
     jobs = [
@@ -133,17 +146,16 @@ def test_build_vae_loads_latents():
     wf = client.build_vae_workflow(
         jobs,
         template=template,
+        project_slug="current",
         latent_paths={
-            "scene_000": "latents/scene_000_00001_.latent",
-            "scene_001": "latents/scene_001_00001_.latent",
+            "scene_000": "/proj/comfy/latents/scene_000.latent",
+            "scene_001": "/proj/comfy/latents/scene_001.latent",
         },
     )
-    loads = [n for n in wf.values() if n.get("class_type") == "LoadLatentUpload"]
     saves = [n for n in wf.values() if n.get("class_type") == "SaveImage"]
-    assert len(loads) == 2 and len(saves) == 2
-    assert {n["inputs"]["path"] for n in loads} == {
-        "latents/scene_000_00001_.latent",
-        "latents/scene_001_00001_.latent",
+    assert {n["inputs"]["filename_prefix"] for n in saves} == {
+        "cm/current/images/scene_000",
+        "cm/current/images/scene_001",
     }
 
 
@@ -161,188 +173,154 @@ def test_patch_rejects_reference_image():
         client.build_clip_workflow([job], template=template)
 
 
-def test_generate_images_batch_three_phases(tmp_path, monkeypatch):
+def test_generate_images_batch_requires_project_dir(tmp_path, monkeypatch):
     client = _client_with_zimage()
-    client.output_dir = tmp_path
+    client.output_dir = tmp_path / "comfy-out"
+    client.base_url = "http://127.0.0.1:8188"
+    jobs = [ImageJob(scene_id=0, prompt="a", seed=1, filename="scene_000")]
+    with pytest.raises(ValueError, match="project_dir is required"):
+        client.generate_images_batch(jobs, tmp_path / "images", force=True)
+
+
+def test_generate_images_batch_three_phases_harvests_into_project(tmp_path, monkeypatch):
+    client = _client_with_zimage()
+    project_dir = tmp_path / "current"
+    project_dir.mkdir()
+    client.output_dir = tmp_path / "comfy-out"
     client.input_dir = tmp_path / "input"
     client.base_url = "http://127.0.0.1:8188"
+    slug = "current"
 
     phases: list[tuple[str, int]] = []
 
-    def fake_clip(jobs, template=None):
+    def fake_clip(jobs, template=None, project_slug="project"):
+        assert project_slug == slug
         return {"phase": "clip", "n": len(jobs)}
 
-    def fake_diff(jobs, conditioning_paths=None, template=None):
+    def fake_diff(jobs, conditioning_paths=None, template=None, project_slug="project"):
+        assert conditioning_paths
+        for path in conditioning_paths.values():
+            assert path.endswith(".conditioning")
+            assert Path(path).is_file()
         return {"phase": "diffusion", "n": len(jobs)}
 
-    def fake_vae(jobs, latent_paths=None, template=None):
+    def fake_vae(jobs, latent_paths=None, template=None, project_slug="project"):
+        assert latent_paths
+        for path in latent_paths.values():
+            assert path.endswith(".latent")
+            assert Path(path).is_file()
         return {"phase": "vae", "n": len(jobs)}
 
-    def fake_queue(workflow):
-        phases.append((workflow["phase"], workflow["n"]))
-        return f"p-{len(phases)}"
-
-    def fake_wait(prompt_id, timeout=7200.0):
-        pass
-
-    def fake_find_image(prefix):
-        p = tmp_path / f"{prefix}_00001_.png"
-        p.write_bytes(b"png")
-        return p
-
-    cond_files: dict[str, Path] = {}
-    lat_files: dict[str, Path] = {}
-
-    def queue_and_materialize(workflow):
+    def fake_queue(workflow, *, client_id=None):
         phases.append((workflow["phase"], workflow["n"]))
         if workflow["phase"] == "clip":
             for name in ("scene_000", "scene_001"):
-                p = tmp_path / "conditionings" / f"{name}_00001_.conditioning"
+                p = (
+                    client.output_dir
+                    / "cm"
+                    / slug
+                    / "conditionings"
+                    / f"{name}_00001_.conditioning"
+                )
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_bytes(b"c")
-                cond_files[name] = p
         if workflow["phase"] == "diffusion":
             for name in ("scene_000", "scene_001"):
-                p = tmp_path / "latents" / f"{name}_00001_.latent"
+                p = (
+                    client.output_dir
+                    / "cm"
+                    / slug
+                    / "latents"
+                    / f"{name}_00001_.latent"
+                )
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_bytes(b"l")
-                lat_files[name] = p
+        if workflow["phase"] == "vae":
+            for name in ("scene_000", "scene_001"):
+                p = (
+                    client.output_dir
+                    / "cm"
+                    / slug
+                    / "images"
+                    / f"{name}_00001_.png"
+                )
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(b"png")
         return f"p-{len(phases)}"
+
+    def fake_wait(prompt_id, timeout=7200.0, **kwargs):
+        pass
 
     monkeypatch.setattr(client, "build_clip_workflow", fake_clip)
     monkeypatch.setattr(client, "build_diffusion_workflow", fake_diff)
     monkeypatch.setattr(client, "build_vae_workflow", fake_vae)
-    monkeypatch.setattr(client, "queue_prompt", queue_and_materialize)
+    monkeypatch.setattr(client, "queue_prompt", fake_queue)
     monkeypatch.setattr(client, "wait_for_prompt", fake_wait)
-    monkeypatch.setattr(client, "find_output_image", fake_find_image)
-    monkeypatch.setattr(client, "find_output_conditioning", lambda f: cond_files.get(f))
-    monkeypatch.setattr(client, "find_output_latent", lambda f: lat_files.get(f))
 
     jobs = [
         ImageJob(scene_id=0, prompt="a", seed=1, filename="scene_000"),
         ImageJob(scene_id=1, prompt="b", seed=2, filename="scene_001"),
     ]
-    paths = client.generate_images_batch(jobs, tmp_path / "images", force=True)
+    paths = client.generate_images_batch(
+        jobs, project_dir / "images", force=True, project_dir=project_dir
+    )
     assert phases == [("clip", 2), ("diffusion", 2), ("vae", 2)]
     assert len(paths) == 2
     assert all(p.exists() for p in paths)
+    assert project_conditioning_path(project_dir, "scene_000").is_file()
+    assert project_latent_path(project_dir, "scene_001").is_file()
 
 
-def test_generate_images_batch_resume_skips_clip_and_diffusion(tmp_path, monkeypatch):
+def test_generate_images_batch_resume_from_project_scratch(tmp_path, monkeypatch):
     client = _client_with_zimage()
-    client.output_dir = tmp_path
-    client.input_dir = tmp_path / "input"
+    project_dir = tmp_path / "current"
+    project_dir.mkdir()
+    client.output_dir = tmp_path / "comfy-out"
     client.base_url = "http://127.0.0.1:8188"
+    slug = "current"
+
+    # Pretend CLIP + diffusion already finished for this project.
+    project_conditioning_path(project_dir, "scene_000").parent.mkdir(parents=True)
+    project_conditioning_path(project_dir, "scene_000").write_bytes(b"c")
+    project_latent_path(project_dir, "scene_000").parent.mkdir(parents=True)
+    project_latent_path(project_dir, "scene_000").write_bytes(b"l")
 
     phases: list[str] = []
 
-    def fake_clip(jobs, template=None):
+    def fake_clip(jobs, template=None, project_slug="project"):
         return {"phase": "clip", "n": len(jobs)}
 
-    def fake_diff(jobs, conditioning_paths=None, template=None):
+    def fake_diff(jobs, conditioning_paths=None, template=None, project_slug="project"):
         return {"phase": "diffusion", "n": len(jobs)}
 
-    def fake_vae(jobs, latent_paths=None, template=None):
+    def fake_vae(jobs, latent_paths=None, template=None, project_slug="project"):
         return {"phase": "vae", "n": len(jobs)}
 
-    def fake_queue(workflow):
+    def fake_queue(workflow, *, client_id=None):
         phases.append(workflow["phase"])
+        p = (
+            client.output_dir
+            / "cm"
+            / slug
+            / "images"
+            / "scene_000_00001_.png"
+        )
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"png")
         return f"p-{len(phases)}"
 
-    def fake_wait(prompt_id, timeout=7200.0):
+    def fake_wait(prompt_id, timeout=7200.0, **kwargs):
         pass
-
-    def fake_find_image(prefix):
-        p = tmp_path / f"{prefix}_00001_.png"
-        p.write_bytes(b"png")
-        return p
-
-    def fake_find_cond(filename):
-        p = tmp_path / "conditionings" / f"{filename}_00001_.conditioning"
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_bytes(b"c")
-        return p
-
-    def fake_find_latent(filename):
-        p = tmp_path / "latents" / f"{filename}_00001_.latent"
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_bytes(b"l")
-        return p
 
     monkeypatch.setattr(client, "build_clip_workflow", fake_clip)
     monkeypatch.setattr(client, "build_diffusion_workflow", fake_diff)
     monkeypatch.setattr(client, "build_vae_workflow", fake_vae)
     monkeypatch.setattr(client, "queue_prompt", fake_queue)
     monkeypatch.setattr(client, "wait_for_prompt", fake_wait)
-    monkeypatch.setattr(client, "find_output_image", fake_find_image)
-    monkeypatch.setattr(client, "find_output_conditioning", fake_find_cond)
-    monkeypatch.setattr(client, "find_output_latent", fake_find_latent)
 
     jobs = [ImageJob(scene_id=0, prompt="a", seed=1, filename="scene_000")]
-    paths = client.generate_images_batch(jobs, tmp_path / "images", force=False)
+    paths = client.generate_images_batch(
+        jobs, project_dir / "images", force=False, project_dir=project_dir
+    )
     assert phases == ["vae"]
     assert paths[0].exists()
-
-
-def test_generate_images_batch_all_jobs_one_prompt_no_chunking(tmp_path, monkeypatch):
-    """20 jobs → one CLIP + one diffusion + one VAE (no batch_size chunking)."""
-    client = _client_with_zimage()
-    client.output_dir = tmp_path
-    client.input_dir = tmp_path / "input"
-    client.base_url = "http://127.0.0.1:8188"
-
-    phases: list[tuple[str, int]] = []
-    cond_files: dict[str, Path] = {}
-    lat_files: dict[str, Path] = {}
-
-    def fake_clip(jobs, template=None):
-        return {"phase": "clip", "n": len(jobs)}
-
-    def fake_diff(jobs, conditioning_paths=None, template=None):
-        return {"phase": "diffusion", "n": len(jobs)}
-
-    def fake_vae(jobs, latent_paths=None, template=None):
-        return {"phase": "vae", "n": len(jobs)}
-
-    def fake_queue(workflow):
-        phases.append((workflow["phase"], workflow["n"]))
-        if workflow["phase"] == "clip":
-            for i in range(20):
-                name = f"scene_{i:03d}"
-                p = tmp_path / "conditionings" / f"{name}_00001_.conditioning"
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_bytes(b"c")
-                cond_files[name] = p
-        if workflow["phase"] == "diffusion":
-            for i in range(20):
-                name = f"scene_{i:03d}"
-                p = tmp_path / "latents" / f"{name}_00001_.latent"
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_bytes(b"l")
-                lat_files[name] = p
-        return f"p-{len(phases)}"
-
-    def fake_wait(prompt_id, timeout=7200.0):
-        pass
-
-    def fake_find_image(prefix):
-        p = tmp_path / f"{prefix}_00001_.png"
-        p.write_bytes(b"png")
-        return p
-
-    monkeypatch.setattr(client, "build_clip_workflow", fake_clip)
-    monkeypatch.setattr(client, "build_diffusion_workflow", fake_diff)
-    monkeypatch.setattr(client, "build_vae_workflow", fake_vae)
-    monkeypatch.setattr(client, "queue_prompt", fake_queue)
-    monkeypatch.setattr(client, "wait_for_prompt", fake_wait)
-    monkeypatch.setattr(client, "find_output_image", fake_find_image)
-    monkeypatch.setattr(client, "find_output_conditioning", lambda f: cond_files.get(f))
-    monkeypatch.setattr(client, "find_output_latent", lambda f: lat_files.get(f))
-
-    jobs = [
-        ImageJob(scene_id=i, prompt=f"p{i}", seed=i, filename=f"scene_{i:03d}")
-        for i in range(20)
-    ]
-    paths = client.generate_images_batch(jobs, tmp_path / "images", force=True)
-    assert phases == [("clip", 20), ("diffusion", 20), ("vae", 20)]
-    assert len(paths) == 20

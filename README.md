@@ -18,7 +18,7 @@ Requires:
 - Install [ComfyUI-ModelPhaseSync](https://github.com/josetseph/ComfyUI-ModelPhaseSync) for `SaveConditioning` / `LoadConditioning` / `LoadLatentUpload`
 - Qwen3-TTS VoiceDesign on disk (`tts.model_path` in `config/default.yaml`)
   - Optional sibling `Qwen3-TTS-12Hz-1.7B-Base` enables design→clone for more stable long narration
-- Local GGUF LLM via **llama-cpp-python** (default: `/Volumes/NAS/Projects/models/gemma-4-12B-it-QAT-GGUF`)
+- Local GGUF LLM via **llama-cpp-python** (default: shared LiveOS `gemma-4-12B-it-Q4_K_M.gguf`)
   - On Apple Silicon: `CMAKE_ARGS="-DGGML_METAL=on" pip install llama-cpp-python`
   - Optional: `llm.provider: lmstudio` in `config/default.yaml`
 - Whisper (faster-whisper); CT2 model on NAS (`config/default.yaml` → `whisper.model_path`)
@@ -51,7 +51,7 @@ comfyui:
 | Backend  | CLIP                         | Diffusion                         | VAE                         |
 | -------- | ---------------------------- | --------------------------------- | --------------------------- |
 | `zimage` | `comfy-ui/zimage_clip.json`  | `comfy-ui/zimage_diffusion.json`  | `comfy-ui/zimage_vae.json`  |
-| `krea2`  | `comfy-ui/krea2_clip.json`   | `comfy-ui/krea2_diffusion.json`   | `comfy-ui/krea2_vae.json`   |
+| `krea2`  | `comfy-ui/krea2_clip.json`   | `comfy-ui/krea2_diffusion.json` (GGUF Q5_K_M) | `comfy-ui/krea2_vae.json`   |
 
 
 Both use the same planning path — only the ComfyUI model/workflow changes. After switching:
@@ -231,11 +231,11 @@ Thumbnail planning auto-injects letter-perfect typography (exact overlay words) 
 
 Scene stills (+ thumbnail for `generate-all-images` / `run`) run as **three ComfyUI prompts** covering every pending still:
 
-1. **CLIP** — encode all prompts → `SaveConditioning` under `output/conditionings/`
-2. **Diffusion** — `LoadConditioning` → KSampler → `SaveLatent` under `output/latents/`
-3. **VAE** — `LoadLatentUpload` → decode → PNG
+1. **CLIP** — encode → harvest into `{project}/comfy/conditionings/{name}.conditioning`
+2. **Diffusion** — load project conditioning → sample → harvest into `{project}/comfy/latents/{name}.latent`
+3. **VAE** — load project latent → PNG → copy into `{project}/images/` (or `thumbnail.png`)
 
-No size chunking: each phase is one graph for all jobs that still need it. Resume is per artifact (conditioning / latent / PNG). Turbo backends use `ConditioningZeroOut` instead of CLIP negatives.
+Comfy scratch is also namespaced under `output/cm/{project-slug}/…` so concurrent projects do not collide. Resume checks the **project** files (not the shared Comfy output): PNG done → skip; latent present → skip CLIP+diffusion; conditioning present → skip CLIP. Turbo backends use `ConditioningZeroOut` instead of CLIP negatives.
 
 ```bash
 content-machine generate-images "$PROJECT"

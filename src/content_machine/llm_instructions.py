@@ -321,13 +321,14 @@ THUMBNAIL_PLANNING_RULES = (
     "thumbnail still image.\n"
     "Return JSON only:\n"
     "{\n"
-    '  "overlay_text": "2 to 5 words",\n'
+    '  "overlay_text": "1 to 5 words",\n'
     '  "hook_reason": "one short sentence: how this overlay maps to THIS script\'s stakes/moral/twist",\n'
     '  "characters": ["canonical names that appear in this thumbnail"],\n'
     '  "image_prompt": "full Z-Image 6-part positive prompt"\n'
     "}\n"
     "overlay_text rules (CRITICAL — must fit THIS video, and stay easy to spell):\n"
-    "- Exactly 2–5 words. Short, punchy, ALL-CAPS clickbaity hook.\n"
+    "- 1–5 words. Short, punchy, ALL-CAPS clickbaity hook "
+    "(one strong word like STUNG! is OK; 2–3 words preferred).\n"
     "- MUST be grounded in THIS script's specific stakes, moral, twist, or climax — "
     "a viewer who only sees the thumbnail + title should feel the hook belongs to this story.\n"
     "- Do NOT reuse a generic stock phrase that could sit on any fable "

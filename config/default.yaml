@@ -91,22 +91,20 @@ character_planning:
 llm:
   # In-process GGUF via llama-cpp-python (no LM Studio). Set provider: lmstudio to use the API.
   provider: llama_cpp
-  model_path: /Volumes/NAS/Projects/models/gemma-4-12B-it-QAT-GGUF
-  # Total context = prompt + generation. Must be > max_tokens + prompt_reserve_tokens.
-  # Do NOT set this to the model's 262k max — that is what made LM Studio demand ~50GB.
-  # ~32k is enough for ~18k thinking/output plus a several-k planning prompt.
-  n_ctx: 32768
-  # Reserved for the system+user prompt so generation cannot steal the whole window.
-  prompt_reserve_tokens: 8192
+  # Same 12B Q4 as LiveOS (shared file — do not duplicate).
+  model_path: /Volumes/NAS/Projects/liveos/gguf/gemma-4-12B-it-Q4_K_M.gguf
+  # Full-size SWA is required for stable Gemma 4 output (compact SWA → ordinal loops).
+  # 32k + swa_full OOMs on ~24GB Metal; 16k fits and still leaves room for thinking+JSON.
+  n_ctx: 16384
+  prompt_reserve_tokens: 4096
   n_gpu_layers: -1
-  # Thinking/reasoning is ON — Gemma 4 reasons before JSON. strip_thinking() peels the
-  # thought channel off before parsing so we still get clean JSON.
+  swa_full: true
   enable_thinking: true
-  # Generation budget (thinking + answer). Truncation mid-thought → empty/invalid JSON.
-  max_tokens: 18432
+  max_tokens: 10240
   temperature: 0.3
-  # Live-print thinking/tokens to the terminal (LM Studio–style). Also always written to
-  # projects/<name>/logs/pipeline.jsonl + pipeline.log + sessions/*.log
+  # Penalize token reuse — backup against rare degeneration loops.
+  repeat_penalty: 1.12
+  flash_attn: false
   log_stream: true
   unload_after_use: true
   # LM Studio fallback (only used when provider: lmstudio):

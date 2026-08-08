@@ -91,6 +91,7 @@ def _require_youtube_libs() -> None:
 def get_youtube_credentials(*, force_reauth: bool = False) -> Any:
     """Load or refresh OAuth credentials; opens a browser on first login."""
     _require_youtube_libs()
+    from google.auth.exceptions import RefreshError
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
     from google_auth_oauthlib.flow import InstalledAppFlow
@@ -101,19 +102,31 @@ def get_youtube_credentials(*, force_reauth: bool = False) -> Any:
 
     creds: Credentials | None = None
     if token.exists() and not force_reauth:
-        creds = Credentials.from_authorized_user_file(str(token), list(YOUTUBE_UPLOAD_SCOPES))
+        creds = Credentials.from_authorized_user_file(
+            str(token), list(YOUTUBE_UPLOAD_SCOPES)
+        )
 
     if creds and creds.valid:
         return creds
 
     if creds and creds.expired and creds.refresh_token:
-        creds.refresh(Request())
-    else:
+        try:
+            creds.refresh(Request())
+        except RefreshError as exc:
+            print(
+                f"YouTube token refresh failed ({exc}). "
+                "Opening browser to sign in again "
+                "(or run: content-machine upload \"$PROJECT\" --reauth)…",
+                flush=True,
+            )
+            creds = None
+
+    if not (creds and creds.valid):
         flow = InstalledAppFlow.from_client_secrets_file(
             str(secret), list(YOUTUBE_UPLOAD_SCOPES)
         )
         print(
-            "Opening browser for YouTube OAuth (one-time). "
+            "Opening browser for YouTube OAuth. "
             "Sign in with the channel account…",
             flush=True,
         )

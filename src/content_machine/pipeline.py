@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import shutil
 from pathlib import Path
+from typing import Any
 
 from content_machine.align import align_script_to_whisper
 from content_machine.characters import plan_characters_from_script
@@ -11,13 +12,8 @@ from content_machine.llm_client import unload_llm_models
 from content_machine.models import AlignedTiming, BenchmarkEntry, ImageJob, WhisperRaw
 from content_machine.style_planner import ensure_project_style
 from content_machine.voice_planner import ensure_project_voice
-from content_machine.project_voice import load_project_voice, voice_brief_path
 from content_machine.project_style import load_project_style
-from content_machine.voice_client import (
-    VOICE_REF_TXT_NAME,
-    QwenTtsClient,
-    resolve_voice_ref,
-)
+from content_machine.voice_client import QwenTtsClient
 from content_machine.prompt_builder import (
     MOTION_MODE,
     build_image_jobs,
@@ -179,11 +175,23 @@ def generate_voice_for_project(
     force: bool = False,
     seed: int | None = None,
 ) -> Path:
-    """Synthesize narration audio from script.txt via direct Qwen3-TTS.
+    """Synthesize narration audio from script.txt via multi-voice dialogue turns.
 
-    Prefer cloning from ``voices/voice_ref.*`` (+ optional ``voice_ref.txt``
-    transcript). Otherwise expand ``voice.yaml`` instruct via VoiceDesign→clone.
+    Auto-plans ``dialogue_script.json`` when missing. When ``voice samples/``
+    has male/female clips, casts unique gendered refs into ``voices/``; otherwise
+    Narrator uses ``voices/voice_ref.*`` / ``voice.yaml`` and quoted speakers use
+    ``voices/<slug>/`` (user ref or auto VoiceDesign).
     """
+    from content_machine.dialogue_planner import (
+        NARRATOR_SPEAKER,
+        ensure_dialogue_script,
+    )
+    from content_machine.speaker_voices import (
+        resolve_speaker_voice,
+        unique_speakers,
+    )
+    from content_machine.voice_samples import ensure_voice_sample_cast
+
     dest = project_dir / "audio.mp3"
     existing = existing_audio(project_dir)
     if existing is not None and not force:
@@ -197,25 +205,32 @@ def generate_voice_for_project(
     if not script:
         raise RuntimeError(f"{script_path} is empty.")
 
-    voices_dir = project_dir / "voices"
-    user_ref = resolve_voice_ref(voices_dir)
-    voice: dict = {}
-    if user_ref is None:
-        if voice_brief_path(project_dir).exists() or (project_dir / "voice.yaml").exists():
-            ensure_project_voice(project_dir, force=False, unload_after=True)
-        voice = load_project_voice(project_dir)
-    elif (project_dir / "voice.yaml").exists():
-        # Optional: language / seed from an existing plan; instruct unused for clone.
-        try:
-            voice = load_project_voice(project_dir)
-        except (FileNotFoundError, RuntimeError):
-            voice = {}
+    # Keep LLM loaded for dialogue → gender cast → optional character voice plan.
+    dialogue = ensure_dialogue_script(project_dir, force=False, unload_after=False)
+    turns_raw = dialogue.get("turns") or []
+    if not turns_raw:
+        raise RuntimeError("dialogue_script.json has no turns.")
 
-    instruct = " ".join(str(voice.get("instruct", "")).split()).strip()
-    language = " ".join(str(voice.get("language", "English")).split()).strip() or "English"
-    voice_seed = seed if seed is not None else voice.get("seed")
-    if voice_seed is not None:
-        voice_seed = int(voice_seed)
+    speakers = unique_speakers(turns_raw)
+    print(
+        f"Resolving voices for {len(speakers)} speaker(s): {speakers}",
+        flush=True,
+    )
+    try:
+        if ensure_voice_sample_cast(project_dir, speakers, script):
+            print("Using gendered voice-sample cast from voice samples/", flush=True)
+        voice_by_key: dict[str, Any] = {}
+        for sp in speakers:
+            sv = resolve_speaker_voice(
+                project_dir,
+                sp,
+                script=script,
+                seed_override=seed if sp.lower() == NARRATOR_SPEAKER.lower() else None,
+                unload_llm_after_plan=False,
+            )
+            voice_by_key[sp.lower()] = sv
+    finally:
+        unload_llm_models()
 
     client = QwenTtsClient()
     try:
@@ -230,35 +245,29 @@ def generate_voice_for_project(
             "Set tts.model_path in config/default.yaml."
         )
 
-    if user_ref is not None:
-        mode = (
-            f"clone ({user_ref.original_path.name}"
-            + ("" if user_ref.x_vector_only else f"+{VOICE_REF_TXT_NAME}")
-            + ")"
+    turn_jobs: list[dict] = []
+    for turn in turns_raw:
+        sp = str(turn.get("speaker") or NARRATOR_SPEAKER)
+        sv = voice_by_key[sp.lower()]
+        turn_jobs.append(
+            {
+                "speaker": sv.speaker,
+                "text": turn["text"],
+                "ref_cache_dir": sv.ref_cache_dir,
+                "instruct": sv.instruct,
+                "language": sv.language,
+                "seed": sv.seed,
+            }
         )
-        print(
-            f"Generating voice via {mode} "
-            f"(language={language}, seed={voice_seed}; instruct ignored)...",
-            flush=True,
-        )
-    else:
-        if client.base_model_path() and client.cfg.get("use_clone", True):
-            mode = "design→clone"
-        else:
-            mode = "VoiceDesign"
-        print(
-            f"Generating voice via {mode} "
-            f"(instruct={instruct[:60]!r}…, seed={voice_seed})...",
-            flush=True,
-        )
-    path, elapsed = client.generate_voice(
-        text=script,
-        instruct=instruct,
-        language=language,
-        seed=voice_seed,
+
+    print(
+        f"Generating multi-voice audio ({len(turn_jobs)} turns)…",
+        flush=True,
+    )
+    path, elapsed = client.generate_voice_turns(
+        turns=turn_jobs,
         dest=dest,
         force=True,
-        ref_cache_dir=voices_dir,
     )
     print(f"Wrote {path} ({elapsed:.1f}s)", flush=True)
     return path

@@ -299,6 +299,61 @@ VOICE_PLANNING_RULES = (
     "Bad → fix: 'nice calm voice' → add gender, age, pitch, pace, texture, use case."
 )
 
+DIALOGUE_PLANNING_RULES = (
+    "You segment a narration script into ordered spoken turns for multi-voice TTS.\n"
+    "Return JSON only:\n"
+    "{\n"
+    '  "turns": [\n'
+    '    {"speaker": "Narrator", "text": "exact contiguous slice of the script"},\n'
+    '    {"speaker": "CharacterName", "text": "exact quoted dialogue slice"}\n'
+    "  ]\n"
+    "}\n"
+    "Rules:\n"
+    "- speaker is \"Narrator\" for prose, attributions, and stage direction.\n"
+    "- Assign a non-Narrator speaker ONLY for clear quoted dialogue / direct speech "
+    "(text inside quotes, or clearly spoken lines after said/told/asked).\n"
+    "- Do NOT invent speakers for every named character — only those who speak quoted lines.\n"
+    "- text must be EXACT contiguous slices of the script (preserve wording, punctuation, "
+    "and quote marks). Do not paraphrase, summarize, or drop words.\n"
+    "- Turns must cover the FULL script in order: joining all turn texts (whitespace-normalized) "
+    "must recover the original script.\n"
+    "- Prefer stable display names (e.g. Ananse, Kwami, Nephew) — not descriptions.\n"
+    "- Merge consecutive slices by the same speaker into one turn when practical.\n"
+    "- If the script has no quoted dialogue, return a single Narrator turn with the full script.\n"
+    "- When known_characters is provided, prefer those names for speakers when they match."
+)
+
+CHARACTER_VOICE_PLANNING_RULES = (
+    "You design a DISTINCT character speaking voice for dialogue in an illustrated YouTube short.\n"
+    "Return JSON only:\n"
+    "{\n"
+    '  "name": "short_slug",\n'
+    '  "instruct": "voice-design instruction for Qwen3 TTS",\n'
+    '  "language": "English"\n'
+    "}\n"
+    "Follow WHO + HOW + WHERE (same as narrator voice design):\n"
+    "- Who: gender/neutral + age band fitting THIS character in the story.\n"
+    "- How: pitch, pace, emotion, 1–3 texture traits — make it sound different from a calm narrator.\n"
+    "- Where: use case = character dialogue in a YouTube illustrated short / audiobook.\n"
+    "- Do NOT name celebrities or 'sound like X'.\n"
+    "- Do NOT paste long script quotes into instruct.\n"
+    "- Keep instruct to 1–3 specific sentences."
+)
+
+SPEAKER_GENDER_RULES = (
+    "You assign a speaking-voice gender for each named speaker in a narrated story.\n"
+    "Return JSON only:\n"
+    "{\n"
+    '  "genders": {"Narrator": "male", "CharacterName": "female"}\n'
+    "}\n"
+    "Rules:\n"
+    "- Every key in speakers must appear in genders with value exactly \"male\" or \"female\".\n"
+    "- Use story context (names, pronouns, roles). For Narrator, use voice_brief when provided.\n"
+    "- Always choose male or female — never neutral, unknown, or other.\n"
+    "- Prefer consistency with clear cues (e.g. \"she/her\" → female, \"he/him\" → male).\n"
+    "- When ambiguous, pick the more common storytelling default for that role/name."
+)
+
 DESCRIPTION_PLANNING_RULES = (
     "You are a YouTube description writer for a narrated illustrated short.\n"
     "Return JSON only:\n"
@@ -306,16 +361,23 @@ DESCRIPTION_PLANNING_RULES = (
     '  "hook": "1–2 sentences that appear above the fold (before Show more)",\n'
     '  "body": "2–4 short paragraphs summarizing the story without spoiling every beat",\n'
     '  "cta": "one short soft call-to-action (like/subscribe/comment) — no spam",\n'
-    '  "hashtags": ["3 to 8 topical tags without # prefix"]\n'
+    '  "hashtags": ["3 to 8 topical tags without # prefix"],\n'
+    '  "chapters": [{"anchor_id": 0, "title": "Opening beat title"}, ...]\n'
     "}\n"
     "Rules:\n"
     "- Match the tone of the script (fable, comedy, documentary, etc.).\n"
     "- Hook must stand alone and create curiosity; do not paste the video title.\n"
     "- Body: plain prose, no markdown headings, no bullet spam.\n"
-    "- Do NOT invent chapter timestamps — those are inserted by the pipeline.\n"
+    "- Chapters: pick STORY beats (not every scene). Use only anchor_id values from the "
+    "provided timeline anchors. The pipeline snaps real timestamps — never invent times.\n"
+    "- Chapter count: follow chapter_count_hint (typically 4–10). First chapter MUST use "
+    "the earliest anchor (usually anchor_id 0).\n"
+    "- Chapter titles: short navigable phrases (2–6 words), Title Case or sentence case — "
+    "NOT raw narration fragments, NOT truncated mid-clause.\n"
+    "- Space chapters across the whole story; skip tiny adjacent beats.\n"
     "- Do NOT invent links, emails, or sponsor copy.\n"
     "- Hashtags: lowercase words or CamelCase multi-word; no # character; no banned/spam tags.\n"
-    "- Keep total written copy concise: aim under ~1200 characters before hashtags."
+    "- Keep total written copy concise: aim under ~1200 characters before hashtags/chapters."
 )
 
 THUMBNAIL_PLANNING_RULES = (

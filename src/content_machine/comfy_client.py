@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
 import shutil
 import time
@@ -15,6 +16,9 @@ import httpx
 from content_machine.config import load_config, resolve_path
 from content_machine.models import BenchmarkEntry, ImageJob
 from content_machine.project_log import log_image_job
+
+# Reject empty / truncated phase artifacts (harvest race with torch.save).
+_MIN_ARTIFACT_BYTES = 1
 
 # ComfyUI INT seed bounds (rgthree Seed node / KSampler / RandomNoise).
 COMFYUI_MAX_SEED = 2**50
@@ -117,6 +121,25 @@ def _latest_in_dir(directory: Path, filename: str, ext: str) -> Path | None:
     if not matches:
         matches = sorted(directory.glob(f"{filename}*.{suffix}"))
     return matches[-1] if matches else None
+
+
+def _artifact_usable(path: Path | None, *, min_bytes: int = _MIN_ARTIFACT_BYTES) -> bool:
+    """True when ``path`` exists and is large enough to not be a truncated write."""
+    if path is None:
+        return False
+    try:
+        return path.is_file() and path.stat().st_size >= min_bytes
+    except OSError:
+        return False
+
+
+def _remove_unusable(path: Path) -> None:
+    """Delete empty/truncated project scratch so resume re-runs the phase."""
+    try:
+        if path.is_file() and not _artifact_usable(path):
+            path.unlink()
+    except OSError:
+        pass
 
 
 def _format_duration(seconds: float) -> str:
@@ -282,34 +305,43 @@ class ComfyClient:
         self, project_dir: Path, filename: str
     ) -> Path | None:
         path = project_conditioning_path(project_dir, filename)
-        return path if path.is_file() else None
+        if _artifact_usable(path):
+            return path
+        _remove_unusable(path)
+        return None
 
     def find_project_latent(self, project_dir: Path, filename: str) -> Path | None:
         path = project_latent_path(project_dir, filename)
-        return path if path.is_file() else None
+        if _artifact_usable(path):
+            return path
+        _remove_unusable(path)
+        return None
 
     def find_comfy_scratch_conditioning(
         self, slug: str, filename: str
     ) -> Path | None:
-        return _latest_in_dir(
+        found = _latest_in_dir(
             self.output_dir / "cm" / slug / "conditionings",
             filename,
             "conditioning",
         )
+        return found if _artifact_usable(found) else None
 
     def find_comfy_scratch_latent(self, slug: str, filename: str) -> Path | None:
-        return _latest_in_dir(
+        found = _latest_in_dir(
             self.output_dir / "cm" / slug / "latents",
             filename,
             "latent",
         )
+        return found if _artifact_usable(found) else None
 
     def find_comfy_scratch_image(self, slug: str, filename: str) -> Path | None:
-        return _latest_in_dir(
+        found = _latest_in_dir(
             self.output_dir / "cm" / slug / "images",
             filename,
             "png",
         )
+        return found if _artifact_usable(found) else None
 
     def find_output_image(self, prefix: str) -> Path | None:
         """Legacy flat lookup (tests / older callers). Prefer find_comfy_scratch_image."""
@@ -320,21 +352,71 @@ class ComfyClient:
 
     def find_output_conditioning(self, filename: str) -> Path | None:
         """Legacy flat lookup under Comfy output/conditionings/."""
-        return _latest_in_dir(
+        found = _latest_in_dir(
             self.output_dir / "conditionings", filename, "conditioning"
         )
+        return found if _artifact_usable(found) else None
 
     def find_output_latent(self, filename: str) -> Path | None:
         """Legacy flat lookup under Comfy output/latents/."""
         found = _latest_in_dir(self.output_dir / "latents", filename, "latent")
-        if found:
-            return found
-        return _latest_in_dir(self.output_dir, filename, "latent")
+        if found is None:
+            found = _latest_in_dir(self.output_dir, filename, "latent")
+        return found if _artifact_usable(found) else None
 
     def _harvest(self, src: Path, dest: Path) -> Path:
+        """Copy ``src`` → ``dest`` atomically; refuse empty/truncated sources."""
+        if not _artifact_usable(src):
+            raise RuntimeError(
+                f"Refusing to harvest incomplete artifact: {src} "
+                f"(size={src.stat().st_size if src.is_file() else 'missing'})"
+            )
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dest)
+        tmp = dest.with_name(dest.name + f".partial.{os.getpid()}")
+        try:
+            shutil.copy2(src, tmp)
+            src_size = src.stat().st_size
+            tmp_size = tmp.stat().st_size
+            if tmp_size != src_size or not _artifact_usable(tmp):
+                raise RuntimeError(
+                    f"Harvest size mismatch for {src.name}: "
+                    f"src={src_size} dest={tmp_size}"
+                )
+            os.replace(tmp, dest)
+        except Exception:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
         return dest
+
+    def _ensure_harvested(
+        self,
+        *,
+        project_dir: Path,
+        dest: Path,
+        src: Path | None,
+        missing_msg: str,
+    ) -> None:
+        """Make sure ``dest`` is a complete copy of ``src`` (re-copy if truncated)."""
+        if src is None:
+            if _artifact_usable(dest):
+                return
+            _remove_unusable(dest)
+            raise FileNotFoundError(missing_msg)
+        try:
+            src_size = src.stat().st_size
+            dest_ok = (
+                _artifact_usable(dest) and dest.stat().st_size >= src_size
+            )
+        except OSError:
+            dest_ok = False
+        if dest_ok:
+            return
+        _remove_unusable(dest)
+        self._harvest(src, dest)
+        print(f"    harvested {dest.relative_to(project_dir)}", flush=True)
 
     def _clear_project_scratch(self, project_dir: Path, filename: str) -> None:
         for path in (
@@ -871,6 +953,9 @@ class ComfyClient:
         We snapshot the latest path/mtime at phase start and only treat a file
         as done when a *newer* scratch artifact appears (or the project dest
         was harvested this run).
+
+        Harvest waits until the scratch file size is stable across two polls so
+        we never copy a mid-write ``torch.save`` / SaveLatent truncation.
         """
         finders = {
             "conditioning": self.find_comfy_scratch_conditioning,
@@ -887,6 +972,8 @@ class ComfyClient:
         finder = finders[kind]
         dest_fn = dest_fns[kind]
         harvested: set[str] = set()
+        # name -> (resolved_path, size) seen on a prior poll; harvest on match.
+        pending_stable: dict[str, tuple[str, int]] = {}
         baseline: dict[str, tuple[str, int] | None] = {}
         stale = 0
         for name in filenames:
@@ -928,13 +1015,23 @@ class ComfyClient:
                     continue
                 if dest_fn is not None:
                     dest = dest_fn(name)
-                    if dest.is_file():
-                        # Already harvested earlier in this phase (or resumed).
+                    if _artifact_usable(dest):
                         harvested.add(name)
                         latest = name
                         continue
+                    _remove_unusable(dest)
                 src = finder(slug, name)
                 if src is None or not _is_new_scratch(src, name):
+                    continue
+                try:
+                    size = src.stat().st_size
+                    resolved = str(src.resolve())
+                except OSError:
+                    continue
+                prev = pending_stable.get(name)
+                if prev is None or prev[0] != resolved or prev[1] != size:
+                    # Size still changing (or first sight) — wait one more poll.
+                    pending_stable[name] = (resolved, size)
                     continue
                 if dest_fn is not None:
                     dest = dest_fn(name)
@@ -943,6 +1040,7 @@ class ComfyClient:
                         f"    harvested {dest.relative_to(project_dir)}",
                         flush=True,
                     )
+                pending_stable.pop(name, None)
                 harvested.add(name)
                 latest = name
             return len(harvested), len(filenames), latest
@@ -983,16 +1081,16 @@ class ComfyClient:
             elapsed += time.time() - t0
             for job in need_clip:
                 dest = project_conditioning_path(project_dir, job.filename)
-                if dest.is_file():
-                    continue
                 src = self.find_comfy_scratch_conditioning(slug, job.filename)
-                if src is None:
-                    raise FileNotFoundError(
+                self._ensure_harvested(
+                    project_dir=project_dir,
+                    dest=dest,
+                    src=src,
+                    missing_msg=(
                         f"No Comfy conditioning for {job.filename!r} "
                         f"under {self.output_dir / 'cm' / slug / 'conditionings'}"
-                    )
-                self._harvest(src, dest)
-                print(f"    harvested {dest.relative_to(project_dir)}", flush=True)
+                    ),
+                )
 
         if need_diffusion:
             cond_paths: dict[str, str] = {}
@@ -1029,16 +1127,16 @@ class ComfyClient:
             elapsed += time.time() - t0
             for job in need_diffusion:
                 dest = project_latent_path(project_dir, job.filename)
-                if dest.is_file():
-                    continue
                 src = self.find_comfy_scratch_latent(slug, job.filename)
-                if src is None:
-                    raise FileNotFoundError(
+                self._ensure_harvested(
+                    project_dir=project_dir,
+                    dest=dest,
+                    src=src,
+                    missing_msg=(
                         f"No Comfy latent for {job.filename!r} "
                         f"under {self.output_dir / 'cm' / slug / 'latents'}"
-                    )
-                self._harvest(src, dest)
-                print(f"    harvested {dest.relative_to(project_dir)}", flush=True)
+                    ),
+                )
 
         if need_vae:
             lat_paths: dict[str, str] = {}

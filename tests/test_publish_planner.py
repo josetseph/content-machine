@@ -2,8 +2,11 @@ import pytest
 
 from content_machine.description_planner import (
     _assemble_description,
+    _chapter_count_hint,
+    _clean_chapter_title,
     _format_chapter_time,
     _normalize_hashtags,
+    _resolve_chapter_lines,
     _validate_description,
 )
 from content_machine.models import ThumbnailPlan, VideoDescriptionPlan, VideoTitlePlan
@@ -58,6 +61,74 @@ def test_assemble_description_with_chapters_and_hashtags():
     assert "#fables" in plan.description
     assert plan.hashtags == ["fables", "HareAndTortoise"]
     _validate_description(plan, "Slow And Steady Wins")
+
+
+def _sample_anchors() -> list[dict]:
+    # ~4.5 min story with dense scene starts (like the old one-per-scene bug).
+    times = [0.0, 7, 13, 20, 27, 42, 55, 66, 80, 95, 120, 150, 180, 210, 240, 270]
+    return [
+        {"id": i, "start": float(t), "snippet": f"Narration fragment number {i}"}
+        for i, t in enumerate(times)
+    ]
+
+
+def test_chapter_count_hint_scales_with_duration():
+    anchors = _sample_anchors()
+    hint = _chapter_count_hint(anchors)
+    assert 4 <= hint <= 12
+
+
+def test_clean_chapter_title_trims_junk():
+    assert _clean_chapter_title("  and he put it.  ") == "and he put it"
+    assert len(_clean_chapter_title("x" * 80)) <= 48
+
+
+def test_resolve_chapters_snaps_anchor_ids_and_forces_zero():
+    anchors = _sample_anchors()
+    lines = _resolve_chapter_lines(
+        [
+            {"anchor_id": 0, "title": "Anansi the spider"},
+            {"anchor_id": 5, "title": "Hoarding common sense"},
+            {"anchor_id": 10, "title": "Climbing the tree"},
+            {"anchor_id": 13, "title": "The boy's advice"},
+            {"anchor_id": 15, "title": "Wisdom for everyone"},
+        ],
+        anchors,
+        count_hint=5,
+    )
+    assert lines[0].startswith("0:00 ")
+    assert "Anansi the spider" in lines[0]
+    assert any("Hoarding common sense" in line for line in lines)
+    assert len(lines) >= 3
+    # Not one line per dense scene.
+    assert len(lines) <= 8
+
+
+def test_resolve_chapters_falls_back_when_llm_sparse():
+    anchors = _sample_anchors()
+    lines = _resolve_chapter_lines(
+        [{"anchor_id": 0, "title": "Only one"}],
+        anchors,
+        count_hint=5,
+    )
+    assert lines[0].startswith("0:00 ")
+    assert len(lines) >= 3
+
+
+def test_resolve_chapters_drops_too_close_beats():
+    anchors = _sample_anchors()
+    lines = _resolve_chapter_lines(
+        [
+            {"anchor_id": 0, "title": "Open"},
+            {"anchor_id": 1, "title": "Too soon"},  # 7s — under 10s gap
+            {"anchor_id": 5, "title": "Later beat"},
+            {"anchor_id": 10, "title": "Climax"},
+        ],
+        anchors,
+        count_hint=4,
+    )
+    assert not any("Too soon" in line for line in lines)
+    assert any("Later beat" in line for line in lines)
 
 
 def test_validate_description_rejects_title_copy():

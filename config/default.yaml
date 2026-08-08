@@ -53,6 +53,8 @@ tts:
   # Qwen3-TTS-12Hz-1.7B-Base folder exists next to model_path.
   # base_model_path: /Volumes/NAS/Projects/models/qwen-tts/Qwen3-TTS-12Hz-1.7B-Base
   use_clone: true
+  # Shared ElevenLabs (or other) clone clips: voice samples/{male,female}/*.mp3 + script.txt
+  voice_samples_dir: voice samples
   device: auto
   dtype: auto
   unload_after_use: true

@@ -35,6 +35,7 @@ from content_machine.description_planner import plan_description
 from content_machine.scene_planner import plan_scenes, regenerate_scene_prompt
 from content_machine.script_preview import preview_script_duration
 from content_machine.video.benchmark import summarize
+from content_machine.wattpad import write_wattpad_script
 from content_machine.youtube_upload import upload_project
 
 MOTION_MODES = [MOTION_MODE]
@@ -94,6 +95,28 @@ def preview_duration_cmd(project_dir: Path) -> None:
         f"~{info['estimated_seconds']}s ({info['estimated_minutes']} min), "
         f"{info['sentence_count']} sentences"
     )
+
+
+@main.command("fetch-wattpad")
+@click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.argument("url")
+@click.option(
+    "--out",
+    "output_name",
+    default="script.txt",
+    show_default=True,
+    help="Filename under the project dir (e.g. script.txt or next_script.txt)",
+)
+@_with_project_log("fetch-wattpad")
+def fetch_wattpad_cmd(project_dir: Path, url: str, output_name: str) -> None:
+    """Download a Wattpad chapter into the project as narration text.
+
+    Paste a chapter/part URL (not only the story hub). Multi-page chapters are
+    fetched automatically.
+    """
+    path = write_wattpad_script(project_dir, url, output_name=output_name)
+    log_artifact(path)
+    click.echo(f"Wrote {path}")
 
 
 @main.command("initialize-project")
@@ -189,6 +212,29 @@ def plan_voice_cmd(
     click.echo(f"Instruct: {voice.get('instruct')}")
 
 
+@main.command("plan-dialogue")
+@click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option("--force", is_flag=True, help="Regenerate dialogue_script.json from script")
+@_with_project_log("plan-dialogue")
+def plan_dialogue_cmd(project_dir: Path, force: bool) -> None:
+    """Segment script into Narrator + quoted-dialogue turns for multi-voice TTS."""
+    from content_machine.dialogue_planner import plan_dialogue
+
+    plan = plan_dialogue(project_dir, force=force)
+    turns = plan.get("turns") or []
+    speakers = sorted({t.get("speaker", "?") for t in turns})
+    log_artifact(
+        project_dir / "dialogue_script.json",
+        note=f"{len(turns)} turns, speakers={speakers}",
+    )
+    click.echo(f"Wrote {project_dir / 'dialogue_script.json'} ({len(turns)} turns)")
+    for t in turns[:12]:
+        preview = " ".join(str(t.get("text", "")).split())[:72]
+        click.echo(f"  [{t.get('speaker')}] {preview}")
+    if len(turns) > 12:
+        click.echo(f"  … +{len(turns) - 12} more")
+
+
 @main.command("generate-voice")
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
 @click.option("--force", is_flag=True, help="Regenerate audio.mp3 even if audio already exists")
@@ -201,8 +247,11 @@ def generate_voice_cmd(
 ) -> None:
     """Synthesize narration from script.txt via Qwen3-TTS.
 
-    Uses voices/voice_ref.<audio> (+ optional voice_ref.txt) when present; otherwise
-    voice.yaml instruct via VoiceDesign→clone. --force keeps voice_ref.* intact.
+    Auto-plans dialogue_script.json when missing, then synthesizes per speaker
+    turn (Narrator + quoted dialogue). Prefers gendered clips from
+    voice samples/{male,female}/ (unique cast → voices/cast.yaml + voice_ref.*);
+    otherwise uses per-speaker voice_ref.* or VoiceDesign. --force regenerates
+    audio.mp3 and keeps cast/voice_ref intact.
     """
     path = generate_voice_for_project(project_dir, force=force, seed=seed)
     log_artifact(path)
@@ -401,7 +450,7 @@ def plan_title_cmd(project_dir: Path, force: bool) -> None:
 @click.option("--force", is_flag=True, help="Regenerate description from script")
 @_with_project_log("plan-description")
 def plan_description_cmd(project_dir: Path, force: bool) -> None:
-    """LLM pass: YouTube description + hashtags (chapters from scene cues)."""
+    """LLM pass: YouTube description + hashtags (chapters from LLM story beats)."""
     plan = plan_description(project_dir, force=force)
     log_artifact(
         project_dir / "description.txt",

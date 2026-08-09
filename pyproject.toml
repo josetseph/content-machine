@@ -43,6 +43,12 @@ content-machine = "content_machine.cli:main"
 [tool.hatch.build.targets.wheel]
 packages = ["src/content_machine"]
 
+# Ship repo assets inside the wheel so a non-editable install can run without a
+# checkout (single source: copied from the repo files at build time).
+[tool.hatch.build.targets.wheel.force-include]
+"config/default.yaml" = "content_machine/data/default.yaml"
+"comfy-ui" = "content_machine/data/comfy-ui"
+
 [tool.hatch.build.targets.sdist]
 include = ["src/content_machine", "config", "comfy-ui"]
 

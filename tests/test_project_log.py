@@ -21,7 +21,6 @@ def test_project_logging_writes_jsonl_and_text(tmp_path):
         log_image_job(
             filename="shot",
             prompt="a hare",
-            negative_prompt="blurry",
             seed=None,
             dest=str(project / "images" / "shot.png"),
             elapsed_sec=1.5,

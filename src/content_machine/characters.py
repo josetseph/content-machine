@@ -279,8 +279,17 @@ def _plan_characters_llm(
 
     llm = client or LLMClient()
     data = llm.complete_json(system, json.dumps(user_payload, indent=2))
+    raw_chars = data.get("characters") if isinstance(data, dict) else None
+    if not isinstance(raw_chars, list):
+        raise RuntimeError(
+            "LLM character planning must return {\"characters\": [...]} (list)."
+        )
     result: dict[str, dict[str, Any]] = {}
-    for raw in data.get("characters", []):
+    for raw in raw_chars:
+        if not isinstance(raw, dict):
+            raise RuntimeError(
+                "LLM character entries must be objects with name/description."
+            )
         name = raw.get("name", "").strip()
         if not name:
             continue
@@ -296,10 +305,31 @@ def _plan_characters_llm(
     return result
 
 
+# Leading tokens too generic to identify a character on their own
+# ("The Maid" must not match every "the" in narration).
+_GENERIC_NAME_TOKENS = frozenset({"the", "a", "an", "old", "young", "little", "mr", "mrs", "ms"})
+
+
+def _word_match(needle: str, haystack_lower: str) -> bool:
+    return bool(
+        re.search(
+            rf"(?<![a-z0-9]){re.escape(needle)}(?![a-z0-9])",
+            haystack_lower,
+        )
+    )
+
+
 def characters_in_text(text: str, known: dict[str, dict[str, Any]]) -> list[str]:
     found: list[str] = []
     lower = text.lower()
     for name in known:
-        if name.lower() in lower or name.split()[0].lower() in lower:
+        if _word_match(name.lower(), lower):
+            found.append(name)
+            continue
+        tokens = [
+            t for t in re.findall(r"[a-z0-9']+", name.lower())
+            if t not in _GENERIC_NAME_TOKENS
+        ]
+        if tokens and _word_match(tokens[0], lower):
             found.append(name)
     return found

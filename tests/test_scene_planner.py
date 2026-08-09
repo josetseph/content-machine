@@ -14,7 +14,6 @@ def test_assemble_scene_keeps_character_tokens():
     detail = {
         "characters": ["Hare"],
         "positive_prompt": "1. Subject: Character A: [hare], standing.",
-        "negative_prompt": "blurry",
     }
     project_chars = {"Hare": {"name": "Hare", "description": "white fur"}}
     characters = {"Hare": "white fur"}
@@ -37,7 +36,6 @@ def test_assemble_scene_strips_llm_inlined_sheets_to_tokens():
     detail = {
         "characters": ["Hare"],
         "positive_prompt": "1. Subject: Character A: Hare (white fur), standing.",
-        "negative_prompt": "blurry",
     }
     project_chars = {"Hare": {"name": "Hare", "description": "white fur"}}
     characters = {"Hare": "white fur"}
@@ -61,13 +59,11 @@ def test_extract_scene_detail_accepts_wrapped_and_flat():
         "scene": {
             "characters": ["Fox"],
             "positive_prompt": "1. Subject: Character A: [fox]",
-            "negative_prompt": "blurry",
         }
     }
     flat = {
         "characters": ["Fox"],
         "positive_prompt": "1. Subject: Character A: [fox]",
-        "negative_prompt": "blurry",
     }
     assert _extract_scene_detail(wrapped)["positive_prompt"].startswith("1. Subject")
     assert _extract_scene_detail(flat)["positive_prompt"].startswith("1. Subject")

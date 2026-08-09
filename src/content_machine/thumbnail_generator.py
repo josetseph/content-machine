@@ -26,7 +26,6 @@ def build_thumbnail_job(
         prompt=plan.image_prompt.strip(),
         seed=plan.seed,
         filename="thumbnail",
-        negative_prompt=plan.negative_prompt,
         width=width,
         height=height,
     )
@@ -60,5 +59,8 @@ def generate_thumbnail(
         raise RuntimeError("ComfyUI is not reachable. Start ComfyUI before generate-thumbnail.")
 
     print(f"Generating thumbnail ({backend_name}, seed={job.seed})...", flush=True)
-    path, _ = client.generate_image(job, dest, force=True, project_dir=project_dir)
+    # Only clear ComfyUI scratch on an explicit fresh render; a plain retry
+    # after a crash resumes from completed phases instead of restarting.
+    fresh = force or seed is not None
+    path, _ = client.generate_image(job, dest, force=fresh, project_dir=project_dir)
     return path

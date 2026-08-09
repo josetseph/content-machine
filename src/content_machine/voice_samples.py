@@ -36,11 +36,6 @@ def cast_path(project_dir: Path) -> Path:
     return Path(project_dir) / "voices" / _CAST_NAME
 
 
-def pool_has_samples(pool: Path | None = None) -> bool:
-    by_gender = list_samples_by_gender(pool)
-    return bool(by_gender["male"] or by_gender["female"])
-
-
 def list_samples_by_gender(pool: Path | None = None) -> dict[str, list[Path]]:
     """Audio under ``male/`` and ``female/`` only (root loose files ignored)."""
     root = Path(pool) if pool is not None else voice_samples_dir()
@@ -190,18 +185,23 @@ def materialize_speaker_sample(
     ref_dir = speaker_ref_dir(project_dir, speaker)
     ref_dir.mkdir(parents=True, exist_ok=True)
     dest = ref_dir / f"{VOICE_REF_STEM}{src.suffix.lower()}"
-    # Refresh when source identity changes.
-    if dest.is_file() and dest.resolve() == src.resolve():
-        pass
-    else:
+    # Refresh only when the source changed (copy2 preserves size + mtime), so
+    # repeat runs keep the ffmpeg-converted wav cache instead of rebuilding it.
+    unchanged = (
+        dest.is_file()
+        and dest.stat().st_size == src.stat().st_size
+        and dest.stat().st_mtime_ns == src.stat().st_mtime_ns
+    )
+    if not unchanged:
         _clear_voice_ref_audio(ref_dir)
         shutil.copy2(src, dest)
+        converted = ref_dir / VOICE_REF_CONVERTED_NAME
+        if converted.is_file():
+            converted.unlink()
     txt = ref_dir / VOICE_REF_TXT_NAME
-    txt.write_text(transcript + "\n", encoding="utf-8")
-    # Stale ffmpeg cache if present.
-    converted = ref_dir / VOICE_REF_CONVERTED_NAME
-    if converted.is_file():
-        converted.unlink()
+    content = transcript + "\n"
+    if not txt.is_file() or txt.read_text(encoding="utf-8") != content:
+        txt.write_text(content, encoding="utf-8")
     return dest
 
 
@@ -216,10 +216,30 @@ def ensure_voice_sample_cast(
 ) -> None:
     """Assign unique gendered samples and materialize voice_ref files.
 
-    Requires a non-empty ``voice samples/{male,female}/`` pool.
+    A speaker whose ``voices/.../voice_ref.*`` exists but is NOT recorded in
+    ``cast.yaml`` is treated as pinned (user-supplied) and left untouched —
+    never overwritten by pool casting. Requires a non-empty
+    ``voice samples/{male,female}/`` pool for the remaining speakers.
     """
+    from content_machine.voice_client import find_voice_ref_source
+
     project_dir = Path(project_dir)
     pool = Path(pool_dir) if pool_dir is not None else voice_samples_dir()
+    recorded = load_cast(project_dir)
+    recorded_lower = {k.lower() for k in recorded}
+
+    pinned = [
+        sp
+        for sp in speakers
+        if sp.lower() not in recorded_lower
+        and find_voice_ref_source(speaker_ref_dir(project_dir, sp)) is not None
+    ]
+    for sp in pinned:
+        print(f"  Keeping user-supplied voice_ref for {sp!r}", flush=True)
+    speakers = [sp for sp in speakers if sp not in pinned]
+    if not speakers:
+        return
+
     by_gender = list_samples_by_gender(pool)
     if not by_gender["male"] and not by_gender["female"]:
         raise RuntimeError(
@@ -229,7 +249,7 @@ def ensure_voice_sample_cast(
         )
 
     transcript = read_pool_transcript(pool)
-    existing = {} if force_reassign else load_cast(project_dir)
+    existing = {} if force_reassign else recorded
 
     # Index pool samples by relative path.
     rel_to_path: dict[str, Path] = {}

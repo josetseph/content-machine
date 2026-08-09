@@ -103,8 +103,8 @@ def _write_fixture_artifacts(artifact_dir: Path, script: str) -> None:
         "paragraph_ID\tsentence_ID\ttoken_ID_within_sentence\ttoken_ID_within_document\tword\tlemma\tbyte_onset\tbyte_offset\tPOS_tag\tfine_POS_tag\tdependency_relation\tsyntactic_head_ID\tevent",
         f"0\t0\t0\t0\tQ0\tQ0\t{q0[0]}\t{q0[1]}\tNOUN\tNN\tnsubj\t0\tO",
         f"0\t0\t1\t1\tQ1\tQ1\t{q1[0]}\t{q1[1]}\tNOUN\tNN\tnsubj\t1\tO",
-        f"0\t0\t2\t2\tMaya\tMaya\t0\t4\tPROPN\tNNP\tnsubj\t2\tO",
-        f"0\t0\t3\t3\tJordan\tJordan\t5\t11\tPROPN\tNNP\tnsubj\t3\tO",
+        "0\t0\t2\t2\tMaya\tMaya\t0\t4\tPROPN\tNNP\tnsubj\t2\tO",
+        "0\t0\t3\t3\tJordan\tJordan\t5\t11\tPROPN\tNNP\tnsubj\t3\tO",
     ]
     (artifact_dir / "script.tokens").write_text("\n".join(tokens) + "\n", encoding="utf-8")
 

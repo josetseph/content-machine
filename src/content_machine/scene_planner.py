@@ -66,11 +66,11 @@ def plan_scenes(
 ) -> SceneManifest:
     """Plan scene cues + labeled still prompts for ComfyUI (zimage / krea2)."""
     out = project_dir / "scene_manifest.json"
+    # Cache hit never touches the LLM — return before the unload in `finally`.
+    if out.exists() and not force:
+        print(f"Skipping plan-scenes (exists): {out}", flush=True)
+        return SceneManifest.model_validate_json(out.read_text())
     try:
-        if out.exists() and not force:
-            print(f"Skipping plan-scenes (exists): {out}", flush=True)
-            return SceneManifest.model_validate_json(out.read_text())
-
         print("Planning scenes (cues + still prompts)...", flush=True)
         aligned = AlignedTiming.model_validate_json(
             (project_dir / "aligned_timing.json").read_text()
@@ -177,7 +177,6 @@ def regenerate_scene_prompt(
             end=scene.end,
             sentence_ids=list(scene.sentence_ids),
             previous_positive_prompt=scene.positive_prompt,
-            previous_negative_prompt=scene.negative_prompt,
             revision_note=note,
         )
         updated.id = scene.id
@@ -451,7 +450,6 @@ def _detail_one_scene(
     end: float,
     sentence_ids: list[int],
     previous_positive_prompt: str | None = None,
-    previous_negative_prompt: str | None = None,
     revision_note: str | None = None,
 ) -> Scene:
     token_map = {name: character_token(name) for name in characters}
@@ -571,8 +569,6 @@ def _assemble_scene(
     # Keep [character_token] placeholders in the saved manifest; YAML sheets are
     # expanded into Comfy prompts at generate-images time (build_scene_prompt).
     positive = collapse_inline_sheets_to_tokens(positive, characters)
-    # Turbo backends ignore CLIP negatives — leave empty (ConditioningZeroOut at render).
-    negative = ""
 
     return Scene(
         id=index,
@@ -588,7 +584,6 @@ def _assemble_scene(
         objects=[],
         emotion=str(detail.get("emotion", "")),
         positive_prompt=positive,
-        negative_prompt=negative,
     )
 
 

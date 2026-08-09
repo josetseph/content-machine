@@ -79,15 +79,25 @@ def fetch_wattpad_part_text(
     """Download all pages of a Wattpad part. Returns ``(part_id, cleaned_text)``."""
     part_id = parse_wattpad_part_id(url_or_id)
     pages: list[str] = []
+    truncated = True
     for page in range(1, max_pages + 1):
         raw = _fetch_page_bytes(part_id, page, timeout=timeout)
         if not raw:
+            truncated = False
             break
         text = _html_to_text(raw.decode("utf-8", errors="replace"))
         if not text:
+            truncated = False
             break
         pages.append(text)
         print(f"  fetched page {page} ({len(text)} chars)", flush=True)
+    if truncated:
+        print(
+            f"WARNING: Wattpad part {part_id} still returned text at page "
+            f"{max_pages}; the script may be truncated mid-story. "
+            "Raise max_pages if the part is longer.",
+            flush=True,
+        )
 
     if not pages:
         raise RuntimeError(

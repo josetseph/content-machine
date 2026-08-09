@@ -58,7 +58,7 @@ def test_transcribe_audio_unloads_whisper(tmp_path: Path, monkeypatch) -> None:
             return iter([seg]), None
 
     monkeypatch.setattr(
-        "content_machine.config.load_config",
+        "content_machine.transcribe.load_config",
         lambda: {
             "whisper": {
                 "model_path": "",

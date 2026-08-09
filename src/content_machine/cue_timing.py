@@ -51,11 +51,22 @@ def find_cue_word_index(
         raise ValueError("No aligned words available to resolve cues")
 
     n = len(cue_tokens)
-    hay = [normalize_token(w.word) for w in words]
-    start_at = max(0, min_index)
+    # Skip words that normalize to nothing (standalone em dashes, ellipses,
+    # bare quotes) — tokenize_phrase drops them from the cue side, so keeping
+    # them in the haystack would make exact script phrases unresolvable.
+    hay: list[str] = []
+    hay_word_idx: list[int] = []
+    for wi, w in enumerate(words):
+        tok = normalize_token(w.word)
+        if tok:
+            hay.append(tok)
+            hay_word_idx.append(wi)
+    start_at = 0
+    while start_at < len(hay_word_idx) and hay_word_idx[start_at] < max(0, min_index):
+        start_at += 1
     for i in range(start_at, len(hay) - n + 1):
         if hay[i : i + n] == cue_tokens:
-            return i
+            return hay_word_idx[i]
 
     raise ValueError(
         f"Could not resolve cue {cue_text!r} in script words "
@@ -100,7 +111,8 @@ def script_slice_between(
     if sid_set and all(sid in by_id for sid in sid_set):
         # If the chunk is exactly those sentences' tokens, use sentence text.
         sent_text = " ".join(by_id[sid].text for sid in sid_set)
-        if tokenize_phrase(sent_text) == [normalize_token(w.word) for w in chunk]:
+        chunk_tokens = [t for w in chunk if (t := normalize_token(w.word))]
+        if tokenize_phrase(sent_text) == chunk_tokens:
             narration = sent_text
     return narration, sid_set
 
@@ -177,7 +189,7 @@ def split_long_holds(
 ) -> list[str]:
     """Insert mid-cues until no display window exceeds ``max_hold_sec`` (when possible)."""
     cues = list(cue_texts)
-    if max_hold_sec <= 0 or len(words) < 4:
+    if not cues or max_hold_sec <= 0 or len(words) < 4:
         return cues
 
     for _ in range(max_rounds):
@@ -212,6 +224,8 @@ def split_long_holds(
             new_cue = " ".join(
                 (w.surface or w.word) for w in words[mid : mid + min(3, end_w - mid)]
             )
+            if new_cue.lower() in {c.lower() for c in cues}:
+                break  # nudged cue still collides — stop splitting this window
         cues.insert(insert_at, new_cue)
 
     return cues

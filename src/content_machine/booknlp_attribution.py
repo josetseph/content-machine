@@ -172,7 +172,13 @@ def title_case_name(raw: str) -> str:
     if not cleaned:
         return ""
     low = cleaned.lower()
-    if low in {"she", "he", "they", "him", "her", "narrator", "unknown", "none", "[narrator]"}:
+    pronouns = {
+        "she", "he", "they", "him", "her", "hers", "his", "them", "theirs",
+        "i", "me", "my", "mine", "it", "its", "we", "us", "our", "ours",
+        "you", "your", "yours",
+        "narrator", "unknown", "none", "[narrator]",
+    }
+    if low in pronouns:
         return ""
     parts = cleaned.split()
     if len(parts) > 4:
@@ -454,13 +460,19 @@ def infer_speakers_booknlp(
     artifact_dir = booknlp_artifact_dir(project_dir)
     quotes_path = artifact_dir / f"{BOOKNLP_BOOK_ID}.quotes"
     tokens_path = artifact_dir / f"{BOOKNLP_BOOK_ID}.tokens"
-    need_run = force or not quotes_path.exists() or not tokens_path.exists()
+    script_path = artifact_dir / f"{BOOKNLP_BOOK_ID}.txt"
+    # Cached artifacts are only valid for the exact script they were built
+    # from — byte offsets from an old run silently misattribute speakers.
+    stale = (
+        not script_path.exists()
+        or script_path.read_text(encoding="utf-8") != script
+    )
+    need_run = force or stale or not quotes_path.exists() or not tokens_path.exists()
 
     if need_run:
-        if artifact_dir.exists() and force:
+        if artifact_dir.exists() and (force or stale):
             shutil.rmtree(artifact_dir)
         artifact_dir.mkdir(parents=True, exist_ok=True)
-        script_path = artifact_dir / f"{BOOKNLP_BOOK_ID}.txt"
         script_path.write_text(script, encoding="utf-8")
         run_booknlp_process(script_path, artifact_dir, book_id=BOOKNLP_BOOK_ID)
 

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import re
+import unicodedata
 from pathlib import Path
 
 
@@ -17,18 +19,17 @@ def format_time_range(start: float, end: float) -> str:
 
 
 def slugify(text: str, max_len: int = 40) -> str:
-    slug = re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
+    # Strip accents (José → jose) so distinct names don't collapse to the same
+    # slug; fully non-Latin names fall back to a stable hash instead of "scene".
+    ascii_text = (
+        unicodedata.normalize("NFKD", str(text))
+        .encode("ascii", "ignore")
+        .decode("ascii")
+    )
+    slug = re.sub(r"[^a-z0-9]+", "_", ascii_text.lower()).strip("_")
+    if not slug and str(text).strip():
+        slug = "x" + hashlib.sha256(str(text).encode()).hexdigest()[:8]
     return slug[:max_len] or "scene"
-
-
-def image_basename(start: float, end: float, label: str) -> str:
-    """Legacy descriptive name (time + label). Prefer beat_image_basename for jobs."""
-    return f"{format_time_range(start, end)}_{slugify(label)}"
-
-
-def beat_image_basename(beat_id: int) -> str:
-    """Legacy alias — prefer scene_image_basename."""
-    return f"beat_{int(beat_id):03d}"
 
 
 def scene_image_basename(scene_id: int) -> str:
@@ -47,12 +48,6 @@ def resolve_image_png(images_dir: Path, filename: str) -> Path:
 
     name = filename if filename.lower().endswith(".png") else f"{filename}.png"
     return _Path(images_dir) / name
-
-
-def keyframe_image_basename(scene_id: int, suffix: str) -> str:
-    """Legacy keyframe name: scene_01_a / scene_01_b."""
-    tag = suffix if suffix.startswith("_") else f"_{suffix}"
-    return f"scene_{int(scene_id):02d}{tag}"
 
 
 def estimate_speech_duration(word_count: int, words_per_minute: float = 150.0) -> float:

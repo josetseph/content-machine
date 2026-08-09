@@ -7,7 +7,7 @@ def test_slugify_style_name():
     assert _slugify("Family Guy Cartoon") == "family_guy_cartoon"
 
 
-def test_assemble_style_merges_baseline_into_llm_negative():
+def test_assemble_style_has_no_negative_prompt():
     raw = {
         "name": "rubber_hose",
         "style_prompt": (
@@ -15,21 +15,14 @@ def test_assemble_style_merges_baseline_into_llm_negative():
             "hand-drawn cel grain."
         ),
         "director_defaults": "exaggerated poses",
-        # Style-only terms — baseline (lowres/…) is merged in code.
-        "negative_prompt": (
-            "photorealistic, 3d render, cgi, bugs bunny, looney tunes, disney, "
-            "Warner Bros, realistic anatomy, blurry, distorted faces"
-        ),
         "character_planning": {
             "guide": "Exaggerated silhouettes and one signature body trait; no wardrobe.",
             "example": "A tall lanky rabbit with spiral ears and large expressive eyes.",
         },
     }
     style = _assemble_style(raw, "rubber hose")
-    neg = style["negative_prompt"].lower()
-    assert "lowres" in neg
-    assert "watermark" in neg
-    assert "photorealistic" in neg
+    assert "negative_prompt" not in style
+    assert style["style_prompt"].startswith("Classic rubber hose")
     _validate_style(style)
 
 
@@ -38,7 +31,6 @@ def test_validate_style_rejects_empty_prompt():
         _validate_style(
             {
                 "style_prompt": "",
-                "negative_prompt": "lowres, bad, x, y",
                 "character_planning": {"guide": "ok"},
             }
         )

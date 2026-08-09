@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -51,7 +52,14 @@ def test_clamp_comfy_seed_within_bounds():
 
 
 def test_project_slug_sanitizes():
-    assert project_slug(repo_root() / "projects" / "My Video!") == "My_Video"
+    slug = project_slug(repo_root() / "projects" / "My Video!")
+    assert re.fullmatch(r"My_Video-[0-9a-f]{8}", slug)
+
+
+def test_project_slug_unique_per_path():
+    a = project_slug(repo_root() / "clients" / "a" / "current")
+    b = project_slug(repo_root() / "clients" / "b" / "current")
+    assert a != b
 
 
 def test_phase_paths_resolve_backend():
@@ -189,7 +197,7 @@ def test_generate_images_batch_three_phases_harvests_into_project(tmp_path, monk
     client.output_dir = tmp_path / "comfy-out"
     client.input_dir = tmp_path / "input"
     client.base_url = "http://127.0.0.1:8188"
-    slug = "current"
+    slug = project_slug(project_dir)
 
     phases: list[tuple[str, int]] = []
 
@@ -277,7 +285,7 @@ def test_generate_images_batch_resume_from_project_scratch(tmp_path, monkeypatch
     project_dir.mkdir()
     client.output_dir = tmp_path / "comfy-out"
     client.base_url = "http://127.0.0.1:8188"
-    slug = "current"
+    slug = project_slug(project_dir)
 
     # Pretend CLIP + diffusion already finished for this project.
     project_conditioning_path(project_dir, "scene_000").parent.mkdir(parents=True)

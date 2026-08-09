@@ -74,17 +74,18 @@ def assemble_video(
     )
 
     concat_list = clips_dir / "concat_list.txt"
-    concat_list.write_text("".join(f"file '{p.resolve()}'\n" for p in segment_files))
+    concat_list.write_text("".join(_concat_line(p) for p in segment_files))
     output = project_dir / output_name
     print("Muxing full audio with ffmpeg...", flush=True)
-    # Explicit -t locks length to the audio file so narration is never truncated
-    # against a compacted video track.
+    # Segments share codec/size/fps/pixfmt, so concat stream-copies the video
+    # (no second encode pass). Explicit -t locks length to the audio file so
+    # narration is never truncated against a compacted video track.
     _run_ffmpeg(
         [
             "ffmpeg", "-y",
             "-f", "concat", "-safe", "0", "-i", str(concat_list),
             "-i", str(audio),
-            "-c:v", "libx264", "-pix_fmt", "yuv420p",
+            "-c:v", "copy",
             "-c:a", "aac",
             "-t", str(audio_duration),
             "-map", "0:v:0", "-map", "1:a:0",
@@ -93,6 +94,12 @@ def assemble_video(
     )
     print(f"Assembled {output}", flush=True)
     return output
+
+
+def _concat_line(path: Path) -> str:
+    # ffmpeg concat-list quoting: close the quote, emit an escaped quote, reopen.
+    escaped = str(path.resolve()).replace("'", "'\\''")
+    return f"file '{escaped}'\n"
 
 
 def _assemble_absolute_timeline(
@@ -131,7 +138,9 @@ def _assemble_absolute_timeline(
     segment_files: list[Path] = []
     total = len(windows)
     for i, (start, end, entry) in enumerate(windows):
-        duration = max(0.1, end - start)
+        # Integer frame counts from ABSOLUTE cut times, so per-segment rounding
+        # never accumulates and later cuts stay on the audio wall-clock.
+        frames = max(1, round(end * fps) - round(start * fps))
         img = resolve_image_png(img_dir, entry.filename)
         if not img.exists():
             hint = _manifest_mode_hint(img_dir.parent, motion_mode)
@@ -140,11 +149,11 @@ def _assemble_absolute_timeline(
             )
         print(
             f"  [{i + 1}/{total}] {entry.filename} @ {start:.2f}–{end:.2f}s "
-            f"({duration:.1f}s)...",
+            f"({frames} frames)...",
             flush=True,
         )
         segment_files.append(
-            _hold_image(img, duration, width, height, fps, clips_dir, i)
+            _hold_image(img, frames, width, height, fps, clips_dir, i)
         )
     return segment_files
 
@@ -168,7 +177,7 @@ def _manifest_mode_hint(project_dir: Path, motion_mode: str) -> str:
 
 def _hold_image(
     image: Path,
-    duration: float,
+    frames: int,
     width: int,
     height: int,
     fps: int,
@@ -176,6 +185,12 @@ def _hold_image(
     seg_id: int,
 ) -> Path:
     out = clips_dir / f"segment_{seg_id:04d}.mp4"
+    meta = clips_dir / f"segment_{seg_id:04d}.meta"
+    signature = (
+        f"{image.resolve()}|{image.stat().st_mtime_ns}|{frames}|{width}x{height}|{fps}"
+    )
+    if out.exists() and meta.exists() and meta.read_text() == signature:
+        return out
     filt = (
         f"scale={width}:{height}:force_original_aspect_ratio=increase,"
         f"crop={width}:{height}"
@@ -183,15 +198,18 @@ def _hold_image(
     _run_ffmpeg(
         [
             "ffmpeg", "-y", "-loop", "1", "-i", str(image),
-            "-vf", filt, "-t", str(duration), "-r", str(fps),
+            "-vf", filt, "-r", str(fps), "-frames:v", str(frames),
             "-pix_fmt", "yuv420p", str(out),
         ]
     )
+    meta.write_text(signature)
     return out
 
 
 def _find_audio(project_dir: Path) -> Path:
-    for name in ("audio.mp3", "audio.ogg", "audio.wav", "audio.m4a"):
+    from content_machine.transcribe import AUDIO_NAMES
+
+    for name in AUDIO_NAMES:
         path = project_dir / name
         if path.exists():
             return path

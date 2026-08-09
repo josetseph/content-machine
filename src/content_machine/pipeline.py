@@ -11,12 +11,10 @@ from content_machine.config import default_motion_mode, load_config, repo_root
 from content_machine.llm_client import unload_llm_models
 from content_machine.models import AlignedTiming, BenchmarkEntry, ImageJob, WhisperRaw
 from content_machine.style_planner import ensure_project_style
-from content_machine.project_style import load_project_style
 from content_machine.voice_client import QwenTtsClient
 from content_machine.prompt_builder import (
     MOTION_MODE,
     build_image_jobs,
-    resolve_negative_prompt,
     select_job,
     update_image_manifest_entry,
     write_image_manifest,
@@ -38,9 +36,17 @@ def align_project(project_dir: Path, force: bool = False, proportional: bool = F
     whisper_path = project_dir / "whisper_raw.json"
     aligned_path = project_dir / "aligned_timing.json"
 
+    requested_method = "proportional" if proportional else "whisper_sequence"
     if not force and aligned_path.exists():
-        print(f"Skipping align (exists): {aligned_path}", flush=True)
-        return AlignedTiming.model_validate_json(aligned_path.read_text())
+        existing = AlignedTiming.model_validate_json(aligned_path.read_text())
+        if existing.alignment_method == requested_method:
+            print(f"Skipping align (exists): {aligned_path}", flush=True)
+            return existing
+        print(
+            f"Re-aligning: existing timing is {existing.alignment_method!r}, "
+            f"requested {requested_method!r}",
+            flush=True,
+        )
 
     if proportional:
         from content_machine.align import align_script_proportional
@@ -74,14 +80,9 @@ def generate_images(
     force: bool = False,
     benchmark: list[BenchmarkEntry] | None = None,
 ) -> list[Path]:
-    from content_machine.models import SceneManifest
-
     motion_mode = motion_mode or default_motion_mode()
     backend_name = resolve_image_backend()
-    manifest = SceneManifest.model_validate_json(
-        (project_dir / "scene_manifest.json").read_text()
-    )
-    jobs = build_image_jobs(project_dir, manifest)
+    jobs = _build_image_jobs(project_dir)
 
     client = get_image_client()
     if not client.health_check():
@@ -99,37 +100,27 @@ def generate_images(
     return paths
 
 
-def _build_image_jobs(project_dir: Path) -> list[ImageJob]:
+def load_scene_manifest(project_dir: Path):
     from content_machine.models import SceneManifest
 
-    manifest = SceneManifest.model_validate_json(
+    return SceneManifest.model_validate_json(
         (project_dir / "scene_manifest.json").read_text()
     )
-    return build_image_jobs(project_dir, manifest)
 
 
-def list_image_jobs(
-    project_dir: Path,
-    motion_mode: str | None = None,
-) -> list[ImageJob]:
+def _build_image_jobs(project_dir: Path) -> list[ImageJob]:
+    return build_image_jobs(project_dir, load_scene_manifest(project_dir))
+
+
+def list_image_jobs(project_dir: Path) -> list[ImageJob]:
     """All image jobs in scene order (for listing / single-scene testing)."""
-    del motion_mode
     return _build_image_jobs(project_dir)
 
 
-def show_image_prompt(
-    project_dir: Path,
-    image_name: str,
-    motion_mode: str | None = None,
-) -> tuple[ImageJob, str]:
-    """Resolve one scene and return (job, negative_prompt) WITHOUT generating anything."""
-    from content_machine.project_style import load_project_style
-
-    del motion_mode
+def show_image_prompt(project_dir: Path, image_name: str) -> ImageJob:
+    """Resolve one scene's image job WITHOUT generating anything."""
     jobs = _build_image_jobs(project_dir)
-    job = select_job(jobs, image_name)
-    negative = job.negative_prompt or resolve_negative_prompt(load_project_style(project_dir))
-    return job, negative
+    return select_job(jobs, image_name)
 
 
 def regenerate_image(
@@ -162,7 +153,9 @@ def regenerate_image(
 
 def existing_audio(project_dir: Path) -> Path | None:
     """Return an existing project audio file, if any."""
-    for name in ("audio.mp3", "audio.wav", "audio.ogg", "audio.m4a"):
+    from content_machine.transcribe import AUDIO_NAMES
+
+    for name in AUDIO_NAMES:
         path = project_dir / name
         if path.exists():
             return path
@@ -241,13 +234,18 @@ def generate_voice_for_project(
         )
 
     turn_jobs: list[dict] = []
-    for turn in turns_raw:
+    for i, turn in enumerate(turns_raw):
         sp = str(turn.get("speaker") or NARRATOR_SPEAKER)
         sv = voice_by_key[sp.lower()]
+        text = str(turn.get("text") or "").strip()
+        if not text:
+            raise RuntimeError(
+                f"dialogue_script.json turn {i} (speaker {sp!r}) has no text."
+            )
         turn_jobs.append(
             {
                 "speaker": sv.speaker,
-                "text": turn["text"],
+                "text": text,
                 "ref_cache_dir": sv.ref_cache_dir,
                 "language": sv.language,
                 "seed": sv.seed,
@@ -282,15 +280,23 @@ def prepare_project(
     project_dir: Path,
     force: bool = False,
     max_scenes: int | None = None,
+    *,
+    characters_fresh: bool = False,
 ) -> None:
-    """Load the LLM once for characters, scenes, title, description, thumbnail plan."""
+    """Load the LLM once for characters, scenes, title, description, thumbnail plan.
+
+    ``characters_fresh`` marks characters as just planned by the caller, so a
+    forced run does not regenerate them (which would desync voice casting).
+    """
     print(
         "=== prepare-project (LLM: characters + scenes + publish plans) ===",
         flush=True,
     )
     try:
         print("--- plan-characters ---", flush=True)
-        plan_characters_from_script(project_dir, force=force, unload_after=False)
+        plan_characters_from_script(
+            project_dir, force=force and not characters_fresh, unload_after=False
+        )
         print("--- plan-scenes ---", flush=True)
         plan_scenes(
             project_dir,
@@ -315,7 +321,6 @@ def generate_all_images(
     motion_mode: str | None = None,
 ) -> tuple[list[Path], Path]:
     """Generate scene stills + thumbnail via CLIP → diffusion → VAE phases."""
-    from content_machine.models import SceneManifest
     from content_machine.thumbnail_generator import (
         build_thumbnail_job,
         thumbnail_image_path,
@@ -329,10 +334,7 @@ def generate_all_images(
             f"Missing {thumbnail_plan_path(project_dir)}. Run plan-thumbnail first."
         )
 
-    manifest = SceneManifest.model_validate_json(
-        (project_dir / "scene_manifest.json").read_text()
-    )
-    scene_jobs = build_image_jobs(project_dir, manifest)
+    scene_jobs = _build_image_jobs(project_dir)
     thumb_job = build_thumbnail_job(project_dir)
     jobs = [*scene_jobs, thumb_job]
     thumb_dest = thumbnail_image_path(project_dir)
@@ -378,13 +380,19 @@ def run_pipeline(
     print(f"=== pipeline start ({motion_mode}, images={backend_name}) ===", flush=True)
     initialize_project(project_dir, force=force)
     # Characters before voice so dialogue speaker naming has a known cast list.
+    # Keep the LLM loaded: generate-voice needs it next for dialogue + casting.
     print("--- plan-characters ---", flush=True)
-    plan_characters_from_script(project_dir, force=force)
+    plan_characters_from_script(project_dir, force=force, unload_after=False)
     print("--- generate-voice ---", flush=True)
     generate_voice_for_project(project_dir, force=force)
+    # Free the LLM before Whisper loads (generate-voice skips its unload when
+    # audio already exists).
+    unload_llm_models()
     print("--- align ---", flush=True)
     align_project(project_dir, force=force)
-    prepare_project(project_dir, force=force, max_scenes=max_scenes)
+    prepare_project(
+        project_dir, force=force, max_scenes=max_scenes, characters_fresh=True
+    )
     generate_all_images(project_dir, force=force, motion_mode=motion_mode)
     print("--- assemble ---", flush=True)
     video_path = assemble_video(
@@ -399,13 +407,10 @@ def run_pipeline(
 def run_benchmark(
     project_dir: Path,
     scenes: int = 5,
-    motion_modes: list[str] | None = None,
     force: bool = False,
     images_only: bool = False,
     assemble_only: bool = False,
 ) -> None:
-    cfg = load_config()["benchmark"]
-    motion_modes = motion_modes or cfg.get("default_motion_modes", [MOTION_MODE])
     motion_modes = [MOTION_MODE]  # scene-still only
 
     if not assemble_only:

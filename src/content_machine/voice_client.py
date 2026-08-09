@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-import shutil
 import subprocess
 import time
 from dataclasses import dataclass
@@ -15,7 +14,6 @@ from content_machine.config import load_config, resolve_path
 from content_machine.memory import release_accelerator_memory
 
 VOICE_REF_STEM = "voice_ref"
-VOICE_REF_WAV_NAME = "voice_ref.wav"
 VOICE_REF_TXT_NAME = "voice_ref.txt"
 # Auto-built when the user drops mp3/m4a/etc. Regenerated if the source is newer.
 VOICE_REF_CONVERTED_NAME = "voice_ref.converted.wav"
@@ -52,10 +50,6 @@ class VoiceRef:
     ref_text: str | None
     x_vector_only: bool
     source: str  # "user"
-
-
-def voice_ref_wav_path(ref_cache_dir: Path) -> Path:
-    return Path(ref_cache_dir) / VOICE_REF_WAV_NAME
 
 
 def voice_ref_txt_path(ref_cache_dir: Path) -> Path:
@@ -284,11 +278,17 @@ def _write_audio(wav: np.ndarray, sr: int, dest: Path) -> Path:
         return dest
 
     # Prefer mp3 via ffmpeg; fall back to wav beside requested path.
+    from content_machine.audio_utils import find_ffmpeg
+
     tmp = dest.with_suffix(".wav")
     sf.write(str(tmp), wav, sr)
-    if dest.suffix.lower() == ".mp3" and shutil.which("ffmpeg"):
+    try:
+        ffmpeg = find_ffmpeg()
+    except RuntimeError:
+        ffmpeg = None
+    if dest.suffix.lower() == ".mp3" and ffmpeg:
         cmd = [
-            "ffmpeg",
+            ffmpeg,
             "-y",
             "-i",
             str(tmp),

@@ -1,10 +1,7 @@
 from content_machine.timing import (
-    beat_image_basename,
     estimate_speech_duration,
     format_time_range,
     format_timestamp,
-    image_basename,
-    keyframe_image_basename,
     resolve_image_png,
     scene_image_basename,
     scene_image_filename,
@@ -22,25 +19,21 @@ def test_format_time_range():
     assert format_time_range(0, 7.2) == "0m00s-0m07s"
 
 
-def test_image_basename():
-    name = image_basename(0, 7, "Mybrow field")
-    assert name.startswith("0m00s-0m07s_")
-    assert "mybrow" in name
-
-
-def test_beat_image_basename_stable():
-    assert beat_image_basename(1) == "beat_001"
-    assert beat_image_basename(35) == "beat_035"
-
-
-def test_keyframe_image_basename_stable():
-    assert keyframe_image_basename(1, "_a") == "scene_01_a"
-    assert keyframe_image_basename(12, "b") == "scene_12_b"
-
-
 def test_scene_image_filename():
     assert scene_image_basename(0) == "scene_000"
     assert scene_image_filename(14) == "scene_014.png"
+
+
+def test_slugify_ascii_and_accents():
+    assert slugify("Mybrow Field") == "mybrow_field"
+    assert slugify("José") == "jose"
+
+
+def test_slugify_non_latin_names_stay_distinct():
+    a = slugify("山田")
+    b = slugify("Пётр")
+    assert a != b
+    assert a != "scene" and b != "scene"
 
 
 def test_resolve_image_png(tmp_path):

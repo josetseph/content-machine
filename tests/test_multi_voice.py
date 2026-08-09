@@ -81,6 +81,13 @@ def test_find_quote_spans_curly_and_straight():
     assert not script_has_quoted_dialogue("No quotes here.")
 
 
+def test_find_quote_spans_curly_apostrophe_mid_word():
+    script = "‘Don’t worry, it’s fine,’ said the fox. Calm returned."
+    spans = find_quote_spans(script)
+    assert len(spans) == 1
+    assert spans[0].text == "‘Don’t worry, it’s fine,’"
+
+
 def test_match_known_character_token_overlap_not_role_maps():
     known = ["Captain Ruiz", "Dr. Okonkwo", "AI Core"]
     assert match_known_character("Captain Ruiz", known) == "Captain Ruiz"

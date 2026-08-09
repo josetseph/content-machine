@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
@@ -56,9 +55,12 @@ def transcribe_audio(audio_path: Path, output_path: Path) -> WhisperRaw:
         release_accelerator_memory()
 
 
+# Prefer TTS output (audio.mp3) when present; recorded formats still supported.
+AUDIO_NAMES = ("audio.mp3", "audio.wav", "audio.ogg", "audio.m4a")
+
+
 def find_audio(project_dir: Path) -> Path:
-    # Prefer TTS output (audio.mp3) when present; recorded formats still supported.
-    for name in ("audio.mp3", "audio.wav", "audio.ogg", "audio.m4a"):
+    for name in AUDIO_NAMES:
         p = project_dir / name
         if p.exists():
             return p

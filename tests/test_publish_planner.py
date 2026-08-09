@@ -162,7 +162,6 @@ def test_validate_thumbnail_rejects_long_overlay_words():
     plan = ThumbnailPlan(
         overlay_text="HE ACTUALLY WON?!",
         image_prompt='Typography: EXACT "HE ACTUALLY WON?!" letter-perfect.',
-        negative_prompt="blurry, lowres",
         seed=1,
         hook_reason="Hare finally wins after a late sprint in the race.",
     )
@@ -178,7 +177,6 @@ def test_validate_thumbnail_overlay_word_count():
             '3. Composition: wide. 4. Lighting: sun. 5. Style: toon. '
             '6. Constraints: cast. Typography: EXACT uppercase text "HE SLEPT HARD" letter-perfect.'
         ),
-        negative_prompt="blurry, lowres, illegible text",
         seed=1,
         hook_reason="Hare naps mid-race while Tortoise keeps walking.",
     )
@@ -193,7 +191,6 @@ def test_validate_thumbnail_rejects_missing_hook_reason():
     plan = ThumbnailPlan(
         overlay_text="HE SLEPT!",
         image_prompt='Typography: EXACT "HE SLEPT!" letter-perfect.',
-        negative_prompt="blurry, lowres",
         seed=1,
         hook_reason="",
     )
@@ -205,7 +202,6 @@ def test_validate_thumbnail_rejects_title_copy():
     plan = ThumbnailPlan(
         overlay_text="Secret Soil Life",
         image_prompt='Large text "Secret Soil Life" letter-perfect over rich dark earth.',
-        negative_prompt="blurry, lowres",
         seed=1,
         hook_reason="Underground creatures reveal a hidden world in the soil.",
     )
@@ -217,7 +213,6 @@ def test_validate_thumbnail_requires_overlay_in_prompt():
     plan = ThumbnailPlan(
         overlay_text="Hidden World Below",
         image_prompt="A dramatic close-up of soil with worms. letter-perfect.",
-        negative_prompt="blurry, lowres",
         seed=1,
         hook_reason="Camera dives under the dirt into a secret ecosystem.",
     )
@@ -238,7 +233,6 @@ def test_assemble_thumbnail_expands_tokens_and_hardens():
                 "4. Lighting: golden hour. 5. Style: placeholder. "
                 "6. Constraints: two characters. Typography: ignore me."
             ),
-            "negative_prompt": "blurry, lowres",
         },
         "script body",
         "Video Title Here",
@@ -256,7 +250,6 @@ def test_assemble_thumbnail_expands_tokens_and_hardens():
     assert "[hare]" not in plan.image_prompt
     assert "letter-perfect" in plan.image_prompt
     assert 'EXACT uppercase text "HE SLEPT OFF!"' in plan.image_prompt
-    assert plan.negative_prompt == ""
     assert plan.hook_reason.startswith("Hare naps")
     _validate_thumbnail(plan, "Video Title Here", characters={"Hare": "x", "Tortoise": "y"})
 
@@ -265,7 +258,6 @@ def test_build_thumbnail_job_uses_thumbnail_dimensions(monkeypatch):
     plan = ThumbnailPlan(
         overlay_text="HE SLEPT!",
         image_prompt='Bold "HE SLEPT!" letter-perfect text on macro earth.',
-        negative_prompt="blurry, lowres",
         seed=42,
     )
 
@@ -283,4 +275,3 @@ def test_build_thumbnail_job_uses_thumbnail_dimensions(monkeypatch):
     assert job.height == 720
     assert job.filename == "thumbnail"
     assert job.prompt == plan.image_prompt
-    assert job.negative_prompt == plan.negative_prompt

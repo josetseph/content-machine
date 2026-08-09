@@ -12,7 +12,6 @@ from content_machine.prompt_builder import (
     expand_character_tokens,
     find_job_by_filename,
     refresh_baked_character_sheets,
-    resolve_negative_prompt,
 )
 
 
@@ -206,24 +205,10 @@ def test_build_scene_prompt_requires_positive():
         assert "positive_prompt" in str(exc)
 
 
-def test_resolve_negative_prompt_unused_for_turbo():
-    style = {"negative_prompt": "extra fingers, watermark"}
-    scene = Scene(
-        id=0,
-        start=0.0,
-        end=1.0,
-        narration="n",
-        positive_prompt="x",
-        negative_prompt="blurry text, franchise lookalike",
-    )
-    assert resolve_negative_prompt(style, scene=scene) == ""
-
-
 def test_llm_instructions_use_six_part_and_grouped_subjects():
     from content_machine.llm_instructions import (
         CHARACTER_SUBJECT_GROUPING,
         CHARACTER_PLANNING_RULES,
-        DEFAULT_NEGATIVE_PROMPT,
         Z_IMAGE_SIX_PART_RULES,
         Z_IMAGE_PROMPT_RULES,
     )
@@ -233,9 +218,6 @@ def test_llm_instructions_use_six_part_and_grouped_subjects():
     assert "1. Subject:" in Z_IMAGE_SIX_PART_RULES
     assert "Composition" in Z_IMAGE_SIX_PART_RULES
     assert "CHARACTER SUBJECT GROUPING" in Z_IMAGE_PROMPT_RULES
-    # Lean default — not a giant quality wall
-    assert DEFAULT_NEGATIVE_PROMPT.count(",") < 15
-    assert "fused bodies" in DEFAULT_NEGATIVE_PROMPT
     guide = CHARACTER_PLANNING_RULES.lower()
     assert "style" in guide and "presentation" in guide
     assert "detailed" in guide
@@ -243,17 +225,6 @@ def test_llm_instructions_use_six_part_and_grouped_subjects():
     assert "glove" not in guide
     # Style-specific morphology belongs in project character_planning, not hardcoded here.
     assert "fox girl" not in guide
-
-
-def test_default_negative_covers_duplicates_and_hybrids():
-    from content_machine.llm_instructions import DEFAULT_NEGATIVE_PROMPT
-
-    neg = DEFAULT_NEGATIVE_PROMPT.lower()
-    assert "duplicate character" in neg
-    assert "hybrid" in neg
-    assert "fused bodies" in neg
-    assert "extra limbs" in neg
-    assert "fused bodies" in neg
 
 
 def test_character_consistency_rules_forbid_double_description():

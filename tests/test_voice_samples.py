@@ -46,6 +46,59 @@ def test_read_pool_transcript(tmp_path: Path):
     assert "quiet village" in read_pool_transcript(pool)
 
 
+def test_ensure_cast_keeps_user_supplied_voice_ref(tmp_path: Path):
+    """A voices/voice_ref.* not recorded in cast.yaml is pinned, never clobbered."""
+    pool = _make_pool(tmp_path)
+    project = tmp_path / "proj"
+    (project / "voices").mkdir(parents=True)
+    (project / "voices" / "voice_ref.wav").write_bytes(b"user-narrator")
+    (project / "voices" / "voice_ref.txt").write_text("my own words\n", encoding="utf-8")
+
+    ensure_voice_sample_cast(
+        project,
+        ["Narrator"],
+        "Just narration.",
+        pool_dir=pool,
+        genders={"Narrator": "male"},
+    )
+
+    assert (project / "voices" / "voice_ref.wav").read_bytes() == b"user-narrator"
+    assert (project / "voices" / "voice_ref.txt").read_text(
+        encoding="utf-8"
+    ) == "my own words\n"
+    assert "Narrator" not in load_cast(project)
+
+
+def test_ensure_cast_pinned_narrator_needs_no_pool(tmp_path: Path):
+    project = tmp_path / "proj"
+    (project / "voices").mkdir(parents=True)
+    (project / "voices" / "voice_ref.wav").write_bytes(b"user-narrator")
+    (project / "voices" / "voice_ref.txt").write_text("words\n", encoding="utf-8")
+
+    # Empty pool must not matter when every speaker is pinned.
+    empty_pool = tmp_path / "empty-pool"
+    empty_pool.mkdir()
+    ensure_voice_sample_cast(
+        project, ["Narrator"], "Just narration.", pool_dir=empty_pool
+    )
+
+
+def test_materialize_skips_unchanged_sample(tmp_path: Path):
+    pool = _make_pool(tmp_path)
+    project = tmp_path / "proj"
+    project.mkdir()
+    dest = materialize_speaker_sample(
+        project, "Mia", pool=pool, sample_rel="female/ana.mp3", transcript="words"
+    )
+    converted = dest.parent / "voice_ref.converted.wav"
+    converted.write_bytes(b"cached-conversion")
+    # Re-materializing the same sample keeps the ffmpeg conversion cache.
+    materialize_speaker_sample(
+        project, "Mia", pool=pool, sample_rel="female/ana.mp3", transcript="words"
+    )
+    assert converted.read_bytes() == b"cached-conversion"
+
+
 def test_ensure_cast_assigns_unique_same_gender(tmp_path: Path, monkeypatch):
     pool = _make_pool(tmp_path)
     project = tmp_path / "proj"

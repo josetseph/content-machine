@@ -166,7 +166,7 @@ Use a chapter link (the numeric id in the path), not only the story hub TOC. Wat
 
 ### Style — `plan-style`
 
-Expands `style_brief.txt` → `style.yaml` (style north star, negatives, character-planning guide, pinned seed).
+Expands `style_brief.txt` → `style.yaml` (style north star, character-planning guide, pinned seed). There is no negative prompt anywhere in the pipeline — turbo backends render with `ConditioningZeroOut`, so all avoidance is enforced by positive-only prompt language.
 
 ```bash
 content-machine plan-style "$PROJECT"
@@ -354,7 +354,9 @@ That removes generated artifacts and keeps `script.txt`, `style.yaml`, `style_br
 content-machine upload "$PROJECT" --reauth
 ```
 
-That forces a fresh browser login and rewrites `secrets/youtube_token.json`. You can also delete that token file and run `upload` again. A plain `upload` now opens the browser automatically if refresh fails.
+That forces a fresh browser login and rewrites `secrets/youtube_token.json`. You can also delete that token file and run `upload` again. A plain `upload` now opens the browser automatically if refresh fails (including when the stored token file is corrupt).
+
+**Re-running `upload` is safe**: once `youtube_upload.json` exists the command skips instead of inserting a duplicate public video (delete that file to upload again). The result JSON is written immediately after the video insert, and a thumbnail failure is a warning — the video stays live and you can set the thumbnail in YouTube Studio.
 
 ---
 

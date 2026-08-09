@@ -144,10 +144,3 @@ video:
   motion_mode: scene
   resolution: 1920x1080
   fps: 24
-
-benchmark:
-  enabled: true
-  output: benchmark_results.json
-  default_scenes: 5
-  default_motion_modes:
-    - scene

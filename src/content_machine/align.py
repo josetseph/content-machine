@@ -37,11 +37,17 @@ def align_script_to_whisper(
         for offset, token in enumerate(sent_words):
             widx = indices[offset] if offset < len(indices) else None
             if widx is None or not whisper_words:
-                prev_end = (
-                    aligned_words[-1].end
-                    if aligned_words
-                    else (aligned_sentences[-1].end if aligned_sentences else 0.0)
-                )
+                # Step from the latest word INCLUDING this sentence's buffer,
+                # so consecutive unmatched words advance 0.35s each instead of
+                # stacking on the same timestamp.
+                if word_timings:
+                    prev_end = word_timings[-1].end
+                elif aligned_words:
+                    prev_end = aligned_words[-1].end
+                elif aligned_sentences:
+                    prev_end = aligned_sentences[-1].end
+                else:
+                    prev_end = 0.0
                 start = prev_end
                 end = start + 0.35
             else:
@@ -59,16 +65,12 @@ def align_script_to_whisper(
             word_timings.append(wt)
 
         cursor += len(sent_words)
-        if not word_timings:
-            start = aligned_sentences[-1].end if aligned_sentences else 0.0
-            end = start + max(1.0, len(sent_words) * 0.35)
-        else:
-            start = word_timings[0].start
-            end = word_timings[-1].end
-            # Re-index globally as we append.
-            for i, wt in enumerate(word_timings):
-                wt.index = len(aligned_words) + i
-            aligned_words.extend(word_timings)
+        start = word_timings[0].start
+        end = word_timings[-1].end
+        # Re-index globally as we append.
+        for i, wt in enumerate(word_timings):
+            wt.index = len(aligned_words) + i
+        aligned_words.extend(word_timings)
 
         aligned_sentences.append(
             SentenceTiming(id=sid, text=sentence, start=start, end=end)
@@ -129,8 +131,11 @@ def _align_word_sequences(script_words: list[str], whisper_words) -> list[int]:
     for tag, i1, i2, j1, j2 in matcher.get_opcodes():
         if tag in {"equal", "replace"}:
             for offset, j in enumerate(range(j1, j2)):
-                if i1 + offset < len(mapping):
-                    mapping[i1 + offset] = j
+                # Clamp to this opcode's script range: a longer whisper side
+                # must not overwrite indices that belong to later opcodes.
+                if offset >= i2 - i1:
+                    break
+                mapping[i1 + offset] = j
     last = 0
     for i, idx in enumerate(mapping):
         if idx is None:

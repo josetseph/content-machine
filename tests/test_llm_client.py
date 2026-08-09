@@ -34,7 +34,7 @@ def test_resolve_gguf_path_directory_prefers_q4(tmp_path: Path):
 
 
 def test_strip_thinking_removes_gemma_channel():
-    from content_machine.llm_client import extract_thinking, strip_thinking
+    from content_machine.llm_client import extract_thinking
 
     raw = "<|channel>thought\nlong reasoning\n<channel|>{\"ok\": true}"
     assert strip_thinking(raw) == '{"ok": true}'
@@ -129,6 +129,12 @@ def test_assistant_text_falls_back_to_reasoning_content():
     msg.content = ""
     msg.reasoning_content = "The user wants OK."
     assert _assistant_text(msg) == "The user wants OK."
+
+
+@pytest.fixture(autouse=True)
+def _fresh_probe_cache(monkeypatch):
+    """Each test starts with no cached probe results."""
+    monkeypatch.setattr("content_machine.llm_client._PROBED_MODELS", set())
 
 
 def test_require_configured_model_accepts_probe(monkeypatch):

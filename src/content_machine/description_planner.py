@@ -247,9 +247,9 @@ def _resolve_chapter_lines(
         last_t = final[-1][0]
 
     if len(final) < _MIN_CHAPTERS:
-        raise RuntimeError(
-            f"Need at least {_MIN_CHAPTERS} YouTube chapters; got {len(final)}."
-        )
+        # Short videos / few scenes can't support YouTube's 3-chapter minimum
+        # no matter what the LLM returns — omit chapters rather than fail.
+        return []
 
     return [f"{_format_chapter_time(t)} {title}" for t, title in final]
 
@@ -264,9 +264,6 @@ def _fallback_chapter_picks(
     n = min(n, len(anchors))
     if n < _MIN_CHAPTERS:
         return []
-    if n == 1:
-        a = anchors[0]
-        return [(0.0, _clean_chapter_title(a["snippet"]) or "Opening")]
 
     indices = [round(i * (len(anchors) - 1) / (n - 1)) for i in range(n)]
     # Dedupe rounded indices while preserving order.

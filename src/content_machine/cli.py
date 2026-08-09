@@ -8,7 +8,6 @@ import click
 
 from content_machine.characters import plan_characters_from_script
 from content_machine.config import default_motion_mode
-from content_machine.prompt_builder import MOTION_MODE
 from content_machine.pipeline import (
     align_project,
     assemble_video,
@@ -33,11 +32,8 @@ from content_machine.title_planner import plan_title
 from content_machine.description_planner import plan_description
 from content_machine.scene_planner import plan_scenes, regenerate_scene_prompt
 from content_machine.script_preview import preview_script_duration
-from content_machine.video.benchmark import summarize
 from content_machine.wattpad import write_wattpad_script
 from content_machine.youtube_upload import upload_project
-
-MOTION_MODES = [MOTION_MODE]
 
 F = TypeVar("F", bound=Callable[..., Any])
 
@@ -346,7 +342,6 @@ def regenerate_scene_prompt_cmd(
         note=f"scene {scene.id} prompt refreshed",
     )
     click.echo(f"Updated scene {scene.id} positive_prompt ({len(scene.positive_prompt)} chars)")
-    click.echo(f"NEGATIVE: {scene.negative_prompt}")
     click.echo("--- POSITIVE ---")
     click.echo(scene.positive_prompt)
     if also_generate:
@@ -399,13 +394,11 @@ def list_beats_alias(ctx: click.Context, project_dir: Path) -> None:
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
 @click.argument("image_name")
 def show_prompt_cmd(project_dir: Path, image_name: str) -> None:
-    """Print the resolved positive + negative prompt for one scene (no generation)."""
-    job, negative = show_image_prompt(project_dir, image_name)
+    """Print the resolved positive prompt for one scene (no generation)."""
+    job = show_image_prompt(project_dir, image_name)
     click.echo(f"=== {job.filename} ({len(job.prompt)} chars) ===\n")
     click.echo("POSITIVE:")
     click.echo(job.prompt)
-    click.echo("\nNEGATIVE:")
-    click.echo(negative)
 
 
 @main.command("plan-title")
@@ -566,12 +559,10 @@ def benchmark(
     run_benchmark(
         project_dir,
         scenes=scenes,
-        motion_modes=[MOTION_MODE],
         force=force,
         images_only=images_only,
         assemble_only=assemble_only,
     )
-    click.echo(summarize(project_dir))
 
 
 @main.command("init-sample-benchmark")

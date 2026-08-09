@@ -6,10 +6,7 @@ Character appearance lives in characters/*.yaml and is injected via [token] subs
 
 from __future__ import annotations
 
-from functools import lru_cache
-from pathlib import Path
 
-from content_machine.config import repo_root
 
 DEFINITIVE_VISUAL_RULES = (
     "Use definitive visual statements only — every trait is a concrete fact for image generation. "
@@ -29,8 +26,8 @@ POSITIVE_ONLY_RULES = (
     "toward it. It is YOUR responsibility to recognise these references and never write them.\n"
     "- Invent wholly ORIGINAL designs and describe them by their OWN concrete traits (species, "
     "colors, build, wardrobe, silhouette) — never by comparison, resemblance, or contrast to "
-    "anything that already exists. All franchise/style avoidance belongs ONLY in the project "
-    "negative prompt, never in this positive text."
+    "anything that already exists. Never write franchise/style avoidance anywhere — there is "
+    "no negative prompt in this pipeline; describe only what should be present."
 )
 
 STILL_IMAGE_CONTEXT = (
@@ -158,17 +155,6 @@ COMMON_PROMPT_MISTAKES = (
     "models ignore CLIP negatives).\n"
 )
 
-NEGATIVE_PROMPT_HOW_TO = (
-    "NEGATIVE PROMPT: unused for turbo backends (zimage / krea2). "
-    "Do not write a negative_prompt field — ConditioningZeroOut is used at render time.\n"
-)
-
-# Kept for back-compat imports / older style.yaml merges; not sent to ComfyUI turbo graphs.
-DEFAULT_NEGATIVE_PROMPT = (
-    "fused bodies, hybrid animal, mismatched limbs, extra limbs, duplicate character, "
-    "distorted anatomy, blurry, watermark, text"
-)
-
 Z_IMAGE_PROMPT_RULES = (
     f"{Z_IMAGE_SIX_PART_RULES}\n"
     f"{PROMPT_EXAMPLES}\n"
@@ -221,9 +207,6 @@ CHARACTER_PLANNING_RULES = (
     "or 'holding X' props. Morphology words the style needs are allowed.\n"
     "When the script is thin on looks, invent stable original traits (same forever across scenes)."
 )
-
-# Back-compat alias used by older tests/imports.
-CHARACTER_FIELD_GUIDE = CHARACTER_PLANNING_RULES
 
 CHARACTER_CONSISTENCY_RULES = (
     "INTERNAL CONSISTENCY:\n"
@@ -369,16 +352,3 @@ THUMBNAIL_PLANNING_RULES = (
     "- Maximize contrast and clarity at small sizes — strong focal point, readable faces.\n"
     "Do NOT write negative_prompt — turbo backends use ConditioningZeroOut at render time.\n"
 )
-
-
-@lru_cache(maxsize=1)
-def load_prompt_guidelines() -> str:
-    """Full prompt guidelines from repo root (for tooling / optional injection)."""
-    path = repo_root() / "prompt_guidelines.md"
-    if not path.exists():
-        return Z_IMAGE_PROMPT_RULES
-    return path.read_text(encoding="utf-8")
-
-
-def prompt_guidelines_path() -> Path:
-    return repo_root() / "prompt_guidelines.md"

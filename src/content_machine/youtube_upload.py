@@ -102,9 +102,16 @@ def get_youtube_credentials(*, force_reauth: bool = False) -> Any:
 
     creds: Credentials | None = None
     if token.exists() and not force_reauth:
-        creds = Credentials.from_authorized_user_file(
-            str(token), list(YOUTUBE_UPLOAD_SCOPES)
-        )
+        try:
+            creds = Credentials.from_authorized_user_file(
+                str(token), list(YOUTUBE_UPLOAD_SCOPES)
+            )
+        except (ValueError, json.JSONDecodeError) as exc:
+            print(
+                f"Stored YouTube token is unusable ({exc}); signing in again…",
+                flush=True,
+            )
+            creds = None
 
     if creds and creds.valid:
         return creds
@@ -229,6 +236,21 @@ def upload_project(
     force_reauth: bool = False,
 ) -> YoutubeUploadResult:
     """Upload output.mp4 as a public YouTube video and set the custom thumbnail."""
+    prior = upload_result_path(project_dir)
+    if prior.exists():
+        recorded = json.loads(prior.read_text())
+        print(
+            f"Skipping upload: already uploaded as {recorded.get('url')} "
+            f"(delete {prior} to upload again).",
+            flush=True,
+        )
+        return YoutubeUploadResult(
+            video_id=str(recorded.get("video_id", "")),
+            url=str(recorded.get("url", "")),
+            title=str(recorded.get("title", "")),
+            privacy_status=str(recorded.get("privacy_status", "public")),
+        )
+
     payload = collect_upload_payload(project_dir, output_name=output_name)
     creds = get_youtube_credentials(force_reauth=force_reauth)
     youtube = build_youtube_service(creds)
@@ -273,31 +295,40 @@ def upload_project(
     url = f"https://www.youtube.com/watch?v={video_id}"
     print(f"Uploaded → {url}", flush=True)
 
-    print(f"Setting thumbnail from {payload.thumbnail_path.name}…", flush=True)
-    thumb_media = _media_file_upload(payload.thumbnail_path, mimetype="image/png")
-    youtube.thumbnails().set(videoId=video_id, media_body=thumb_media).execute()
-    print("Thumbnail set.", flush=True)
-
     result = YoutubeUploadResult(
         video_id=video_id,
         url=url,
         title=payload.title,
         privacy_status="public",
     )
+    # Persist immediately: the video is live now, and losing the record would
+    # make a re-run insert a duplicate public video.
+    record = {
+        "video_id": result.video_id,
+        "url": result.url,
+        "title": result.title,
+        "privacy_status": result.privacy_status,
+        "video_path": str(payload.video_path),
+        "thumbnail_path": str(payload.thumbnail_path),
+        "thumbnail_set": False,
+    }
     out = upload_result_path(project_dir)
-    out.write_text(
-        json.dumps(
-            {
-                "video_id": result.video_id,
-                "url": result.url,
-                "title": result.title,
-                "privacy_status": result.privacy_status,
-                "video_path": str(payload.video_path),
-                "thumbnail_path": str(payload.thumbnail_path),
-            },
-            indent=2,
-        )
-        + "\n"
-    )
+    out.write_text(json.dumps(record, indent=2) + "\n")
     print(f"Wrote {out}", flush=True)
+
+    print(f"Setting thumbnail from {payload.thumbnail_path.name}…", flush=True)
+    try:
+        thumb_media = _media_file_upload(payload.thumbnail_path, mimetype="image/png")
+        youtube.thumbnails().set(videoId=video_id, media_body=thumb_media).execute()
+    except Exception as exc:
+        print(
+            f"WARNING: thumbnail upload failed ({exc}). Video is live at {url}; "
+            "set the thumbnail manually in YouTube Studio.",
+            flush=True,
+        )
+    else:
+        print("Thumbnail set.", flush=True)
+        record["thumbnail_set"] = True
+        out.write_text(json.dumps(record, indent=2) + "\n")
+
     return result

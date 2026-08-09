@@ -5,18 +5,24 @@ import subprocess
 from pathlib import Path
 
 
-def find_ffmpeg() -> str:
-    for candidate in ("ffmpeg", "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"):
-        if Path(candidate).exists() or shutil.which(candidate):
+def _find_tool(name: str, extra_paths: tuple[str, ...]) -> str:
+    # PATH lookup first; bare Path(name).exists() would match a non-executable
+    # file in whatever the current working directory happens to be.
+    found = shutil.which(name)
+    if found:
+        return found
+    for candidate in extra_paths:
+        if Path(candidate).is_file():
             return candidate
-    raise RuntimeError("ffmpeg not found. Install with: brew install ffmpeg")
+    raise RuntimeError(f"{name} not found. Install with: brew install ffmpeg")
+
+
+def find_ffmpeg() -> str:
+    return _find_tool("ffmpeg", ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"))
 
 
 def find_ffprobe() -> str:
-    for candidate in ("ffprobe", "/opt/homebrew/bin/ffprobe", "/usr/local/bin/ffprobe"):
-        if Path(candidate).exists() or shutil.which(candidate):
-            return candidate
-    raise RuntimeError("ffprobe not found. Install with: brew install ffmpeg")
+    return _find_tool("ffprobe", ("/opt/homebrew/bin/ffprobe", "/usr/local/bin/ffprobe"))
 
 
 def get_audio_duration(audio_path: Path) -> float:

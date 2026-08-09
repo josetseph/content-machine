@@ -1,17 +1,15 @@
 """Sanitize LLM-authored visual text before it is locked into a project.
 
 Diffusion models latch onto any concept named in a positive prompt — even when it
-is negated ("not Bugs Bunny", "no 3D depth", "never franchise lookalikes"). Those
-belong ONLY in the negative prompt.
+is negated ("not Bugs Bunny", "no 3D depth", "never franchise lookalikes"). This
+pipeline has no negative prompt (turbo backends use ConditioningZeroOut), so such
+clauses must simply never appear.
 
 This module does ONE mechanical thing: strip negation/exclusion clauses out of
 positive-side text (style_prompt, director_defaults, character descriptions). It does
 NOT try to recognise which characters are "known" or copyrighted — that requires world
 knowledge and is the LLM's job (see POSITIVE_ONLY_RULES in llm_instructions). A static
 blocklist can never be complete and risks deleting legitimate detail.
-
-Never apply these helpers to the project negative_prompt — that is exactly where
-franchise bans and avoid-language belong.
 """
 
 from __future__ import annotations
@@ -19,14 +17,17 @@ from __future__ import annotations
 import re
 
 # A clause that opens with a negation, or restates the "original characters only" idea.
+# The negation word must stand alone ("no 3D depth"), not open a hyphenated
+# compound ("no-nonsense expression").
 _EXCLUSION_CLAUSE_RE = re.compile(
-    r"^(?:not|never|no)\b|original characters?\s+only|franchise\s+lookalike|(?:^|\b)lookalikes?\b",
+    r"^(?:not|never|no)(?=\s|$)|original characters?\s+only|franchise\s+lookalike|(?:^|\b)lookalikes?\b",
     re.IGNORECASE,
 )
 
 # Split a sentence into clauses on commas and dashes, but NOT on hyphens inside words
-# (so "off-white", "cel-shading", "high-collared" stay intact).
-_CLAUSE_SEP_RE = re.compile(r"\s*[—–]\s*|\s+-\s+|,")
+# (so "off-white", "cel-shading", "high-collared" stay intact) and NOT on commas
+# inside numbers ("1,000 lanterns").
+_CLAUSE_SEP_RE = re.compile(r"\s*[—–]\s*|\s+-\s+|,(?=\s|$)")
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 

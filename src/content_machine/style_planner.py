@@ -8,7 +8,6 @@ from typing import Any
 
 from content_machine.llm_client import LLMClient
 from content_machine.llm_instructions import DEFINITIVE_VISUAL_RULES, POSITIVE_ONLY_RULES
-from content_machine.negative_validation import validate_negative_extends_baseline
 from content_machine.sanitize import sanitize_visual_text
 from content_machine.project_style import (
     load_project_style,
@@ -18,9 +17,6 @@ from content_machine.project_style import (
 )
 
 _JSON_ONLY = "Return JSON only. No reasoning, planning, or markdown outside the JSON."
-
-# Merged into every style.yaml negative at plan time (LLM only supplies style-specific extras).
-_STYLE_NEGATIVE_BASELINE = "lowres, worst quality, watermark, text, logo"
 
 
 def read_style_brief(project_dir: Path) -> str:
@@ -64,7 +60,6 @@ def plan_style_from_brief(
             '  "style_prompt": "compact Style north star: one art direction + '
             'color grade + texture target",\n'
             '  "director_defaults": "optional short lighting/composition preferences",\n'
-            '  "negative_prompt": "comma-separated avoid-list for this style",\n'
             '  "character_planning": {\n'
             '    "guide": "how to write DETAILED ORIGINAL lockable character sheets in THIS art style '
             '(silhouette, face anchors, unique markings; coherent prose; no stock costume recipes)",\n'
@@ -79,12 +74,6 @@ def plan_style_from_brief(
             "(line weight, palette, texture) — do NOT use character names, logos, or "
             "franchise costume kits in style_prompt / director_defaults / character_planning "
             "guide or example.\n"
-            "negative_prompt rules:\n"
-            "- Provide ONLY style-specific avoid terms (franchise bans + art-style drift). "
-            "A quality baseline (lowres/watermark/…) is merged in code — do not repeat it.\n"
-            "- Keep it SHORT: e.g. photorealistic, 3d render, Bugs Bunny, Looney Tunes. "
-            "Do NOT dump a giant generic quality list — anatomy/bleed terms come from a lean "
-            "pipeline baseline at generate time.\n"
             "character_planning.guide/example rules:\n"
             "- Teach DETAILED identity-lock sheets for THIS style's creature/body presentation.\n"
             "- Require originality: invent traits from first principles for this project; "
@@ -97,21 +86,11 @@ def plan_style_from_brief(
             "must get different invented traits.\n"
             "- Write coherent prose as long as needed — no sentence-count quota.\n"
             "The style_prompt, director_defaults, and character_planning.example are POSITIVE "
-            "prompt text and MUST follow the positive-only language rules below. Only the "
-            "negative_prompt may name franchises/characters or use avoid-language.\n"
+            "prompt text and MUST follow the positive-only language rules below.\n"
             f"{POSITIVE_ONLY_RULES}\n"
             f"{DEFINITIVE_VISUAL_RULES} {_JSON_ONLY}"
         )
-        user = json.dumps(
-            {
-                "style_brief": brief_text,
-                "note": (
-                    "negative_prompt should be style-specific only; "
-                    f"baseline '{_STYLE_NEGATIVE_BASELINE}' is auto-merged."
-                ),
-            },
-            indent=2,
-        )
+        user = json.dumps({"style_brief": brief_text}, indent=2)
         data = LLMClient().complete_json(system, user)
         style = _assemble_style(data, brief_text)
         _validate_style(style)
@@ -128,14 +107,11 @@ def _assemble_style(raw: dict, brief: str) -> dict[str, Any]:
 
     cp = raw.get("character_planning") or {}
     # style_prompt / director_defaults / example are positive prompt text — strip any
-    # negations or franchise names the LLM slipped in. negative_prompt is left untouched
-    # by sanitize (franchise bans belong there), then merged with the quality baseline.
-    llm_neg = " ".join(str(raw.get("negative_prompt", "")).split()).strip()
+    # negations or franchise names the LLM slipped in.
     style: dict[str, Any] = {
         "name": name,
         "style_prompt": sanitize_visual_text(" ".join(str(raw.get("style_prompt", "")).split()).strip()),
         "director_defaults": sanitize_visual_text(str(raw.get("director_defaults", "")).strip()),
-        "negative_prompt": _merge_negative(_STYLE_NEGATIVE_BASELINE, llm_neg),
         "character_planning": {
             "guide": str(cp.get("guide", "")).strip(),
             "example": sanitize_visual_text(str(cp.get("example", "")).strip()),
@@ -150,20 +126,6 @@ def _assemble_style(raw: dict, brief: str) -> dict[str, Any]:
     return style
 
 
-def _merge_negative(*parts: str) -> str:
-    """Comma-join negative terms, dropping case-insensitive duplicates."""
-    seen: set[str] = set()
-    out: list[str] = []
-    for part in parts:
-        for term in str(part).split(","):
-            t = term.strip()
-            key = t.lower()
-            if t and key not in seen:
-                seen.add(key)
-                out.append(t)
-    return ", ".join(out)
-
-
 def _slugify(text: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
     return slug[:48] or "custom"
@@ -172,17 +134,9 @@ def _slugify(text: str) -> str:
 def _validate_style(style: dict[str, Any]) -> None:
     if not style.get("style_prompt"):
         raise RuntimeError("LLM style planning returned empty style_prompt.")
-    if not style.get("negative_prompt"):
-        raise RuntimeError("LLM style planning returned empty negative_prompt.")
     cp = style.get("character_planning") or {}
     if not cp.get("guide"):
         raise RuntimeError("LLM style planning returned empty character_planning.guide.")
-    validate_negative_extends_baseline(
-        style["negative_prompt"],
-        _STYLE_NEGATIVE_BASELINE,
-        min_extra_terms=2,
-        label="style negative_prompt",
-    )
 
 
 def ensure_project_style(

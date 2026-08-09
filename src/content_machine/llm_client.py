@@ -36,6 +36,9 @@ _ORDINAL_LOOP_RE = re.compile(
 _llama_instance: Any = None
 _llama_path: str | None = None
 
+# Provider+model pairs that already passed the chat probe this process.
+_PROBED_MODELS: set[tuple[str, str]] = set()
+
 
 @dataclass
 class ChatResult:
@@ -74,7 +77,9 @@ def resolve_gguf_path(model_path: str | Path) -> Path:
         if not ggufs:
             raise FileNotFoundError(f"No .gguf weights found in {path}")
         # Prefer Q4_0 / Q4_K when multiple quants exist.
-        preferred = [p for p in ggufs if "Q4_0" in p.name or "q4_0" in p.name]
+        preferred = [
+            p for p in ggufs if "q4_0" in p.name.lower() or "q4_k" in p.name.lower()
+        ]
         return preferred[0] if preferred else ggufs[0]
     raise FileNotFoundError(f"GGUF model path not found: {path}")
 
@@ -167,8 +172,17 @@ class LLMClient:
         except Exception:
             return False
 
+    def _probe_cache_key(self) -> tuple[str, str]:
+        if self.provider == "llama_cpp":
+            return (self.provider, str(self.cfg.get("model_path", "")))
+        return (self.provider, self.model)
+
     def require_configured_model(self) -> None:
-        """Raise if the configured backend cannot serve chat completions."""
+        """Raise if the configured backend cannot serve chat completions.
+
+        The (expensive) chat probe runs once per provider+model per process;
+        later calls only re-check reachability.
+        """
         if self.provider == "llama_cpp":
             path = self.cfg.get("model_path")
             if not path:
@@ -180,12 +194,14 @@ class LLMClient:
                 resolve_gguf_path(path)
             except FileNotFoundError as exc:
                 raise RuntimeError(str(exc)) from exc
-            try:
-                self._run_chat_probe()
-            except Exception as exc:
-                raise RuntimeError(
-                    f"llama.cpp model {path!r} failed the chat probe: {exc}"
-                ) from exc
+            if self._probe_cache_key() not in _PROBED_MODELS:
+                try:
+                    self._run_chat_probe()
+                except Exception as exc:
+                    raise RuntimeError(
+                        f"llama.cpp model {path!r} failed the chat probe: {exc}"
+                    ) from exc
+                _PROBED_MODELS.add(self._probe_cache_key())
             return
 
         if not self.health_check():
@@ -199,12 +215,14 @@ class LLMClient:
                 f"Configured LLM model {self.model!r} is not loaded in LM Studio. "
                 f"Loaded models: {', '.join(loaded) or '(none)'}"
             )
-        try:
-            self._run_chat_probe()
-        except Exception as exc:
-            raise RuntimeError(
-                f"LM Studio model {self.model!r} failed the chat probe: {exc}"
-            ) from exc
+        if self._probe_cache_key() not in _PROBED_MODELS:
+            try:
+                self._run_chat_probe()
+            except Exception as exc:
+                raise RuntimeError(
+                    f"LM Studio model {self.model!r} failed the chat probe: {exc}"
+                ) from exc
+            _PROBED_MODELS.add(self._probe_cache_key())
 
     def _run_chat_probe(self) -> None:
         """Lightweight chat ping; reasoning models may return empty on the first try."""
@@ -229,13 +247,6 @@ class LLMClient:
         finally:
             self.log_stream = prev_stream
         raise RuntimeError(last_error or "LLM health probe failed.")
-
-    def model_available(self) -> bool:
-        try:
-            self.require_configured_model()
-            return True
-        except RuntimeError:
-            return False
 
     def _chat(self, messages: list[dict[str, str]], temperature: float | None = None) -> ChatResult:
         temp = self.temperature if temperature is None else temperature
@@ -277,8 +288,6 @@ class LLMClient:
         reasoning = (choice.get("reasoning_content") or "").strip()
         if reasoning and reasoning not in raw:
             raw = f"<|channel>thought\n{reasoning}\n<channel|>{raw}"
-        if not raw and reasoning:
-            raw = reasoning
         _raise_if_degeneration(raw)
         thinking, answer = extract_thinking(raw)
         if not thinking and reasoning:
@@ -306,19 +315,27 @@ class LLMClient:
             print("─── end stream ───\n", file=sys.stderr, flush=True)
             return ChatResult(raw=raw, thinking=thinking, answer=answer)
 
+        reasoning_parts: list[str] = []
         for chunk in stream:
             try:
                 delta = chunk["choices"][0].get("delta") or {}
             except (KeyError, IndexError, TypeError):
                 continue
-            piece = delta.get("content") or delta.get("reasoning_content") or ""
+            content_piece = delta.get("content") or ""
+            reasoning_piece = delta.get("reasoning_content") or ""
+            piece = content_piece or reasoning_piece
             if not piece:
                 continue
-            parts.append(piece)
+            # Keep reasoning out of the answer buffer so JSON parsing never
+            # sees stray braces from the model's thinking.
+            if content_piece:
+                parts.append(content_piece)
+            else:
+                reasoning_parts.append(reasoning_piece)
             print(piece, end="", file=sys.stderr, flush=True)
             # Abort early so a runaway ordinal loop doesn't burn the full max_tokens.
-            if len(parts) % 32 == 0:
-                so_far = "".join(parts)
+            if (len(parts) + len(reasoning_parts)) % 32 == 0:
+                so_far = "".join(reasoning_parts) + "".join(parts)
                 if _ORDINAL_LOOP_RE.search(so_far):
                     print(
                         "\n─── abort: repetition loop detected ───\n",
@@ -331,8 +348,13 @@ class LLMClient:
                     )
         print("\n─── end stream ───\n", file=sys.stderr, flush=True)
         raw = "".join(parts).strip()
+        reasoning = "".join(reasoning_parts).strip()
+        if reasoning and reasoning not in raw:
+            raw = f"<|channel>thought\n{reasoning}\n<channel|>{raw}"
         _raise_if_degeneration(raw)
         thinking, answer = extract_thinking(raw)
+        if not thinking and reasoning:
+            thinking = reasoning
         return ChatResult(raw=raw, thinking=thinking, answer=answer)
 
     def complete_json(

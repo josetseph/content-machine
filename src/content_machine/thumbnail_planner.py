@@ -45,11 +45,11 @@ def plan_thumbnail(
 ) -> ThumbnailPlan:
     """LLM pass: thumbnail overlay text + image prompt from script."""
     out = thumbnail_plan_path(project_dir)
+    # Cache hit never touches the LLM — return before the unload in `finally`.
+    if out.exists() and not force:
+        print(f"Skipping plan-thumbnail (exists): {out}", flush=True)
+        return load_thumbnail_plan(project_dir)
     try:
-        if out.exists() and not force:
-            print(f"Skipping plan-thumbnail (exists): {out}", flush=True)
-            return load_thumbnail_plan(project_dir)
-
         if not title_path(project_dir).exists():
             raise FileNotFoundError(
                 f"Missing {title_path(project_dir)}. Run plan-title first so overlay text "
@@ -153,9 +153,7 @@ def _assemble_thumbnail(
     characters: dict[str, str] | None = None,
     *,
     style_prompt: str = "",
-    style_negative: str = "",
 ) -> ThumbnailPlan:
-    del style_negative  # turbo backends ignore CLIP negatives
     overlay = " ".join(str(raw.get("overlay_text", "")).split()).strip()
     hook_reason = " ".join(str(raw.get("hook_reason", "")).split()).strip()
     image_prompt = " ".join(str(raw.get("image_prompt", "")).split()).strip()
@@ -175,11 +173,14 @@ def _assemble_thumbnail(
         style_prompt=style_prompt,
         cast_count=_cast_count(raw, characters),
     )
-    seed = int(raw.get("seed", 0)) or _stable_seed(script, title, overlay)
+    try:
+        seed = int(raw.get("seed", 0))
+    except (TypeError, ValueError):
+        seed = 0  # non-numeric LLM seed (e.g. "auto") → deterministic fallback
+    seed = seed or _stable_seed(script, title, overlay)
     return ThumbnailPlan(
         overlay_text=overlay,
         image_prompt=image_prompt,
-        negative_prompt="",
         seed=seed,
         hook_reason=hook_reason,
     )
@@ -250,12 +251,7 @@ def _cast_count(raw: dict, characters: dict[str, str]) -> int | None:
             match = next((c for c in characters if c.lower() == name.lower()), name)
             if match not in names:
                 names.append(match)
-    if names:
-        return len(names)
-    if characters:
-        # Fallback: count Character A/B/C labels already in the prompt later; unknown → 2 max hint
-        return None
-    return None
+    return len(names) if names else None
 
 
 def _stable_seed(script: str, title: str, overlay: str) -> int:

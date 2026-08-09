@@ -1,14 +1,22 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
 
-from content_machine.config import repo_root
+from content_machine.config import find_repo_root
+
+_env_loaded = False
 
 
 def load_env_file() -> None:
     """Load repo-root `.env` into os.environ (does not override existing vars)."""
-    path = repo_root() / ".env"
+    global _env_loaded
+    if _env_loaded:
+        return
+    _env_loaded = True
+    root = find_repo_root()
+    if root is None:
+        return
+    path = root / ".env"
     if not path.exists():
         return
     for line in path.read_text().splitlines():

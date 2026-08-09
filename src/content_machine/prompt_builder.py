@@ -123,25 +123,6 @@ def build_scene_prompt(
     return prompt
 
 
-def _ensure_sentence(text: str) -> str:
-    text = " ".join(text.split()).strip()
-    if not text:
-        return ""
-    if text[-1] not in ".!?":
-        text += "."
-    return text
-
-
-def resolve_negative_prompt(
-    style: dict[str, Any],
-    *,
-    scene: Scene | None = None,
-) -> str:
-    """Deprecated for turbo backends — returns empty (ConditioningZeroOut at render)."""
-    del style, scene
-    return ""
-
-
 def _job_opts_from_style(
     style: dict[str, Any],
     *,

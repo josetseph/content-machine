@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 import re
@@ -45,11 +46,6 @@ DEFAULT_VAE_PATCH = {
     "save": ("151", "filename_prefix"),
 }
 
-# Back-compat aliases for older tests/imports.
-DEFAULT_WORKFLOW_PATCH = DEFAULT_DIFFUSION_PATCH
-DEFAULT_ZIMAGE_PATCH = DEFAULT_DIFFUSION_PATCH
-DEFAULT_DECODE_PATCH = DEFAULT_VAE_PATCH
-
 _CLIP_BRANCH_KEYS = ("prompt", "save_conditioning")
 _DIFFUSION_BRANCH_KEYS = (
     "load_conditioning",
@@ -63,6 +59,8 @@ _VAE_BRANCH_KEYS = ("load_latent", "decode", "save")
 _SHARED_DIFFUSION_IDS = frozenset({"2", "157", "167"})
 
 _BRANCH_ID_BASE = 10000
+# Per-size EmptyLatent clones live far above the branch id range.
+_LATENT_ID_BASE = 900000
 
 
 def clamp_comfy_seed(seed: int) -> int:
@@ -72,10 +70,16 @@ def clamp_comfy_seed(seed: int) -> int:
 
 
 def project_slug(project_dir: Path) -> str:
-    """Filesystem-safe slug from the project directory name."""
-    name = Path(project_dir).resolve().name
-    slug = re.sub(r"[^A-Za-z0-9_-]+", "_", name).strip("_")
-    return slug or "project"
+    """Filesystem-safe slug, unique per resolved path.
+
+    The hash suffix keeps two projects with the same leaf directory name
+    (e.g. clients/a/current and clients/b/current) from sharing ComfyUI
+    scratch space and harvesting each other's artifacts.
+    """
+    resolved = Path(project_dir).resolve()
+    slug = re.sub(r"[^A-Za-z0-9_-]+", "_", resolved.name).strip("_") or "project"
+    digest = hashlib.sha256(str(resolved).encode()).hexdigest()[:8]
+    return f"{slug}-{digest}"
 
 
 def project_comfy_root(project_dir: Path) -> Path:
@@ -343,27 +347,6 @@ class ComfyClient:
         )
         return found if _artifact_usable(found) else None
 
-    def find_output_image(self, prefix: str) -> Path | None:
-        """Legacy flat lookup (tests / older callers). Prefer find_comfy_scratch_image."""
-        matches = sorted(self.output_dir.glob(f"{prefix}_*.png"))
-        if not matches:
-            matches = sorted(self.output_dir.glob(f"{prefix}*.png"))
-        return matches[-1] if matches else None
-
-    def find_output_conditioning(self, filename: str) -> Path | None:
-        """Legacy flat lookup under Comfy output/conditionings/."""
-        found = _latest_in_dir(
-            self.output_dir / "conditionings", filename, "conditioning"
-        )
-        return found if _artifact_usable(found) else None
-
-    def find_output_latent(self, filename: str) -> Path | None:
-        """Legacy flat lookup under Comfy output/latents/."""
-        found = _latest_in_dir(self.output_dir / "latents", filename, "latent")
-        if found is None:
-            found = _latest_in_dir(self.output_dir, filename, "latent")
-        return found if _artifact_usable(found) else None
-
     def _harvest(self, src: Path, dest: Path) -> Path:
         """Copy ``src`` → ``dest`` atomically; refuse empty/truncated sources."""
         if not _artifact_usable(src):
@@ -503,12 +486,23 @@ class ComfyClient:
             if nid in template:
                 wf[nid] = copy.deepcopy(template[nid])
 
-        first = jobs[0]
-        if "167" in wf:
-            if first.width:
-                wf["167"]["inputs"]["width"] = int(first.width)
-            if first.height:
-                wf["167"]["inputs"]["height"] = int(first.height)
+        # One EmptyLatent node per distinct explicit size, so a mixed batch
+        # (e.g. 16:9 scenes + 1280x720 thumbnail) renders each job at its own
+        # size instead of silently inheriting jobs[0]'s latent.
+        latent_ids: dict[tuple[int, int], str] = {}
+
+        def _latent_node_for(job: ImageJob) -> str:
+            size = (int(job.width or 0), int(job.height or 0))
+            if "167" not in wf or size == (0, 0):
+                return "167"  # template default size
+            nid = latent_ids.get(size)
+            if nid is None:
+                nid = str(_LATENT_ID_BASE + len(latent_ids))
+                wf[nid] = copy.deepcopy(template["167"])
+                wf[nid]["inputs"]["width"] = size[0]
+                wf[nid]["inputs"]["height"] = size[1]
+                latent_ids[size] = nid
+            return nid
 
         for i, job in enumerate(jobs):
             ids = self._clone_branch_nodes(
@@ -544,7 +538,7 @@ class ComfyClient:
             samp["model"] = ["2", 0]
             samp["positive"] = [ids["load_conditioning"], 0]
             samp["negative"] = [ids["zero_out"], 0]
-            samp["latent_image"] = ["167", 0]
+            samp["latent_image"] = [_latent_node_for(job), 0]
 
             self._set_input(
                 wf,
@@ -607,49 +601,6 @@ class ComfyClient:
             wf[ids["save"]]["inputs"]["images"] = [ids["decode"], 0]
 
         return wf
-
-    # --- Back-compat aliases used by older tests / callers ---
-
-    def build_latent_workflow(
-        self,
-        jobs: list[ImageJob],
-        *,
-        template: dict[str, Any] | None = None,
-        project_slug: str = "project",
-    ) -> dict[str, Any]:
-        return self.build_clip_workflow(
-            jobs, template=template, project_slug=project_slug
-        )
-
-    def build_txt2img_workflow(
-        self,
-        jobs: list[ImageJob],
-        *,
-        template: dict[str, Any] | None = None,
-        project_slug: str = "project",
-    ) -> dict[str, Any]:
-        return self.build_clip_workflow(
-            jobs, template=template, project_slug=project_slug
-        )
-
-    def build_decode_workflow(
-        self,
-        jobs: list[ImageJob],
-        *,
-        latent_names: dict[str, str] | None = None,
-        template: dict[str, Any] | None = None,
-        project_slug: str = "project",
-    ) -> dict[str, Any]:
-        paths = dict(latent_names) if latent_names else None
-        return self.build_vae_workflow(
-            jobs,
-            latent_paths=paths,
-            template=template,
-            project_slug=project_slug,
-        )
-
-    def _patch(self, workflow: dict, job: ImageJob) -> dict[str, Any]:
-        return self.build_clip_workflow([job], template=workflow)
 
     def queue_prompt(
         self, workflow: dict[str, Any], *, client_id: str | None = None
@@ -807,6 +758,12 @@ class ComfyClient:
         last_print = 0.0
         last_signature = ""
         last_latest: str | None = None
+        history_errors = 0
+        # With a websocket attached, the tight loop only drains ws events;
+        # HTTP /history + /queue polls back off to every ~2.5s.
+        http_poll_interval = 2.5 if ws is not None else 1.5
+        last_http_poll = 0.0
+        queue_state: str = "unknown"
         try:
             with httpx.Client(timeout=30.0) as client:
                 while time.time() - start < timeout:
@@ -817,21 +774,37 @@ class ComfyClient:
                                 f"ComfyUI execution_error: {state['error']}"
                             )
 
-                    resp = client.get(f"{self.base_url}/history/{prompt_id}")
-                    resp.raise_for_status()
-                    history = resp.json()
-                    if prompt_id in history:
-                        status = history[prompt_id].get("status", {})
-                        if status.get("completed"):
+                    now = time.time()
+                    if now - last_http_poll >= http_poll_interval or not last_http_poll:
+                        last_http_poll = now
+                        try:
+                            resp = client.get(f"{self.base_url}/history/{prompt_id}")
+                            resp.raise_for_status()
+                            history = resp.json()
+                            history_errors = 0
+                        except (httpx.HTTPError, ValueError) as exc:
+                            # Transient hiccups are common while ComfyUI is
+                            # saturated; keep polling unless the server stays
+                            # unreachable.
+                            history_errors += 1
+                            if history_errors >= 20:
+                                raise RuntimeError(
+                                    f"ComfyUI /history unreachable after "
+                                    f"{history_errors} consecutive attempts: {exc}"
+                                ) from exc
+                            history = {}
+                        if prompt_id in history:
+                            status = history[prompt_id].get("status", {})
                             if status.get("status_str") == "error":
                                 raise RuntimeError(
                                     f"ComfyUI prompt failed: {history[prompt_id]}"
                                 )
-                            return
+                            if status.get("completed"):
+                                return
+                        queue_state = self._queue_state(prompt_id, client)
 
                     now = time.time()
                     elapsed = now - start
-                    queue_state = self._queue_state(prompt_id, client)
 
                     done = total = None
                     latest: str | None = None
@@ -1181,80 +1154,16 @@ class ComfyClient:
         force: bool = False,
         project_dir: Path | None = None,
     ) -> tuple[Path, float]:
-        """Render one still through CLIP → diffusion → VAE."""
-        project_dir = self._require_project_dir(project_dir)
-        slug = project_slug(project_dir)
-
-        if dest.exists() and not force:
-            log_image_job(
-                filename=job.filename,
-                prompt=job.prompt,
-                negative_prompt=job.negative_prompt,
-                seed=job.seed,
-                dest=str(dest),
-                skipped=True,
-                scene_id=job.scene_id,
-                beat_id=job.beat_id,
-            )
-            return dest, 0.0
-
-        if force:
-            self._clear_project_scratch(project_dir, job.filename)
-
-        need_clip = (
-            [job]
-            if force or self.find_project_conditioning(project_dir, job.filename) is None
-            else []
-        )
-        need_diffusion = (
-            [job]
-            if force or self.find_project_latent(project_dir, job.filename) is None
-            else []
-        )
-        need_vae = [job]
-
+        """Render one still through CLIP → diffusion → VAE (single-job batch)."""
         start = time.time()
-        try:
-            self._run_phases(
-                project_dir=project_dir,
-                need_clip=need_clip,
-                need_diffusion=need_diffusion,
-                need_vae=need_vae,
-            )
-            elapsed = time.time() - start
-
-            src = self.find_comfy_scratch_image(slug, job.filename)
-            if src is None:
-                raise FileNotFoundError(
-                    f"No output image for {job.filename!r} "
-                    f"under {self.output_dir / 'cm' / slug / 'images'}"
-                )
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dest)
-            log_image_job(
-                filename=job.filename,
-                prompt=job.prompt,
-                negative_prompt=job.negative_prompt,
-                seed=job.seed,
-                dest=str(dest),
-                source=str(src),
-                elapsed_sec=elapsed,
-                scene_id=job.scene_id,
-                beat_id=job.beat_id,
-            )
-            return dest, elapsed
-        except Exception as exc:
-            log_image_job(
-                filename=job.filename,
-                prompt=job.prompt,
-                negative_prompt=job.negative_prompt,
-                seed=job.seed,
-                dest=str(dest),
-                error=f"{type(exc).__name__}: {exc}",
-                scene_id=job.scene_id,
-                beat_id=job.beat_id,
-            )
-            raise
+        paths = self.generate_images_batch(
+            [job],
+            dest.parent,
+            force=force,
+            project_dir=project_dir,
+            dest_overrides={job.filename: dest},
+        )
+        return paths[0], time.time() - start
 
     def generate_images_batch(
         self,
@@ -1290,7 +1199,6 @@ class ComfyClient:
                 log_image_job(
                     filename=job.filename,
                     prompt=job.prompt,
-                    negative_prompt=job.negative_prompt,
                     seed=job.seed,
                     dest=str(dest),
                     skipped=True,
@@ -1358,7 +1266,6 @@ class ComfyClient:
                 log_image_job(
                     filename=job.filename,
                     prompt=job.prompt,
-                    negative_prompt=job.negative_prompt,
                     seed=job.seed,
                     dest=str(dest),
                     source=str(src),
@@ -1369,17 +1276,12 @@ class ComfyClient:
                 if benchmark is not None:
                     benchmark.append(
                         BenchmarkEntry(
-                            stage="image",
-                            item=job.filename,
-                            elapsed_sec=per,
-                            extra={
-                                "backend": self.backend,
-                                "scene_id": job.scene_id,
-                                "batch_size": len(pending),
-                                "clip": job in need_clip,
-                                "diffusion": job in need_diffusion,
-                                "project": slug,
-                            },
+                            scene_id=job.scene_id,
+                            image_sec=per,
+                            notes=(
+                                f"backend={self.backend} file={job.filename} "
+                                f"batch={len(pending)} project={slug}"
+                            ),
                         )
                     )
             print(
@@ -1391,7 +1293,6 @@ class ComfyClient:
                 log_image_job(
                     filename=job.filename,
                     prompt=job.prompt,
-                    negative_prompt=job.negative_prompt,
                     seed=job.seed,
                     dest=str(_dest_for(job)),
                     error=f"{type(exc).__name__}: {exc}",

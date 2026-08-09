@@ -132,6 +132,16 @@ def find_quote_spans(script: str) -> list[QuoteSpan]:
                 if closer == "'" and j + 1 < n and script[j + 1].isalnum():
                     j += 1
                     continue
+                # Curly apostrophe mid-word (Don’t) is not a closer either.
+                if (
+                    closer == "’"
+                    and j > 0
+                    and j + 1 < n
+                    and script[j - 1].isalnum()
+                    and script[j + 1].isalnum()
+                ):
+                    j += 1
+                    continue
                 end = j + len(closer)
                 break
             # New opening quote of same style → treat previous as unclosed to here.

@@ -12,7 +12,6 @@ import yaml
 from content_machine.config import load_config, resolve_path
 from content_machine.llm_client import LLMClient
 from content_machine.llm_instructions import SPEAKER_GENDER_RULES
-from content_machine.project_voice import voice_brief_path
 from content_machine.speaker_voices import speaker_ref_dir
 from content_machine.voice_client import (
     VOICE_REF_CONVERTED_NAME,
@@ -118,7 +117,6 @@ def infer_speaker_genders(
     speakers: list[str],
     *,
     script: str,
-    voice_brief: str = "",
 ) -> dict[str, str]:
     """LLM: map each speaker → male|female."""
     if not speakers:
@@ -133,7 +131,6 @@ def infer_speaker_genders(
         {
             "speakers": speakers,
             "script_excerpt": excerpt,
-            "voice_brief": voice_brief or None,
         },
         indent=2,
     )
@@ -216,16 +213,20 @@ def ensure_voice_sample_cast(
     force_reassign: bool = False,
     pool_dir: Path | None = None,
     genders: dict[str, str] | None = None,
-) -> bool:
+) -> None:
     """Assign unique gendered samples and materialize voice_ref files.
 
-    Returns False when the pool is missing/empty (caller keeps hybrid VoiceDesign).
+    Requires a non-empty ``voice samples/{male,female}/`` pool.
     """
     project_dir = Path(project_dir)
     pool = Path(pool_dir) if pool_dir is not None else voice_samples_dir()
     by_gender = list_samples_by_gender(pool)
     if not by_gender["male"] and not by_gender["female"]:
-        return False
+        raise RuntimeError(
+            f"Voice sample pool is empty or missing under {pool}. "
+            "Add clips to male/ and female/ plus script.txt "
+            "(see tts.voice_samples_dir in config/default.yaml)."
+        )
 
     transcript = read_pool_transcript(pool)
     existing = {} if force_reassign else load_cast(project_dir)
@@ -265,17 +266,11 @@ def ensure_voice_sample_cast(
     need = [sp for sp in speakers if sp not in cast]
     if need:
         if genders is None:
-            brief = ""
-            brief_path = voice_brief_path(project_dir)
-            if brief_path.is_file():
-                brief = brief_path.read_text(encoding="utf-8").strip()
             print(
                 f"Inferring voice gender for {len(need)} speaker(s) (LLM)…",
                 flush=True,
             )
-            gender_map = infer_speaker_genders(
-                need, script=script, voice_brief=brief
-            )
+            gender_map = infer_speaker_genders(need, script=script)
         else:
             injected_lower = {
                 str(k).strip().lower(): str(v).strip().lower()
@@ -313,9 +308,7 @@ def ensure_voice_sample_cast(
                 flush=True,
             )
 
-    # Drop speakers no longer in the cast list from the saved file? Keep only current.
     ordered_cast = {sp: cast[sp] for sp in speakers if sp in cast}
-    # Also retain unused prior speakers? Plan says keep entries for speakers still present.
     save_cast(project_dir, ordered_cast)
 
     for sp, entry in ordered_cast.items():
@@ -330,5 +323,3 @@ def ensure_voice_sample_cast(
             f"  Materialized {sp!r} ← {entry['sample']}",
             flush=True,
         )
-
-    return True

@@ -14,11 +14,6 @@ from content_machine.audio_utils import find_ffmpeg
 from content_machine.config import load_config, resolve_path
 from content_machine.memory import release_accelerator_memory
 
-# Short line used only when design→clone builds a reusable speaker prompt.
-_CLONE_REF_TEXT = (
-    "Hello. This is a clear sample of my speaking voice for narration."
-)
-
 VOICE_REF_STEM = "voice_ref"
 VOICE_REF_WAV_NAME = "voice_ref.wav"
 VOICE_REF_TXT_NAME = "voice_ref.txt"
@@ -56,7 +51,7 @@ class VoiceRef:
     original_path: Path
     ref_text: str | None
     x_vector_only: bool
-    source: str  # "user" | "designed"
+    source: str  # "user"
 
 
 def voice_ref_wav_path(ref_cache_dir: Path) -> Path:
@@ -328,17 +323,19 @@ def _unload_model(model: Any) -> None:
 
 
 class QwenTtsClient:
-    """Direct Qwen3-TTS VoiceDesign (optional Base clone) — no ComfyUI."""
+    """Direct Qwen3-TTS Base clone (no ComfyUI, no VoiceDesign)."""
 
     def __init__(self) -> None:
         self.cfg = _tts_cfg()
 
     def model_path(self) -> Path:
+        """Legacy VoiceDesign path from config (used only to locate sibling Base)."""
         raw = self.cfg.get("model_path")
         if not raw:
             raise RuntimeError(
                 "tts.model_path is not set in config/default.yaml "
-                "(path to Qwen3-TTS-12Hz-*-VoiceDesign)."
+                "(used to locate sibling Qwen3-TTS-12Hz-1.7B-Base, "
+                "or set tts.base_model_path explicitly)."
             )
         path = resolve_path(raw)
         if not path.exists():
@@ -348,11 +345,24 @@ class QwenTtsClient:
     def base_model_path(self) -> Path | None:
         raw = self.cfg.get("base_model_path")
         if not raw:
-            # Auto-detect sibling Base next to VoiceDesign.
-            sibling = self.model_path().parent / "Qwen3-TTS-12Hz-1.7B-Base"
+            # Auto-detect sibling Base next to the configured model_path folder.
+            try:
+                sibling = self.model_path().parent / "Qwen3-TTS-12Hz-1.7B-Base"
+            except (RuntimeError, FileNotFoundError):
+                return None
             return sibling if sibling.exists() else None
         path = resolve_path(raw)
         return path if path.exists() else None
+
+    def require_base_model_path(self) -> Path:
+        base = self.base_model_path()
+        if base is None:
+            raise RuntimeError(
+                "Qwen3-TTS Base clone weights not found. "
+                "Install Qwen3-TTS-12Hz-1.7B-Base next to tts.model_path "
+                "or set tts.base_model_path in config/default.yaml."
+            )
+        return base
 
     def _load(self, model_dir: Path):
         import os
@@ -413,72 +423,9 @@ class QwenTtsClient:
 
     def health_check(self) -> bool:
         try:
-            return self.model_path().exists()
+            return self.require_base_model_path().exists()
         except Exception:
             return False
-
-    def generate_voice(
-        self,
-        *,
-        text: str,
-        instruct: str,
-        language: str = "English",
-        seed: int | None = None,
-        dest: Path,
-        force: bool = False,
-        ref_cache_dir: Path | None = None,
-    ) -> tuple[Path, float]:
-        if dest.exists() and not force:
-            return dest, 0.0
-
-        if not text.strip():
-            raise RuntimeError("Voice generation requires non-empty script text.")
-
-        existing_ref = resolve_voice_ref(ref_cache_dir)
-        if not instruct.strip() and existing_ref is None:
-            raise RuntimeError(
-                "Voice generation requires a non-empty instruct "
-                "(or provide voices/voice_ref.<audio> to clone a sample)."
-            )
-
-        max_chars = int(self.cfg.get("chunk_chars") or 420)
-        chunks = split_script_chunks(text, max_chars=max_chars)
-        if not chunks:
-            raise RuntimeError("Voice generation produced no text chunks.")
-
-        start = time.time()
-        base = self.base_model_path()
-        use_clone = bool(self.cfg.get("use_clone", True)) and base is not None
-
-        # Never delete voices/voice_ref.* on --force — that would wipe a user sample.
-        # To redesign a synthetic ref, delete voices/voice_ref.wav yourself.
-
-        if existing_ref is not None and not use_clone:
-            raise RuntimeError(
-                f"Found {existing_ref.original_path} but voice cloning is unavailable. "
-                "Install Qwen3-TTS-12Hz-1.7B-Base next to VoiceDesign "
-                "(or set tts.base_model_path) and keep tts.use_clone: true."
-            )
-
-        if use_clone:
-            wav, sr = self._generate_design_then_clone(
-                chunks=chunks,
-                instruct=instruct,
-                language=language,
-                seed=seed,
-                ref_cache_dir=ref_cache_dir,
-                existing_ref=existing_ref,
-            )
-        else:
-            wav, sr = self._generate_voice_design_only(
-                chunks=chunks,
-                instruct=instruct,
-                language=language,
-                seed=seed,
-            )
-
-        path = _write_audio(wav, sr, dest)
-        return path, time.time() - start
 
     def generate_voice_turns(
         self,
@@ -489,7 +436,7 @@ class QwenTtsClient:
     ) -> tuple[Path, float]:
         """Synthesize ordered speaker turns and concat into one audio file.
 
-        Each turn dict needs: ``text``, ``ref_cache_dir``, ``instruct``, ``language``,
+        Each turn dict needs: ``text``, ``ref_cache_dir``, ``language``,
         optional ``seed``, optional ``speaker`` (for logs).
         """
         if dest.exists() and not force:
@@ -497,12 +444,10 @@ class QwenTtsClient:
         if not turns:
             raise RuntimeError("Voice generation requires at least one turn.")
 
-        base = self.base_model_path()
-        use_clone = bool(self.cfg.get("use_clone", True)) and base is not None
-        if not use_clone:
+        base = self.require_base_model_path()
+        if not bool(self.cfg.get("use_clone", True)):
             raise RuntimeError(
-                "Multi-voice turns require Base clone weights "
-                "(install Qwen3-TTS-12Hz-1.7B-Base and keep tts.use_clone: true)."
+                "Multi-voice turns require tts.use_clone: true and Base clone weights."
             )
 
         max_chars = int(self.cfg.get("chunk_chars") or 420)
@@ -517,7 +462,6 @@ class QwenTtsClient:
             prepared.append({**turn, "chunks": chunks})
 
         start = time.time()
-        # Ensure every speaker has a clone ref (design once per unique ref dir).
         refs_by_dir: dict[str, VoiceRef] = {}
         for turn in prepared:
             ref_dir = Path(turn["ref_cache_dir"])
@@ -526,21 +470,10 @@ class QwenTtsClient:
                 continue
             existing = resolve_voice_ref(ref_dir)
             if existing is None:
-                instruct = str(turn.get("instruct") or "").strip()
-                if not instruct:
-                    raise RuntimeError(
-                        f"Speaker {turn.get('speaker')!r}: no voice_ref under {ref_dir} "
-                        "and empty instruct — cannot design a voice."
-                    )
-                self._ensure_designed_ref(
-                    instruct=instruct,
-                    language=str(turn.get("language") or "English"),
-                    seed=turn.get("seed"),
-                    ref_cache_dir=ref_dir,
+                raise RuntimeError(
+                    f"Speaker {turn.get('speaker')!r}: no voice_ref under {ref_dir}. "
+                    "Cast samples from voice samples/ first (generate-voice)."
                 )
-                existing = resolve_voice_ref(ref_dir)
-                if existing is None:
-                    raise RuntimeError(f"Failed to design voice_ref under {ref_dir}")
             refs_by_dir[key] = existing
 
         clone = self._load(base)
@@ -590,173 +523,6 @@ class QwenTtsClient:
             wav = _concat_wavs(all_wavs, int(sr))
             path = _write_audio(wav, int(sr), dest)
             return path, time.time() - start
-        finally:
-            if self.cfg.get("unload_after_use", True):
-                _unload_model(clone)
-
-    def _ensure_designed_ref(
-        self,
-        *,
-        instruct: str,
-        language: str,
-        seed: int | None,
-        ref_cache_dir: Path,
-    ) -> None:
-        """VoiceDesign a short sample into ``ref_cache_dir/voice_ref.wav`` (+ txt)."""
-        import soundfile as sf
-
-        ref_cache_dir = Path(ref_cache_dir)
-        ref_cache_dir.mkdir(parents=True, exist_ok=True)
-        ref_wav_path = voice_ref_wav_path(ref_cache_dir)
-        ref_txt_path = voice_ref_txt_path(ref_cache_dir)
-        print(f"Designing {ref_wav_path} from instruct…", flush=True)
-        design = self._load(self.model_path())
-        try:
-            _set_seed(seed)
-            ref_wavs, ref_sr = design.generate_voice_design(
-                text=_CLONE_REF_TEXT,
-                language=language,
-                instruct=instruct,
-                **self._gen_kwargs(),
-            )
-            sf.write(str(ref_wav_path), ref_wavs[0], ref_sr)
-            if not ref_txt_path.exists():
-                ref_txt_path.write_text(_CLONE_REF_TEXT + "\n", encoding="utf-8")
-        finally:
-            if self.cfg.get("unload_after_use", True):
-                _unload_model(design)
-
-    def _generate_voice_design_only(
-        self,
-        *,
-        chunks: list[str],
-        instruct: str,
-        language: str,
-        seed: int | None,
-    ) -> tuple[np.ndarray, int]:
-        model = self._load(self.model_path())
-        try:
-            _set_seed(seed)
-            gen = self._gen_kwargs()
-            # Batch when small; otherwise one-by-one to bound VRAM.
-            batch_size = int(self.cfg.get("batch_size") or 4)
-            wavs: list[np.ndarray] = []
-            sr = 24000
-            for i in range(0, len(chunks), batch_size):
-                batch = chunks[i : i + batch_size]
-                n = len(batch)
-                out, sr = model.generate_voice_design(
-                    text=batch if n > 1 else batch[0],
-                    language=[language] * n if n > 1 else language,
-                    instruct=[instruct] * n if n > 1 else instruct,
-                    **gen,
-                )
-                wavs.extend(out)
-            return _concat_wavs(wavs, sr), int(sr)
-        finally:
-            if self.cfg.get("unload_after_use", True):
-                _unload_model(model)
-
-    def _generate_design_then_clone(
-        self,
-        *,
-        chunks: list[str],
-        instruct: str,
-        language: str,
-        seed: int | None,
-        ref_cache_dir: Path | None,
-        existing_ref: VoiceRef | None = None,
-    ) -> tuple[np.ndarray, int]:
-        import soundfile as sf
-
-        base_path = self.base_model_path()
-        assert base_path is not None
-
-        if existing_ref is not None:
-            ref = existing_ref
-            label = ref.original_path.name
-            if ref.original_path.resolve() != ref.wav_path.resolve():
-                label = f"{ref.original_path.name}→{ref.wav_path.name}"
-            if ref.x_vector_only:
-                print(
-                    f"Cloning from {label} (x-vector only — "
-                    f"add {VOICE_REF_TXT_NAME} with the spoken transcript for better quality)...",
-                    flush=True,
-                )
-            else:
-                print(
-                    f"Cloning from {label} + {VOICE_REF_TXT_NAME}...",
-                    flush=True,
-                )
-            ref_audio: Any = str(ref.wav_path)
-            ref_text = ref.ref_text
-            x_vector_only = ref.x_vector_only
-        else:
-            if not instruct.strip():
-                raise RuntimeError(
-                    "No voices/voice_ref.<audio> and empty instruct — "
-                    "cannot design a narrator voice."
-                )
-            if ref_cache_dir is not None:
-                ref_cache_dir.mkdir(parents=True, exist_ok=True)
-                ref_wav_path = voice_ref_wav_path(ref_cache_dir)
-                ref_txt_path = voice_ref_txt_path(ref_cache_dir)
-            else:
-                ref_wav_path = None
-                ref_txt_path = None
-
-            print(
-                "Designing voice_ref.wav from instruct, then cloning narration...",
-                flush=True,
-            )
-            design = self._load(self.model_path())
-            try:
-                _set_seed(seed)
-                ref_wavs, ref_sr = design.generate_voice_design(
-                    text=_CLONE_REF_TEXT,
-                    language=language,
-                    instruct=instruct,
-                    **self._gen_kwargs(),
-                )
-                if ref_wav_path is not None:
-                    sf.write(str(ref_wav_path), ref_wavs[0], ref_sr)
-                    ref_audio = str(ref_wav_path)
-                    # Keep transcript beside the designed sample for later reuse.
-                    if ref_txt_path is not None and not ref_txt_path.exists():
-                        ref_txt_path.write_text(_CLONE_REF_TEXT + "\n", encoding="utf-8")
-                else:
-                    ref_audio = (np.asarray(ref_wavs[0], dtype=np.float32), int(ref_sr))
-                ref_text = _CLONE_REF_TEXT
-                x_vector_only = False
-            finally:
-                if self.cfg.get("unload_after_use", True):
-                    _unload_model(design)
-
-        clone = self._load(base_path)
-        try:
-            _set_seed(seed)
-            prompt_kwargs: dict[str, Any] = {
-                "ref_audio": ref_audio,
-                "x_vector_only_mode": x_vector_only,
-            }
-            if not x_vector_only:
-                prompt_kwargs["ref_text"] = ref_text
-            prompt = clone.create_voice_clone_prompt(**prompt_kwargs)
-            gen = self._gen_kwargs()
-            batch_size = int(self.cfg.get("batch_size") or 4)
-            wavs: list[np.ndarray] = []
-            sr = 24000
-            for i in range(0, len(chunks), batch_size):
-                batch = chunks[i : i + batch_size]
-                n = len(batch)
-                out, sr = clone.generate_voice_clone(
-                    text=batch if n > 1 else batch[0],
-                    language=[language] * n if n > 1 else language,
-                    voice_clone_prompt=prompt,
-                    **gen,
-                )
-                wavs.extend(out)
-            return _concat_wavs(wavs, sr), int(sr)
         finally:
             if self.cfg.get("unload_after_use", True):
                 _unload_model(clone)

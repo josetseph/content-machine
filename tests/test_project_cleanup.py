@@ -7,12 +7,13 @@ def test_cleanup_project_keeps_sources_removes_artifacts(tmp_path: Path) -> None
     (tmp_path / "script.txt").write_text("once upon a time")
     (tmp_path / "style.yaml").write_text("name: x\n")
     (tmp_path / "style_brief.txt").write_text("anime")
-    (tmp_path / "voice.yaml").write_text("instruct: warm\n")
-    (tmp_path / "voice_brief.txt").write_text("warm narrator")
     voices = tmp_path / "voices"
     voices.mkdir()
     (voices / "voice_ref.wav").write_bytes(b"wav")
+    (voices / "cast.yaml").write_text("Narrator:\n  gender: male\n  sample: male/a.mp3\n")
 
+    (tmp_path / "voice.yaml").write_text("instruct: warm\n")
+    (tmp_path / "voice_brief.txt").write_text("warm narrator")
     (tmp_path / "audio.mp3").write_bytes(b"audio")
     (tmp_path / "output.mp4").write_bytes(b"video")
     (tmp_path / "aligned_timing.json").write_text("{}")
@@ -43,10 +44,13 @@ def test_cleanup_project_keeps_sources_removes_artifacts(tmp_path: Path) -> None
         "clips",
         "image_manifests",
         ".DS_Store",
+        "voice.yaml",
+        "voice_brief.txt",
     }
     remaining = {p.name for p in tmp_path.iterdir()}
     assert remaining == KEEP_FILES | KEEP_DIRS
     assert (voices / "voice_ref.wav").exists()
+    assert (voices / "cast.yaml").exists()
 
 
 def test_cleanup_project_is_idempotent(tmp_path: Path) -> None:

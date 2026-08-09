@@ -65,14 +65,13 @@ def test_ensure_cast_assigns_unique_same_gender(tmp_path: Path, monkeypatch):
         _choice,
     )
 
-    ok = ensure_voice_sample_cast(
+    ensure_voice_sample_cast(
         project,
         ["Narrator", "Mia"],
         script,
         pool_dir=pool,
         genders={"Narrator": "male", "Mia": "female"},
     )
-    assert ok is True
 
     cast = load_cast(project)
     assert cast["Narrator"]["gender"] == "male"
@@ -187,18 +186,16 @@ def test_gender_bucket_exhausted_errors(tmp_path: Path, monkeypatch):
         )
 
 
-def test_empty_pool_returns_false(tmp_path: Path):
+def test_empty_pool_raises(tmp_path: Path):
     pool = tmp_path / "empty_pool"
     pool.mkdir()
     (pool / "script.txt").write_text("hi\n", encoding="utf-8")
     project = tmp_path / "proj"
     project.mkdir()
-    assert (
+    with pytest.raises(RuntimeError, match="empty or missing"):
         ensure_voice_sample_cast(
             project, ["Narrator"], "script", pool_dir=pool, genders={}
         )
-        is False
-    )
     assert not cast_path(project).exists()
 
 

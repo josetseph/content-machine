@@ -27,7 +27,6 @@ from content_machine.pipeline import (
 from content_machine.project_log import log_artifact, project_logging
 from content_machine.project_cleanup import cleanup_project
 from content_machine.style_planner import plan_style_from_brief
-from content_machine.voice_planner import plan_voice_from_brief
 from content_machine.thumbnail_generator import generate_thumbnail
 from content_machine.thumbnail_planner import plan_thumbnail
 from content_machine.title_planner import plan_title
@@ -121,14 +120,13 @@ def fetch_wattpad_cmd(project_dir: Path, url: str, output_name: str) -> None:
 
 @main.command("initialize-project")
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
-@click.option("--force", is_flag=True, help="Redo plan-style and plan-voice even if outputs exist")
+@click.option("--force", is_flag=True, help="Redo plan-style even if style.yaml exists")
 @_with_project_log("initialize-project")
 def initialize_project_cmd(project_dir: Path, force: bool) -> None:
-    """Load the LLM once: plan-style + plan-voice (skips existing outputs)."""
+    """Load the LLM once: plan-style (skips existing outputs)."""
     initialize_project(project_dir, force=force)
     log_artifact(project_dir / "style.yaml")
-    log_artifact(project_dir / "voice.yaml")
-    click.echo(f"Initialized style + voice for {project_dir}")
+    click.echo(f"Initialized style for {project_dir}")
 
 
 @main.command("prepare-project")
@@ -191,33 +189,12 @@ def plan_style_cmd(
     )
 
 
-@main.command("plan-voice")
-@click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
-@click.option(
-    "--brief",
-    default=None,
-    help="Inline voice brief (default: read projects/.../voice_brief.txt)",
-)
-@click.option("--force", is_flag=True, help="Regenerate voice.yaml from the brief")
-@_with_project_log("plan-voice")
-def plan_voice_cmd(
-    project_dir: Path,
-    brief: str | None,
-    force: bool,
-) -> None:
-    """Expand voice_brief.txt into voice.yaml (Qwen3-TTS instruct) via LLM."""
-    voice = plan_voice_from_brief(project_dir, brief=brief, force=force)
-    log_artifact(project_dir / "voice.yaml", note=f"voice name={voice.get('name')}")
-    click.echo(f"Wrote {project_dir / 'voice.yaml'} (name={voice.get('name')})")
-    click.echo(f"Instruct: {voice.get('instruct')}")
-
-
 @main.command("plan-dialogue")
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
 @click.option("--force", is_flag=True, help="Regenerate dialogue_script.json from script")
 @_with_project_log("plan-dialogue")
 def plan_dialogue_cmd(project_dir: Path, force: bool) -> None:
-    """Segment script into Narrator + quoted-dialogue turns for multi-voice TTS."""
+    """Segment script into Narrator + quoted turns (ModernBookNLP first, LLM fills gaps)."""
     from content_machine.dialogue_planner import plan_dialogue
 
     plan = plan_dialogue(project_dir, force=force)
@@ -238,20 +215,18 @@ def plan_dialogue_cmd(project_dir: Path, force: bool) -> None:
 @main.command("generate-voice")
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
 @click.option("--force", is_flag=True, help="Regenerate audio.mp3 even if audio already exists")
-@click.option("--seed", type=int, default=None, help="Override voice seed from voice.yaml")
+@click.option("--seed", type=int, default=None, help="Override Narrator clone RNG seed")
 @_with_project_log("generate-voice")
 def generate_voice_cmd(
     project_dir: Path,
     force: bool,
     seed: int | None,
 ) -> None:
-    """Synthesize narration from script.txt via Qwen3-TTS.
+    """Synthesize narration from script.txt via Qwen3-TTS clone.
 
-    Auto-plans dialogue_script.json when missing, then synthesizes per speaker
-    turn (Narrator + quoted dialogue). Prefers gendered clips from
-    voice samples/{male,female}/ (unique cast → voices/cast.yaml + voice_ref.*);
-    otherwise uses per-speaker voice_ref.* or VoiceDesign. --force regenerates
-    audio.mp3 and keeps cast/voice_ref intact.
+    Auto-plans dialogue_script.json when missing, casts unique gendered clips
+    from voice samples/{male,female}/ into voices/, then clones per speaker.
+    --force regenerates audio.mp3 and keeps cast/voice_ref intact.
     """
     path = generate_voice_for_project(project_dir, force=force, seed=seed)
     log_artifact(path)
@@ -534,7 +509,7 @@ def cleanup_project_cmd(project_dir: Path) -> None:
         click.echo("Nothing to clean.")
         return
     click.echo(f"Removed: {', '.join(removed)}")
-    click.echo("Kept: script.txt, style.yaml, style_brief.txt, voice.yaml, voice_brief.txt, voices/")
+    click.echo("Kept: script.txt, style.yaml, style_brief.txt, voices/")
 
 
 @main.command()
@@ -562,7 +537,7 @@ def run(
     max_scenes: int | None,
     force: bool,
 ) -> None:
-    """Run full pipeline."""
+    """Run full pipeline (style → characters → voice → align → prepare → images → assemble)."""
     out = run_pipeline(
         project_dir,
         motion_mode=default_motion_mode(),

@@ -13,13 +13,11 @@ from content_machine.pipeline import (
 def test_initialize_project_keeps_llm_loaded_then_unloads(tmp_path: Path) -> None:
     with (
         patch("content_machine.pipeline.ensure_project_style") as style,
-        patch("content_machine.pipeline.ensure_project_voice") as voice,
         patch("content_machine.pipeline.unload_llm_models") as unload,
     ):
         initialize_project(tmp_path, force=True)
 
     style.assert_called_once_with(tmp_path, force=True, unload_after=False)
-    voice.assert_called_once_with(tmp_path, force=True, unload_after=False)
     unload.assert_called_once_with()
 
 
@@ -29,7 +27,6 @@ def test_initialize_project_unloads_even_if_style_fails(tmp_path: Path) -> None:
             "content_machine.pipeline.ensure_project_style",
             side_effect=RuntimeError("boom"),
         ),
-        patch("content_machine.pipeline.ensure_project_voice") as voice,
         patch("content_machine.pipeline.unload_llm_models") as unload,
     ):
         try:
@@ -37,7 +34,6 @@ def test_initialize_project_unloads_even_if_style_fails(tmp_path: Path) -> None:
         except RuntimeError:
             pass
 
-    voice.assert_not_called()
     unload.assert_called_once_with()
 
 
@@ -110,30 +106,51 @@ def test_generate_all_images_batches_scenes_and_thumbnail(tmp_path: Path) -> Non
 
 def test_run_pipeline_uses_batched_helpers(tmp_path: Path) -> None:
     video = tmp_path / "output.mp4"
+    order: list[str] = []
+
+    def track(name: str):
+        def _fn(*_args, **_kwargs):
+            order.append(name)
+            if name == "assemble":
+                return video
+            if name == "images":
+                return [], tmp_path / "thumbnail.png"
+            return None
+
+        return _fn
+
     with (
         patch("content_machine.pipeline.resolve_image_backend", return_value="zimage"),
         patch("content_machine.pipeline.default_motion_mode", return_value="scene"),
-        patch("content_machine.pipeline.initialize_project") as init,
-        patch("content_machine.pipeline.generate_voice_for_project") as voice,
-        patch("content_machine.pipeline.align_project") as align,
-        patch("content_machine.pipeline.prepare_project") as prepare,
+        patch("content_machine.pipeline.initialize_project", side_effect=track("init")),
+        patch(
+            "content_machine.pipeline.plan_characters_from_script",
+            side_effect=track("chars"),
+        ),
+        patch(
+            "content_machine.pipeline.generate_voice_for_project",
+            side_effect=track("voice"),
+        ),
+        patch("content_machine.pipeline.align_project", side_effect=track("align")),
+        patch("content_machine.pipeline.prepare_project", side_effect=track("prepare")),
         patch(
             "content_machine.pipeline.generate_all_images",
-            return_value=([], tmp_path / "thumbnail.png"),
-        ) as all_images,
-        patch("content_machine.pipeline.assemble_video", return_value=video) as assemble,
+            side_effect=track("images"),
+        ),
+        patch("content_machine.pipeline.assemble_video", side_effect=track("assemble")),
     ):
         out = run_pipeline(tmp_path, force=True, max_scenes=3)
 
     assert out == video
-    init.assert_called_once_with(tmp_path, force=True)
-    voice.assert_called_once_with(tmp_path, force=True)
-    align.assert_called_once_with(tmp_path, force=True)
-    prepare.assert_called_once_with(tmp_path, force=True, max_scenes=3)
-    all_images.assert_called_once_with(tmp_path, force=True, motion_mode="scene")
-    assemble.assert_called_once_with(
-        tmp_path, motion_mode="scene", output_name="output.mp4"
-    )
+    assert order == [
+        "init",
+        "chars",
+        "voice",
+        "align",
+        "prepare",
+        "images",
+        "assemble",
+    ]
 
 
 def test_cli_registers_batched_commands() -> None:
@@ -149,3 +166,4 @@ def test_cli_registers_batched_commands() -> None:
         "generate-images",
         "run",
     } <= names
+    assert "plan-voice" not in names

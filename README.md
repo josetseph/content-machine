@@ -1,6 +1,6 @@
 # content-machine
 
-End-to-end YouTube video pipeline: script + voice brief → TTS narration → cue-timed scenes → ComfyUI stills → MP4 + title / description / thumbnail.
+End-to-end YouTube video pipeline: script → gendered voice-sample TTS → cue-timed scenes → ComfyUI stills → MP4 + title / description / thumbnail.
 
 ## Setup
 
@@ -9,19 +9,23 @@ cd content-machine
 python -m venv .venv
 source .venv/bin/activate
 pip install -e '.[tts]'
+# optional: pip install -e '.[booknlp]'   # ModernBookNLP joint quote attribution
 # optional: pip install -e '.[youtube]'   # for content-machine upload
+# after booknlp: python -m spacy download en_core_web_sm
+# if classic PyPI booknlp was installed earlier: pip uninstall -y booknlp
 ```
 
 Requires:
 
 - ComfyUI at `http://127.0.0.1:8188` with three-phase workflows per stills backend (`*_clip.json`, `*_diffusion.json`, `*_vae.json`)
 - Install [ComfyUI-ModelPhaseSync](https://github.com/josetseph/ComfyUI-ModelPhaseSync) for `SaveConditioning` / `LoadConditioning` / `LoadLatentUpload`
-- Qwen3-TTS VoiceDesign on disk (`tts.model_path` in `config/default.yaml`)
-  - Optional sibling `Qwen3-TTS-12Hz-1.7B-Base` enables design→clone for more stable long narration
+- Qwen3-TTS **Base** clone weights on disk (`tts.base_model_path`, or sibling `Qwen3-TTS-12Hz-1.7B-Base` next to `tts.model_path`)
+- Shared voice sample pool at `voice samples/{male,female}/` + `script.txt` (see `tts.voice_samples_dir`)
 - Local GGUF LLM via **llama-cpp-python** (default: shared LiveOS `gemma-4-12B-it-Q4_K_M.gguf`)
   - On Apple Silicon: `CMAKE_ARGS="-DGGML_METAL=on" pip install llama-cpp-python`
   - Optional: `llm.provider: lmstudio` in `config/default.yaml`
 - Whisper (faster-whisper); CT2 model on NAS (`config/default.yaml` → `whisper.model_path`)
+- ModernBookNLP weights on NAS when enabled (`dialogue.booknlp_model_path`, default `/Volumes/NAS/Projects/models/booknlp`; HF cache at `dialogue.hf_home`)
 - `ffmpeg` on PATH (encodes TTS wav → `audio.mp3`)
 
 
@@ -74,7 +78,8 @@ mkdir -p "$PROJECT"
 # Required inputs:
 #   $PROJECT/script.txt         — narration text
 #   $PROJECT/style_brief.txt    — short art direction (1–3 sentences)
-#   $PROJECT/voice_brief.txt    — short voice direction (1–3 sentences)
+# Plus repo-level voice pool (always required):
+#   voice samples/script.txt + voice samples/male/*.mp3 + voice samples/female/*.mp3
 # Optional: drop a recorded audio.* instead of running generate-voice
 ```
 
@@ -95,10 +100,11 @@ Most stages skip if their output already exists. Pass `--force` on a batch (or a
 Set `PROJECT=projects/sample` (or your folder) once, then run in order:
 
 ```bash
-content-machine initialize-project "$PROJECT"   # LLM once: plan-style + plan-voice
-content-machine generate-voice "$PROJECT"       # Qwen3-TTS (separate model)
+content-machine initialize-project "$PROJECT"   # LLM once: plan-style
+content-machine plan-characters "$PROJECT"      # cast list before voice (also runs in `run`)
+content-machine generate-voice "$PROJECT"       # plan-dialogue + pool cast + Qwen3-TTS clone
 content-machine align "$PROJECT"                # Whisper (separate model)
-content-machine prepare-project "$PROJECT"      # LLM once: characters + scenes + title + description + thumbnail plan
+content-machine prepare-project "$PROJECT"      # LLM: characters (skip-if-exists) + scenes + title + description + thumbnail
 # Optional: edit characters/*.yaml / style.yaml, then:
 #   content-machine prepare-project "$PROJECT" --force   # or plan-scenes --force alone
 content-machine generate-all-images "$PROJECT"  # ComfyUI: scene stills, then thumbnail
@@ -108,7 +114,7 @@ content-machine upload "$PROJECT"               # YouTube PUBLIC
 content-machine cleanup-project "$PROJECT"      # clear artifacts when done
 ```
 
-Optional: pull narration from a Wattpad **chapter** link before `generate-voice`:
+Optional: pull narration from a Wattpad **chapter** link before `plan-characters` / `generate-voice`:
 
 ```bash
 content-machine fetch-wattpad "$PROJECT" 'https://www.wattpad.com/632967598-…'
@@ -118,13 +124,13 @@ content-machine fetch-wattpad "$PROJECT" 'https://www.wattpad.com/632967598-…'
 
 | Batch                 | Stages (same skip/`--force` rules as individuals)                                    |
 | --------------------- | ------------------------------------------------------------------------------------ |
-| `initialize-project`  | `plan-style`, `plan-voice`                                                           |
-| *(separate)*          | `generate-voice` (auto `plan-dialogue` + multi-voice TTS), then `align`             |
-| `prepare-project`     | `plan-characters`, `plan-scenes`, `plan-title`, `plan-description`, `plan-thumbnail` |
+| `initialize-project`  | `plan-style`                                                                         |
+| *(separate)*          | `plan-characters`, then `generate-voice` (auto `plan-dialogue` + pool cast + multi-voice clone), then `align` |
+| `prepare-project`     | `plan-characters` (skip-if-exists), `plan-scenes`, `plan-title`, `plan-description`, `plan-thumbnail` |
 | `generate-all-images` | scene stills + thumbnail (CLIP → diffusion → VAE; resume via disk artifacts)         |
 | `assemble`            | rebuild video from current manifests/images                                          |
 | `upload`              | public YouTube upload (video + title/description/thumbnail)                          |
-| `cleanup-project`     | remove generated files; keep script / style / voice / voices                         |
+| `cleanup-project`     | remove generated files; keep script / style / voices                                 |
 
 
 Batched LLM commands keep the model loaded for the whole group and unload once at the end. Re-running a batch after a crash skips finished outputs unless you pass `--force`.
@@ -169,13 +175,9 @@ content-machine plan-style "$PROJECT"
 
 Edit `style.yaml` by hand after this if you want to lock the look before characters/scenes.
 
-### Voice — `plan-voice` + `plan-dialogue` + `generate-voice`
+### Voice — `plan-dialogue` + `generate-voice`
 
-Three ways to get voices. **Preferred when you have a sample library:** gendered pool casting (A). Otherwise clone a per-project sample (B) or VoiceDesign from a brief (C).
-
-**A. Shared gendered sample pool (recommended)**
-
-Drop ElevenLabs (or other) clips under the repo:
+Voices come from the shared gendered sample pool (required):
 
 ```
 voice samples/
@@ -184,66 +186,49 @@ voice samples/
   female/*.mp3
 ```
 
+Prefer `plan-characters` **before** `generate-voice` so dialogue naming has a known cast.
+(`content-machine run` does this automatically; `prepare-project` still plans characters and skips if they already exist.)
+
 On `generate-voice`, the pipeline:
 
-1. Plans dialogue turns (Narrator + quoted speakers)
-2. LLM-assigns each speaker `male`/`female`
-3. Picks a **random unused** clip from that gender folder (no reuse in the same project)
-4. Writes `voices/cast.yaml` and materializes `voices/.../voice_ref.*` + `voice_ref.txt`
-5. Clones narration from those refs
+1. Plans dialogue turns from **exact quote slices** in the script (structure = code)
+2. **ModernBookNLP** (`big` + joint `modern_qa`) attributes speakers; compact LLM fills any remaining gaps
+3. LLM-assigns each unique speaker `male`/`female`
+4. Picks a **random unused** clip from that gender folder (no reuse in the same project)
+5. Writes `voices/cast.yaml` and materializes `voices/.../voice_ref.*` + `voice_ref.txt`
+6. Clones narration with Qwen3-TTS Base
+
+Quoted scripts never silently fall back to a single Narrator voice — if quotes exist and
+speaker naming fails after retries, planning raises.
+
+**ModernBookNLP install** (optional extra; required when `dialogue.booknlp_enabled: true`):
+
+```bash
+pip uninstall -y booknlp   # remove classic PyPI package if present
+pip install -e '.[booknlp]'
+# fallback if the hatch git URL fails:
+# pip install 'git+https://github.com/gasmichel/ModernBookNLP_QA.git#subdirectory=ModernBookNLP'
+python -m spacy download en_core_web_sm
+```
+
+First `plan-dialogue` downloads:
+- Berkeley entity/coref checkpoints → `dialogue.booknlp_model_path` (default `/Volumes/NAS/Projects/models/booknlp`)
+- `ModernBERT_T2000.safetensors` from HF → same NAS booknlp folder (we patch upstream `~/booknlp_models`)
+- `answerdotai/ModernBERT-large` → `dialogue.hf_home` (default `/Volumes/NAS/Projects/models/huggingface`)
+
+On Apple Silicon, attribution runs on **CPU** (upstream has no MPS path). Per-project debug artifacts land in `$PROJECT/booknlp/`.
 
 ```bash
 content-machine generate-voice "$PROJECT"
 # redo audio only (keeps cast): content-machine generate-voice "$PROJECT" --force
 # re-roll voices: delete voices/cast.yaml and voices/**/voice_ref.* then generate-voice --force
-```
 
-Config: `tts.voice_samples_dir` (default `voice samples`). If the pool is missing/empty, falls through to B/C below.
-
-**B. Clone a voice you like (per-project sample)**
-
-1. Put a clear 5–15s recording at `voices/voice_ref.<audio>`  
-   (`.wav`, `.mp3`, `.m4a`, `.ogg`, `.flac`, … — non-wav is converted via ffmpeg)
-2. Put the **exact words spoken in that clip** in `voices/voice_ref.txt`
-3. Run `generate-voice` (needs Base weights + `tts.use_clone: true`)
-
-```bash
-mkdir -p "$PROJECT/voices"
-# voices/voice_ref.mp3  +  voices/voice_ref.txt   (or .wav / .m4a / …)
-content-machine generate-voice "$PROJECT"
-# redo narration only (keeps your sample): content-machine generate-voice "$PROJECT" --force
-```
-
-If the `.txt` is missing, cloning falls back to **x-vector-only** (timbre only — usually worse). `--force` regenerates `audio.mp3` and never deletes `voices/voice_ref.*`.
-
-**C. Design a voice from a brief**
-
-Expands `voice_brief.txt` → `voice.yaml` (`instruct` for Qwen3-TTS VoiceDesign + pinned seed), then synthesizes via VoiceDesign→clone (writes `voices/voice_ref.wav` + matching `.txt` on first run).
-
-`instruct` follows the [Qwen3 Voice Design recipe](https://voicecreator.pro/blog/voice-prompting-guide) (WHO + HOW + WHERE / seven dimensions).
-
-```bash
-content-machine plan-voice "$PROJECT"
-# redo: content-machine plan-voice "$PROJECT" --force
-
-content-machine generate-voice "$PROJECT"
-# redo: content-machine generate-voice "$PROJECT" --force --seed 12345
-```
-
-**D. Multi-voice (Narrator + quoted dialogue)**
-
-`generate-voice` auto-runs `plan-dialogue` when `dialogue_script.json` is missing. That file segments the script into ordered turns: Narrator for prose/attributions, named speakers only for clear quoted dialogue. Turn texts are exact script slices so Whisper align still uses `script.txt`.
-
-With the shared pool (A), every speaker gets a unique gendered sample automatically. Without a pool:
-
-1. Optional: drop a sample at `voices/<slug>/voice_ref.<audio>` (+ `voice_ref.txt`) — e.g. `voices/ananse/voice_ref.wav`
-2. Otherwise the pipeline LLM-designs `voices/<slug>/voice.yaml` and VoiceDesign→clones a ref into that folder on first use
-
-```bash
 content-machine plan-dialogue "$PROJECT"          # optional explicit replan
 content-machine plan-dialogue "$PROJECT" --force
-content-machine generate-voice "$PROJECT" --force
 ```
+
+Config: `tts.voice_samples_dir` (default `voice samples`); `dialogue.booknlp_*` / `dialogue.hf_home` for attribution.
+An empty/missing voice pool is an error.
 
 Skips generation if any `audio.*` already exists unless `--force`. Recorded narration still works if you place `audio.m4a` / `.wav` / `.ogg` / `.mp3` yourself and skip `generate-voice`.
 
@@ -262,6 +247,9 @@ Cue-based scene planning **requires** word timings. Re-run align after changing 
 ### Characters — `plan-characters`
 
 LLM drafts detailed lockable `characters/*.yaml` sheets (silhouette, face anchors, pinned marking, signature wardrobe). Scene manifests keep `[character_token]` placeholders; sheets are read from YAML and expanded at `generate-images` time.
+
+Run this **before** `generate-voice` so dialogue speaker naming can prefer the known cast.
+`content-machine run` does that automatically; `prepare-project` still calls plan-characters and skips existing sheets.
 
 ```bash
 content-machine plan-characters "$PROJECT"
@@ -352,7 +340,7 @@ Upload leaves project files in place. When you are done reviewing / iterating:
 content-machine cleanup-project "$PROJECT"
 ```
 
-That removes generated artifacts and keeps `script.txt`, `style.yaml`, `style_brief.txt`, `voice.yaml`, `voice_brief.txt`, and `voices/`.
+That removes generated artifacts and keeps `script.txt`, `style.yaml`, `style_brief.txt`, and `voices/`.
 
 **Setup (once):**
 
@@ -399,7 +387,7 @@ scene_planner:
 - Scene Subject uses `[hare]`-style tokens → expanded to `Name (description)`.
 - Character A/B labeled blocks keep appearance+pose grouped (reduces trait bleed).
 - Stills backend: set `comfyui.image_backend` to `zimage` or `krea2` (see [Switch stills backend](#switch-stills-backend-z-image--krea-2)). Code builds N-branch CLIP / diffusion / VAE graphs (ConditioningZeroOut instead of CLIP negatives).
-- Narration TTS uses **direct** `qwen-tts` (`tts.model_path`). `generate-voice` plans dialogue turns, then clones per speaker from the gendered `voice samples/{male,female}/` pool when present (unique `voices/cast.yaml`); otherwise Narrator from `voices/voice_ref.*` (+ `voice_ref.txt`) or VoiceDesign→clone, and quoted speakers from `voices/<slug>/` (user sample or auto-designed).
+- Narration TTS uses **direct** `qwen-tts` Base clone. `generate-voice` plans dialogue turns, casts unique gendered samples from `voice samples/{male,female}/` into `voices/cast.yaml` + `voice_ref.*`, then clones per speaker.
 
 ---
 
@@ -432,9 +420,8 @@ Selectors: `scene_008`, `#9`, or `9` (see `list-scenes`).
 | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `style_brief.txt` / want new look     | `initialize-project --force` → usually `prepare-project --force` → `generate-all-images --force` → `assemble`                           |
 | Want new cast voices from the sample pool | Delete `voices/cast.yaml` + `voices/**/voice_ref.*` → `generate-voice --force` → `align --force` → … |
-| `voice_brief.txt` / want new narrator (no pool) | `initialize-project --force` → `generate-voice --force` → `align --force` → `prepare-project --force` → images → assemble               |
 | `characters/*.yaml` only              | `generate-images --force` → `assemble` (legacy baked manifests: still works; re-run `plan-scenes --force` once to switch to `[tokens]`) |
-| `script.txt`                          | `plan-dialogue --force` → `generate-voice --force` → `align --force` → `prepare-project --force` → images → assemble |
+| `script.txt`                          | `plan-characters --force` → `plan-dialogue --force` → `generate-voice --force` → `align --force` → `prepare-project --force` → images → assemble |
 | Cue timing / scene count only         | `plan-scenes --force` → images (or only missing) → `assemble`                                                                           |
 | One ugly still                        | `regenerate-scene-prompt … --note "…" --generate` → `assemble`                                                                          |
 | Title / description / thumb copy      | `plan-title --force` / `plan-description --force` / `plan-thumbnail --force` (or `prepare-project --force`)                             |
@@ -453,17 +440,14 @@ Stages that already have outputs are skipped unless you pass `--force` (assemble
 projects/my-video/
   script.txt
   dialogue_script.json      # Narrator + quoted-dialogue turns (plan-dialogue / auto)
-  voice_brief.txt
-  voice.yaml                # narrator instruct + language + seed (plan-voice); optional if cloning
   voices/
     cast.yaml               # gendered sample assignments from voice samples/
     voice_ref.wav|mp3|m4a…  # narrator clone sample (any common audio type)
-    voice_ref.txt           # exact transcript of the sample (recommended)
+    voice_ref.txt           # exact transcript of the sample
     voice_ref.converted.wav # auto cache when the sample wasn't wav
     <slug>/                 # character dialogue voice (e.g. ananse/)
-      voice_ref.*           # cast or user clone sample
+      voice_ref.*
       voice_ref.txt
-      voice.yaml            # auto-designed instruct when no sample / no pool
   audio.mp3                 # TTS (generate-voice) or your recording
   style_brief.txt
   style.yaml

@@ -6,8 +6,16 @@ import pytest
 
 from content_machine.dialogue_planner import (
     NARRATOR_SPEAKER,
+    apply_structural_continuation,
+    find_quote_spans,
+    infer_speakers_llm,
+    match_known_character,
+    merge_seed_speakers,
     narrator_only_turns,
     normalize_script_tokens,
+    plan_dialogue_from_quotes,
+    script_has_quoted_dialogue,
+    unify_speakers_to_known,
     validate_dialogue_turns,
 )
 from content_machine.speaker_voices import (
@@ -33,9 +41,7 @@ def test_validate_dialogue_turns_accepts_exact_slices():
     ]
     cleaned = validate_dialogue_turns(script, turns)
     assert cleaned[1]["speaker"] == "Fox"
-    assert normalize_script_tokens(" ".join(t["text"] for t in cleaned)) == (
-        normalize_script_tokens(script)
-    )
+    assert "".join(t["text"] for t in cleaned) == script
 
 
 def test_validate_dialogue_turns_rejects_paraphrase():
@@ -62,6 +68,175 @@ def test_narrator_only_turns():
     validate_dialogue_turns(script, turns)
 
 
+def test_find_quote_spans_curly_and_straight():
+    script = (
+        "Intro. ‘Hello,’ said Mia. "
+        'Then Bob said, "Hi there." The end.'
+    )
+    spans = find_quote_spans(script)
+    assert len(spans) == 2
+    assert spans[0].text.startswith("‘")
+    assert spans[1].text.startswith('"')
+    assert script_has_quoted_dialogue(script)
+    assert not script_has_quoted_dialogue("No quotes here.")
+
+
+def test_match_known_character_token_overlap_not_role_maps():
+    known = ["Captain Ruiz", "Dr. Okonkwo", "AI Core"]
+    assert match_known_character("Captain Ruiz", known) == "Captain Ruiz"
+    assert match_known_character("Ruiz", known) == "Captain Ruiz"
+    assert match_known_character("Dr Okonkwo", known) == "Dr. Okonkwo"
+    # No fairy-tale aliasing: "prince" must not invent Princess/Prince.
+    assert match_known_character("Prince", known) is None
+
+
+def test_match_known_character_plurals_and_articles():
+    known = ["The Maid", "The Prince (Wolf)", "Princess Yaa"]
+    assert match_known_character("One Of The Maids", known) == "The Maid"
+    assert match_known_character("the maid", known) == "The Maid"
+    assert match_known_character("Prince", known) == "The Prince (Wolf)"
+    assert match_known_character("Princess", known) == "Princess Yaa"
+
+
+def test_merge_seed_prefers_known_over_raw_seed():
+    known = ["The Maid", "The Prince (Wolf)"]
+    # Seed is free-form; LLM fill resolves to known — prefer known fill.
+    assert merge_seed_speakers(
+        ["One Of The Maids", ""],
+        ["The Maid", "The Prince (Wolf)"],
+        known,
+    ) == ["The Maid", "The Prince (Wolf)"]
+
+
+def test_unify_speakers_lexical_then_llm(monkeypatch):
+    known = ["The Maid", "The Prince (Wolf)", "Princess Yaa"]
+    speakers = ["One Of The Maids", "Her New Husband", "Princess Yaa"]
+
+    def fake_aliases(unknown, known_chars, *, max_attempts=2):
+        assert "Her New Husband" in unknown
+        assert "One Of The Maids" not in unknown  # lexical already matched
+        return {"Her New Husband": "The Prince (Wolf)"}
+
+    monkeypatch.setattr(
+        "content_machine.dialogue_planner.infer_speaker_aliases_llm",
+        fake_aliases,
+    )
+    out = unify_speakers_to_known(speakers, known, use_llm=True)
+    assert out == ["The Maid", "The Prince (Wolf)", "Princess Yaa"]
+
+
+def test_structural_continuation_same_paragraph_only():
+    script = (
+        "Intro.\n\n"
+        "‘First,’ she said, ‘and second.’\n\n"
+        "‘Different paragraph,’ said Bob."
+    )
+    spans = find_quote_spans(script)
+    assert len(spans) == 3
+    filled = apply_structural_continuation(
+        script, spans, ["Mia", "", "Bob"]
+    )
+    assert filled == ["Mia", "Mia", "Bob"]
+
+
+def test_plan_dialogue_from_quotes_exact_and_multi_speaker_modern():
+    script = (
+        "Maya checked the clock.\n\n"
+        "‘Are you ready?’ asked Maya.\n\n"
+        "‘Almost,’ said Jordan.\n\n"
+        "They left."
+    )
+    turns = plan_dialogue_from_quotes(
+        script,
+        known=["Maya", "Jordan"],
+        speakers=["Maya", "Jordan"],
+        use_llm=False,
+    )
+    assert "".join(t["text"] for t in turns) == script
+    speakers = [t["speaker"] for t in turns if t["speaker"] != NARRATOR_SPEAKER]
+    assert speakers == ["Maya", "Jordan"]
+
+
+def test_plan_dialogue_from_quotes_scifi_with_mocked_llm(monkeypatch):
+    script = (
+        "On the bridge of the Orion, alarms pulsed.\n\n"
+        "‘Seal the bay,’ ordered Captain Ruiz.\n\n"
+        "‘Already done,’ replied Dr. Okonkwo, "
+        "‘but the core is still unstable.’\n\n"
+        "The AI Core chimed. ‘Recommend evacuation.’"
+    )
+    spans = find_quote_spans(script)
+    assert len(spans) == 4
+
+    def fake_llm(script_text, quote_spans, *, known, seed_speakers=None, max_attempts=3):
+        assert known == ["AI Core", "Captain Ruiz", "Dr. Okonkwo"]
+        assert len(quote_spans) == 4
+        return ["Captain Ruiz", "Dr. Okonkwo", "Dr. Okonkwo", "AI Core"]
+
+    monkeypatch.setattr(
+        "content_machine.dialogue_planner.infer_speakers_llm",
+        fake_llm,
+    )
+    turns = plan_dialogue_from_quotes(
+        script,
+        known=["AI Core", "Captain Ruiz", "Dr. Okonkwo"],
+        use_llm=True,
+    )
+    assert "".join(t["text"] for t in turns) == script
+    spoken = [t["speaker"] for t in turns if t["speaker"] != NARRATOR_SPEAKER]
+    assert spoken == ["Captain Ruiz", "Dr. Okonkwo", "Dr. Okonkwo", "AI Core"]
+
+
+def test_plan_dialogue_requires_speakers_or_llm():
+    script = 'He said, "Hello there."'
+    with pytest.raises(RuntimeError, match="requires speaker names"):
+        plan_dialogue_from_quotes(script, use_llm=False)
+
+
+def test_infer_speakers_llm_retries_then_raises(monkeypatch):
+    script = 'Sam said, "Go." Then Lee said, "Stay."'
+    spans = find_quote_spans(script)
+    assert len(spans) == 2
+
+    calls = {"n": 0}
+
+    class FakeClient:
+        def require_configured_model(self):
+            return None
+
+        def complete_json(self, system, user):
+            calls["n"] += 1
+            # Wrong length every time.
+            return {"speakers": ["Sam"]}
+
+    monkeypatch.setattr(
+        "content_machine.dialogue_planner.LLMClient",
+        FakeClient,
+    )
+    with pytest.raises(RuntimeError, match="failed after 2"):
+        infer_speakers_llm(script, spans, known=["Sam", "Lee"], max_attempts=2)
+    assert calls["n"] == 2
+
+
+def test_infer_speakers_llm_accepts_valid_payload(monkeypatch):
+    script = 'Sam said, "Go." Then Lee said, "Stay."'
+    spans = find_quote_spans(script)
+
+    class FakeClient:
+        def require_configured_model(self):
+            return None
+
+        def complete_json(self, system, user):
+            return {"speakers": ["Sam", "Lee"]}
+
+    monkeypatch.setattr(
+        "content_machine.dialogue_planner.LLMClient",
+        FakeClient,
+    )
+    names = infer_speakers_llm(script, spans, known=["Sam", "Lee"])
+    assert names == ["Sam", "Lee"]
+
+
 def test_speaker_ref_dir_narrator_vs_character(tmp_path: Path):
     assert speaker_ref_dir(tmp_path, "Narrator") == tmp_path / "voices"
     assert speaker_ref_dir(tmp_path, "Ananse") == tmp_path / "voices" / "ananse"
@@ -79,55 +254,21 @@ def test_unique_speakers_preserves_order():
     assert unique_speakers(turns) == ["Narrator", "Fox"]
 
 
-def test_resolve_speaker_prefers_user_ref(tmp_path: Path, monkeypatch):
+def test_resolve_speaker_requires_voice_ref(tmp_path: Path):
+    with pytest.raises(RuntimeError, match="No voice_ref"):
+        resolve_speaker_voice(tmp_path, "Fox")
+
+
+def test_resolve_speaker_with_ref(tmp_path: Path):
     slug_dir = tmp_path / "voices" / "fox"
     slug_dir.mkdir(parents=True)
     (slug_dir / "voice_ref.wav").write_bytes(b"RIFF")
     (slug_dir / "voice_ref.txt").write_text("Hello sample.\n", encoding="utf-8")
-    # Even with voice.yaml, user ref wins (instruct unused).
-    (slug_dir / "voice.yaml").write_text(
-        "instruct: A warm young adult female fox, high pitch, quick pace, "
-        "cheerful and bright, crisp, suitable for YouTube character dialogue.\n"
-        "language: English\n"
-        "seed: 1\n",
-        encoding="utf-8",
-    )
 
-    sv = resolve_speaker_voice(
-        tmp_path,
-        "Fox",
-        script="Fox said hello.",
-        unload_llm_after_plan=False,
-    )
-    assert sv.has_ref
+    sv = resolve_speaker_voice(tmp_path, "Fox", seed_override=7)
     assert sv.ref_cache_dir == slug_dir
-    assert sv.instruct == ""
-
-
-def test_resolve_narrator_uses_project_voice_yaml(tmp_path: Path):
-    voices = tmp_path / "voices"
-    voices.mkdir()
-    (tmp_path / "voice.yaml").write_text(
-        "name: narrator\n"
-        "instruct: A warm middle-aged male narrator, medium-low pitch, moderate "
-        "deliberate pace, calm and reassuring, rich and mellow, suitable for "
-        "YouTube illustrated-story narration.\n"
-        "language: English\n"
-        "seed: 42\n"
-        "voice_brief: warm narrator\n"
-        "expanded_from_brief: true\n",
-        encoding="utf-8",
-    )
-    sv = resolve_speaker_voice(
-        tmp_path,
-        "Narrator",
-        script="Hello world.",
-        unload_llm_after_plan=False,
-    )
-    assert not sv.has_ref
-    assert "middle-aged" in sv.instruct
-    assert sv.seed == 42
-    assert sv.ref_cache_dir == voices
+    assert sv.seed == 7
+    assert sv.language == "English"
 
 
 def test_generate_voice_turns_switches_refs(tmp_path: Path, monkeypatch):
@@ -163,6 +304,7 @@ def test_generate_voice_turns_switches_refs(tmp_path: Path, monkeypatch):
 
     monkeypatch.setattr(client, "base_model_path", lambda: Path("/fake/base"))
     monkeypatch.setattr(client, "_load", lambda path: FakeClone())
+
     def fake_write(wav, sr, dest_path):
         dest_path.write_bytes(b"mp3")
         return dest_path
@@ -182,7 +324,6 @@ def test_generate_voice_turns_switches_refs(tmp_path: Path, monkeypatch):
                 "speaker": "Narrator",
                 "text": "Once upon a time.",
                 "ref_cache_dir": narr,
-                "instruct": "",
                 "language": "English",
                 "seed": 1,
             },
@@ -190,7 +331,6 @@ def test_generate_voice_turns_switches_refs(tmp_path: Path, monkeypatch):
                 "speaker": "Fox",
                 "text": "Hello there.",
                 "ref_cache_dir": fox,
-                "instruct": "",
                 "language": "English",
                 "seed": 2,
             },

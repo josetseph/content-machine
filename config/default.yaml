@@ -46,11 +46,11 @@ comfyui:
   output_dir: /Volumes/NAS/Projects/ComfyUI/output
   input_dir: /Users/josetseph/ComfyUI-Shared/input
 
-# Direct Qwen3-TTS (no ComfyUI). Install: pip install qwen-tts soundfile
+# Direct Qwen3-TTS Base clone (no ComfyUI / no VoiceDesign). Install: pip install qwen-tts soundfile
 tts:
+  # Used to locate sibling Base when base_model_path is unset (folder next to this path).
   model_path: /Volumes/NAS/Projects/models/qwen-tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign
-  # Optional: enables design→clone for stable long narration. Auto-detected if a sibling
-  # Qwen3-TTS-12Hz-1.7B-Base folder exists next to model_path.
+  # Required for clone TTS. Auto-detected if a sibling Qwen3-TTS-12Hz-1.7B-Base exists.
   # base_model_path: /Volumes/NAS/Projects/models/qwen-tts/Qwen3-TTS-12Hz-1.7B-Base
   use_clone: true
   # Shared ElevenLabs (or other) clone clips: voice samples/{male,female}/*.mp3 + script.txt
@@ -74,6 +74,19 @@ whisper:
   device: auto
   compute_type: int8
   word_timestamps: true
+
+# Quote speaker attribution for plan-dialogue (ModernBookNLP joint first, LLM fills gaps).
+dialogue:
+  booknlp_enabled: true
+  booknlp_model: big
+  booknlp_pipeline: entity,quote,coref
+  booknlp_modern_qa: true
+  booknlp_direct_qa: false
+  # Shared NAS folder (entity/coref + ModernBERT_T2000.safetensors).
+  booknlp_model_path: /Volumes/NAS/Projects/models/booknlp
+  # Hugging Face cache for answerdotai/ModernBERT-large.
+  hf_home: /Volumes/NAS/Projects/models/huggingface
+  booknlp_unload_after: true
 
 alignment:
   method: whisper_sequence

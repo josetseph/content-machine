@@ -266,80 +266,6 @@ TITLE_PLANNING_RULES = (
     "- Do not use clickbait that contradicts the script."
 )
 
-VOICE_PLANNING_RULES = (
-    "You are a voice director expanding a SHORT voice brief into a reusable Qwen3-TTS "
-    "VoiceDesign `instruct` string (ComfyUI Qwen3VoiceDesign).\n"
-    "Return JSON only:\n"
-    "{\n"
-    '  "name": "short_slug",\n'
-    '  "instruct": "voice-design instruction for Qwen3 TTS",\n'
-    '  "language": "English"\n'
-    "}\n"
-    "Follow the Qwen3 Voice Design recipe — WHO + HOW + WHERE:\n"
-    "- Who: gender (or neutral) + age band (child / teenager / young adult / middle-aged / elderly).\n"
-    "- How: pitch, pace, emotion, and 1–3 texture characteristics "
-    "(e.g. raspy, breathy, gravelly, crisp, mellow, rich).\n"
-    "- Where: use case — default to YouTube / illustrated-short / audiobook-style narration "
-    "unless the brief clearly asks for something else.\n"
-    "Seven dimensions to draw from (cover most of them): Gender, Age, Pitch, Pace, Emotion, "
-    "Characteristics, Use case.\n"
-    "instruct format:\n"
-    "- Prefer ONE flowing sentence or 1–3 short sentences (specific, not exhaustive).\n"
-    "- OR a structured key-value line when the brief is dense, e.g. "
-    "'Gender: male. Age: mid-forties. Pitch: deep, low. Pace: steady, measured. "
-    "Emotion: calm, warm. Characteristics: rich, mellow. Use case: YouTube narration.'\n"
-    "- Definitive facts only — no hedging (might, possibly, optional).\n"
-    "- Do NOT name celebrities, branded voices, or 'sound like X'.\n"
-    "- Do NOT paste the narration script into instruct.\n"
-    "- Do NOT write vague prompts ('a nice voice', bare 'male', keyword dumps).\n"
-    "- language defaults to English unless the brief clearly requires another.\n"
-    "Good prose example: "
-    "'A warm middle-aged male narrator, medium-low pitch, moderate deliberate pace, "
-    "calm and reassuring, rich and mellow, suitable for YouTube illustrated-story narration.'\n"
-    "Bad → fix: 'nice calm voice' → add gender, age, pitch, pace, texture, use case."
-)
-
-DIALOGUE_PLANNING_RULES = (
-    "You segment a narration script into ordered spoken turns for multi-voice TTS.\n"
-    "Return JSON only:\n"
-    "{\n"
-    '  "turns": [\n'
-    '    {"speaker": "Narrator", "text": "exact contiguous slice of the script"},\n'
-    '    {"speaker": "CharacterName", "text": "exact quoted dialogue slice"}\n'
-    "  ]\n"
-    "}\n"
-    "Rules:\n"
-    "- speaker is \"Narrator\" for prose, attributions, and stage direction.\n"
-    "- Assign a non-Narrator speaker ONLY for clear quoted dialogue / direct speech "
-    "(text inside quotes, or clearly spoken lines after said/told/asked).\n"
-    "- Do NOT invent speakers for every named character — only those who speak quoted lines.\n"
-    "- text must be EXACT contiguous slices of the script (preserve wording, punctuation, "
-    "and quote marks). Do not paraphrase, summarize, or drop words.\n"
-    "- Turns must cover the FULL script in order: joining all turn texts (whitespace-normalized) "
-    "must recover the original script.\n"
-    "- Prefer stable display names (e.g. Ananse, Kwami, Nephew) — not descriptions.\n"
-    "- Merge consecutive slices by the same speaker into one turn when practical.\n"
-    "- If the script has no quoted dialogue, return a single Narrator turn with the full script.\n"
-    "- When known_characters is provided, prefer those names for speakers when they match."
-)
-
-CHARACTER_VOICE_PLANNING_RULES = (
-    "You design a DISTINCT character speaking voice for dialogue in an illustrated YouTube short.\n"
-    "Return JSON only:\n"
-    "{\n"
-    '  "name": "short_slug",\n'
-    '  "instruct": "voice-design instruction for Qwen3 TTS",\n'
-    '  "language": "English"\n'
-    "}\n"
-    "Follow WHO + HOW + WHERE (same as narrator voice design):\n"
-    "- Who: gender/neutral + age band fitting THIS character in the story.\n"
-    "- How: pitch, pace, emotion, 1–3 texture traits — make it sound different from a calm narrator.\n"
-    "- Where: use case = character dialogue in a YouTube illustrated short / audiobook.\n"
-    "- Do NOT name celebrities or 'sound like X'.\n"
-    "- Do NOT paste long script quotes into instruct.\n"
-    "- Keep instruct to 1–3 specific sentences."
-)
-
 SPEAKER_GENDER_RULES = (
     "You assign a speaking-voice gender for each named speaker in a narrated story.\n"
     "Return JSON only:\n"
@@ -348,10 +274,29 @@ SPEAKER_GENDER_RULES = (
     "}\n"
     "Rules:\n"
     "- Every key in speakers must appear in genders with value exactly \"male\" or \"female\".\n"
-    "- Use story context (names, pronouns, roles). For Narrator, use voice_brief when provided.\n"
+    "- Use story context (names, pronouns, roles).\n"
     "- Always choose male or female — never neutral, unknown, or other.\n"
     "- Prefer consistency with clear cues (e.g. \"she/her\" → female, \"he/him\" → male).\n"
     "- When ambiguous, pick the more common storytelling default for that role/name."
+)
+
+DIALOGUE_SPEAKER_RULES = (
+    "You assign speaking-character names to quoted dialogue spans in a narrated story.\n"
+    "Return JSON only:\n"
+    "{\n"
+    '  "speakers": ["NameOne", "NameTwo", "NameThree"]\n'
+    "}\n"
+    "Rules:\n"
+    "- speakers length MUST equal quotes length; speakers[i] names quotes[i].\n"
+    "- Prefer known_characters when they match the quote or nearby context "
+    "(said X / asked Y / replies from a named person).\n"
+    "- When known_characters is empty or no match, invent a stable short display name "
+    "from context (proper name or concise role label).\n"
+    "- Use the same name for the same character across quotes; keep names short "
+    "(1–3 words).\n"
+    "- Never return Narrator, Unknown, None, or empty strings for a quoted span.\n"
+    "- Do not invent long descriptions — a name or short role only.\n"
+    "- Do not assume fairy-tale, royalty, or any other genre unless the text supports it."
 )
 
 DESCRIPTION_PLANNING_RULES = (

@@ -11,7 +11,6 @@ from content_machine.config import default_motion_mode, load_config, repo_root
 from content_machine.llm_client import unload_llm_models
 from content_machine.models import AlignedTiming, BenchmarkEntry, ImageJob, WhisperRaw
 from content_machine.style_planner import ensure_project_style
-from content_machine.voice_planner import ensure_project_voice
 from content_machine.project_style import load_project_style
 from content_machine.voice_client import QwenTtsClient
 from content_machine.prompt_builder import (
@@ -177,10 +176,8 @@ def generate_voice_for_project(
 ) -> Path:
     """Synthesize narration audio from script.txt via multi-voice dialogue turns.
 
-    Auto-plans ``dialogue_script.json`` when missing. When ``voice samples/``
-    has male/female clips, casts unique gendered refs into ``voices/``; otherwise
-    Narrator uses ``voices/voice_ref.*`` / ``voice.yaml`` and quoted speakers use
-    ``voices/<slug>/`` (user ref or auto VoiceDesign).
+    Auto-plans ``dialogue_script.json`` when missing, casts unique gendered
+    samples from ``voice samples/{male,female}/`` into ``voices/``, then clones.
     """
     from content_machine.dialogue_planner import (
         NARRATOR_SPEAKER,
@@ -205,7 +202,7 @@ def generate_voice_for_project(
     if not script:
         raise RuntimeError(f"{script_path} is empty.")
 
-    # Keep LLM loaded for dialogue → gender cast → optional character voice plan.
+    # Keep LLM loaded for dialogue → gender cast.
     dialogue = ensure_dialogue_script(project_dir, force=False, unload_after=False)
     turns_raw = dialogue.get("turns") or []
     if not turns_raw:
@@ -217,16 +214,13 @@ def generate_voice_for_project(
         flush=True,
     )
     try:
-        if ensure_voice_sample_cast(project_dir, speakers, script):
-            print("Using gendered voice-sample cast from voice samples/", flush=True)
+        ensure_voice_sample_cast(project_dir, speakers, script)
         voice_by_key: dict[str, Any] = {}
         for sp in speakers:
             sv = resolve_speaker_voice(
                 project_dir,
                 sp,
-                script=script,
                 seed_override=seed if sp.lower() == NARRATOR_SPEAKER.lower() else None,
-                unload_llm_after_plan=False,
             )
             voice_by_key[sp.lower()] = sv
     finally:
@@ -234,15 +228,16 @@ def generate_voice_for_project(
 
     client = QwenTtsClient()
     try:
-        model_path = client.model_path()
-    except (RuntimeError, FileNotFoundError) as exc:
+        base_path = client.require_base_model_path()
+    except RuntimeError as exc:
         raise RuntimeError(
-            f"TTS model unavailable ({exc}). Set tts.model_path in config/default.yaml."
+            f"TTS Base model unavailable ({exc}). "
+            "Set tts.base_model_path or install Base next to tts.model_path."
         ) from exc
     if not client.health_check():
         raise RuntimeError(
-            f"TTS model not found at {model_path}. "
-            "Set tts.model_path in config/default.yaml."
+            f"TTS Base model not found at {base_path}. "
+            "Set tts.base_model_path in config/default.yaml."
         )
 
     turn_jobs: list[dict] = []
@@ -254,7 +249,6 @@ def generate_voice_for_project(
                 "speaker": sv.speaker,
                 "text": turn["text"],
                 "ref_cache_dir": sv.ref_cache_dir,
-                "instruct": sv.instruct,
                 "language": sv.language,
                 "seed": sv.seed,
             }
@@ -274,13 +268,11 @@ def generate_voice_for_project(
 
 
 def initialize_project(project_dir: Path, force: bool = False) -> None:
-    """Load the LLM once for plan-style + plan-voice (skips existing outputs)."""
-    print("=== initialize-project (LLM: style + voice) ===", flush=True)
+    """Load the LLM once for plan-style (skips existing outputs)."""
+    print("=== initialize-project (LLM: style) ===", flush=True)
     try:
         print("--- plan-style ---", flush=True)
         ensure_project_style(project_dir, force=force, unload_after=False)
-        print("--- plan-voice ---", flush=True)
-        ensure_project_voice(project_dir, force=force, unload_after=False)
     finally:
         unload_llm_models()
     print("=== initialize-project complete ===", flush=True)
@@ -385,6 +377,9 @@ def run_pipeline(
     backend_name = resolve_image_backend()
     print(f"=== pipeline start ({motion_mode}, images={backend_name}) ===", flush=True)
     initialize_project(project_dir, force=force)
+    # Characters before voice so dialogue speaker naming has a known cast list.
+    print("--- plan-characters ---", flush=True)
+    plan_characters_from_script(project_dir, force=force)
     print("--- generate-voice ---", flush=True)
     generate_voice_for_project(project_dir, force=force)
     print("--- align ---", flush=True)

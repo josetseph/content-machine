@@ -11,8 +11,6 @@ KEEP_FILES = frozenset(
         "script.txt",
         "style.yaml",
         "style_brief.txt",
-        "voice.yaml",
-        "voice_brief.txt",
     }
 )
 KEEP_DIRS = frozenset({"voices"})
@@ -21,8 +19,8 @@ KEEP_DIRS = frozenset({"voices"})
 def cleanup_project(project_dir: Path) -> list[str]:
     """Remove generated artifacts from a project directory.
 
-    Keeps only: script.txt, style.yaml, style_brief.txt, voice.yaml,
-    voice_brief.txt, and the voices/ folder. Returns sorted names removed.
+    Keeps only: script.txt, style.yaml, style_brief.txt, and the voices/ folder.
+    Returns sorted names removed.
     """
     project_dir = Path(project_dir)
     if not project_dir.is_dir():

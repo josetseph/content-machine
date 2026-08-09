@@ -23,6 +23,14 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "ruff>=0.5"]
 tts = ["qwen-tts>=0.1.1", "soundfile>=0.12"]
+booknlp = [
+    "ModernBookNLP @ git+https://github.com/gasmichel/ModernBookNLP_QA.git#subdirectory=ModernBookNLP",
+    "spacy>=3.4",
+    "torch-geometric>=2.5",
+    "transformers>=4.48",
+    "huggingface_hub",
+    "safetensors",
+]
 youtube = [
     "google-api-python-client>=2.140",
     "google-auth-oauthlib>=1.2",
@@ -37,3 +45,6 @@ packages = ["src/content_machine"]
 
 [tool.hatch.build.targets.sdist]
 include = ["src/content_machine", "config", "comfy-ui"]
+
+[tool.hatch.metadata]
+allow-direct-references = true

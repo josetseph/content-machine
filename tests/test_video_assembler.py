@@ -16,6 +16,24 @@ def test_ffmpeg_filter_path_escapes_specials(tmp_path: Path):
     assert r"\]" in escaped
 
 
+def test_ffmpeg_filter_path_double_escapes_option_level_specials(tmp_path: Path):
+    """Filter option values pass TWO parsers — `'` and `:` need double escaping
+    (single-level escaping breaks O'Brien-style paths and C:\\ drives)."""
+    quoted = tmp_path / "O'Brien story"
+    quoted.mkdir()
+    target = quoted / "captions.ass"
+    target.write_text("x")
+    escaped = _ffmpeg_filter_path(target)
+    # Level 1 turns ' into \'; level 2 escapes both chars again: \\\'
+    assert "\\\\\\'" in escaped
+
+    colon = tmp_path / "part: two.ass"
+    colon.write_text("x")
+    escaped_colon = _ffmpeg_filter_path(colon)
+    # ':' is option-level only → level-1 \: whose backslash is re-escaped: \\:
+    assert "\\\\:" in escaped_colon
+
+
 def test_caption_burn_vf_none_without_libass(monkeypatch):
     monkeypatch.setattr(
         "content_machine.video_assembler._ffmpeg_has_filter",

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -91,10 +92,12 @@ _STORY_BIBLE_KEYS = (
 )
 
 # Cue-planning payloads must fit llm.n_ctx with room for thinking+JSON.
-# ~12k chars ≈ 3–4k tokens of timed lines; leave headroom for system/output.
-_CUE_CHUNK_CHARS = 12000
+# ~6k chars ≈ 1.5–2k tokens of timed lines (≈6–7 min of speech), sized so the
+# per-chunk cue cap can cover chunk_duration / max_hold_sec — otherwise most
+# cuts on long chapters degrade to mechanical midpoint splits.
+_CUE_CHUNK_CHARS = 6000
 # Keep per-chunk cue JSON small enough that thinking+completion is not truncated.
-_MAX_CUES_PER_CHUNK = 36
+_MAX_CUES_PER_CHUNK = 60
 _SCENE_MAP_RADIUS = 2
 # Plain-script chunks for Pass A when the full chapter does not fit n_ctx.
 _BIBLE_SCRIPT_CHUNK_CHARS = 18000
@@ -311,7 +314,10 @@ def _plan_cue_based(
         force=force,
     )
 
-    beat_specs = _load_cue_plan(project_dir) if not force else None
+    fingerprint = _cue_plan_fingerprint(project_dir, max_scenes)
+    beat_specs = (
+        _load_cue_plan(project_dir, fingerprint=fingerprint) if not force else None
+    )
     if beat_specs is not None:
         print(
             f"Skipping cue planning (cached {len(beat_specs)} beats): "
@@ -333,6 +339,7 @@ def _plan_cue_based(
             f"LLM proposed {len(cue_texts)} display cues; resolving against words...",
             flush=True,
         )
+        cue_texts = _drop_unresolvable_cues(cue_texts, aligned.words)
 
         cue_texts = split_long_holds(
             cue_texts,
@@ -364,7 +371,7 @@ def _plan_cue_based(
                     "word_index": cue.word_index,
                 }
             )
-        _save_cue_plan(project_dir, beat_specs)
+        _save_cue_plan(project_dir, beat_specs, fingerprint=fingerprint)
 
     scenes = _detail_scenes(
         beat_specs,
@@ -375,10 +382,15 @@ def _plan_cue_based(
         project_dir=project_dir,
         force=force,
     )
-    _validate_scenes(scenes)
-    partial = _scene_partial_path(project_dir)
-    if partial.exists():
-        partial.unlink()
+    try:
+        _validate_scenes(scenes)
+    finally:
+        # Drop the checkpoint on success AND on validation failure — resuming
+        # a fully-detailed-but-invalid partial would re-fail identically with
+        # zero LLM calls, forever.
+        partial = _scene_partial_path(project_dir)
+        if partial.exists():
+            partial.unlink()
     return SceneManifest(scenes=scenes, characters=characters, style=style)
 
 
@@ -390,13 +402,36 @@ def _scene_partial_path(project_dir: Path) -> Path:
     return Path(project_dir) / _SCENE_PARTIAL_FILENAME
 
 
-def _save_cue_plan(project_dir: Path, beat_specs: list[dict[str, Any]]) -> None:
+def _cue_plan_fingerprint(project_dir: Path, max_scenes: int | None) -> str:
+    """Cache key: cue plans are only valid for the exact alignment + max_scenes
+    they were built from — re-aligned audio or a different cap must replan."""
+    aligned_path = Path(project_dir) / "aligned_timing.json"
+    digest = (
+        hashlib.sha256(aligned_path.read_bytes()).hexdigest()[:16]
+        if aligned_path.exists()
+        else "no-alignment"
+    )
+    return f"{digest}:{max_scenes if max_scenes is not None else 'auto'}"
+
+
+def _save_cue_plan(
+    project_dir: Path,
+    beat_specs: list[dict[str, Any]],
+    *,
+    fingerprint: str,
+) -> None:
     path = _cue_plan_path(project_dir)
-    path.write_text(json.dumps({"beats": beat_specs}, indent=2) + "\n")
+    path.write_text(
+        json.dumps({"fingerprint": fingerprint, "beats": beat_specs}, indent=2) + "\n"
+    )
     print(f"Wrote cue plan ({len(beat_specs)} beats) → {path}", flush=True)
 
 
-def _load_cue_plan(project_dir: Path) -> list[dict[str, Any]] | None:
+def _load_cue_plan(
+    project_dir: Path,
+    *,
+    fingerprint: str | None = None,
+) -> list[dict[str, Any]] | None:
     path = _cue_plan_path(project_dir)
     if not path.exists():
         return None
@@ -404,7 +439,15 @@ def _load_cue_plan(project_dir: Path) -> list[dict[str, Any]] | None:
         data = json.loads(path.read_text())
     except (OSError, json.JSONDecodeError):
         return None
-    beats = data.get("beats") if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return None
+    if fingerprint is not None and data.get("fingerprint") != fingerprint:
+        print(
+            f"Cached cue plan is stale (alignment/max_scenes changed); replanning: {path}",
+            flush=True,
+        )
+        return None
+    beats = data.get("beats")
     if not isinstance(beats, list) or not beats:
         return None
     required = {"index", "cue_text", "narration", "sentence_ids", "start", "end"}
@@ -412,6 +455,40 @@ def _load_cue_plan(project_dir: Path) -> list[dict[str, Any]] | None:
         if not isinstance(beat, dict) or not required.issubset(beat):
             return None
     return beats
+
+
+def _drop_unresolvable_cues(
+    cues: list[str],
+    words: list,
+) -> list[str]:
+    """Keep only cues that resolve in order; a bad cue from one chunk must not
+    discard every other chunk's paid-for work."""
+    from content_machine.cue_timing import find_cue_word_index
+
+    kept: list[str] = []
+    dropped: list[str] = []
+    cursor = 0
+    for cue in cues:
+        try:
+            idx = find_cue_word_index(words, cue, min_index=cursor)
+        except ValueError:
+            dropped.append(cue)
+            continue
+        kept.append(cue)
+        cursor = idx + 1
+    if dropped:
+        preview = "; ".join(repr(c) for c in dropped[:3])
+        print(
+            f"WARNING: dropped {len(dropped)} unresolvable/out-of-order cue(s) "
+            f"({preview}{'; …' if len(dropped) > 3 else ''})",
+            flush=True,
+        )
+    if not kept:
+        raise RuntimeError(
+            "No LLM cue resolved against the script words. "
+            "Re-run plan-scenes --force (cues must be exact script phrases)."
+        )
+    return kept
 
 
 def _load_partial_scenes(project_dir: Path) -> list[Scene]:
@@ -569,12 +646,15 @@ def _normalize_story_bible(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def _validate_story_bible(data: Any) -> dict[str, Any]:
+    """Normalize a generated bible exactly like the cached-load path does —
+    missing keys become empty lists rather than a hard failure. Only a bible
+    with NO usable content at all is rejected."""
     if not isinstance(data, dict):
         raise RuntimeError("Story bible LLM response was not a JSON object")
-    missing = [k for k in _STORY_BIBLE_KEYS if k not in data]
-    if missing:
-        raise RuntimeError(f"Story bible missing keys: {missing}")
-    return _normalize_story_bible(data)
+    normalized = _normalize_story_bible(data)
+    if not any(normalized[k] for k in _STORY_BIBLE_KEYS):
+        raise RuntimeError("Story bible LLM response had no usable content.")
+    return normalized
 
 
 def _bible_user_payload(
@@ -648,6 +728,12 @@ def _generate_story_bible(
         if not _prompt_fits_context(_STORY_BIBLE_SYSTEM, part_user, n_ctx=n_ctx):
             # Last resort: truncate chunk text.
             budget_chars = max(400, (n_ctx - _BIBLE_COMPLETION_RESERVE - 400) * 2)
+            print(
+                f"WARNING: bible chunk {i + 1}/{len(chunks)} truncated "
+                f"{len(chunk)} → {budget_chars} chars to fit n_ctx={n_ctx}; "
+                "raise llm.n_ctx to keep full coverage.",
+                flush=True,
+            )
             truncated = chunk[:budget_chars]
             part_user = json.dumps(
                 _bible_user_payload(
@@ -767,7 +853,16 @@ def _plan_cues(
             previous_cues=all_cues[-3:] if all_cues else None,
         )
         data = LLMClient().complete_json(system, json.dumps(user_obj, separators=(",", ":")))
-        part = _parse_cues(data)
+        try:
+            part = _parse_cues(data)
+        except RuntimeError:
+            # A short trailing chunk can legitimately yield no cues — do not
+            # throw away every earlier chunk's paid-for work over it.
+            print(
+                f"  cue chunk {chunk_i + 1}/{len(chunks)}: no cues returned; skipping",
+                flush=True,
+            )
+            continue
         if all_cues and part and part[0] == all_cues[-1]:
             part = part[1:]
         all_cues.extend(part)
@@ -856,8 +951,11 @@ def _parse_cues(data: Any) -> list[str]:
         raw = data
     elif isinstance(data, dict):
         raw = data.get("cues", [])
-        # Some models nest once: {"cues":{"cues":[...]}} — rare; ignore.
-        if raw is None:
+        # Some models nest once: {"cues":{"cues":[...]}}.
+        if isinstance(raw, dict):
+            raw = raw.get("cues", [])
+        # Non-list shapes (e.g. a bare string) would iterate char-by-char.
+        if not isinstance(raw, list):
             raw = []
     else:
         raw = []
@@ -915,14 +1013,28 @@ def _detail_scenes(
         if scenes and len(scenes) > total:
             scenes = []
         elif scenes:
-            # Only keep a contiguous prefix matching beat indices.
+            # Only keep a contiguous prefix matching beat indices AND the
+            # current beat specs — a partial checkpointed against an older
+            # cue plan must not be stitched into the new manifest.
             kept: list[Scene] = []
             for i, scene in enumerate(scenes):
                 if scene.id != i or i >= total:
                     break
+                beat = beat_specs[i]
+                if (
+                    scene.cue_text != beat["cue_text"]
+                    or abs(scene.start - float(beat["start"])) > 0.05
+                ):
+                    break
                 kept.append(scene)
+            if len(kept) < len(scenes):
+                print(
+                    f"Partial cache diverges from cue plan at scene "
+                    f"{len(kept) + 1}; re-detailing from there.",
+                    flush=True,
+                )
             scenes = kept
-            if scenes:
+            if scenes and len(scenes) < total:
                 print(
                     f"Resuming still prompts from scene {len(scenes) + 1}/{total} "
                     f"(partial cache)...",

@@ -218,11 +218,16 @@ def test_unload_llm_models_delegates(monkeypatch):
     assert called == [True]
 
 
+# cfg mirrors what the loader sees, so _fit_max_tokens and _get_llama agree
+# on the effective n_ctx (16384 here: 10240 + 4096 < 16384).
+_FIT_CFG = {"n_ctx": 16384, "max_tokens": 10240, "prompt_reserve_tokens": 4096}
+
+
 def test_fit_max_tokens_caps_to_remaining_context():
     client = LLMClient.__new__(LLMClient)
     client.max_tokens = 10240
     client.log_stream = False
-    client.cfg = {"n_ctx": 16384}
+    client.cfg = dict(_FIT_CFG)
     fitted = client._fit_max_tokens(
         [
             {"role": "system", "content": "x" * 6000},
@@ -234,16 +239,26 @@ def test_fit_max_tokens_caps_to_remaining_context():
     assert fitted >= 256
 
 
+def test_fit_max_tokens_uses_effective_ctx_like_loader():
+    """A configured n_ctx below max_tokens+reserve is raised by the loader —
+    the fitter must use the same effective window instead of raising."""
+    client = LLMClient.__new__(LLMClient)
+    client.max_tokens = 18432
+    client.log_stream = False
+    client.cfg = {"n_ctx": 16384, "max_tokens": 18432, "prompt_reserve_tokens": 8192}
+    fitted = client._fit_max_tokens([{"role": "user", "content": "y" * 4000}])
+    assert fitted == 18432  # effective n_ctx 26624 leaves full room
+
+
 def test_fit_max_tokens_errors_when_prompt_alone_too_large():
+    from content_machine.llm_client import PromptTooLargeError
+
     client = LLMClient.__new__(LLMClient)
     client.max_tokens = 10240
     client.log_stream = False
-    client.cfg = {"n_ctx": 16384}
-    try:
+    client.cfg = dict(_FIT_CFG)
+    with pytest.raises(PromptTooLargeError, match="context"):
         client._fit_max_tokens([{"role": "user", "content": "z" * 80_000}])
-        assert False, "expected ValueError"
-    except ValueError as exc:
-        assert "exceed context window" in str(exc)
 
 
 def test_complete_json_rejects_empty_response(monkeypatch):
@@ -329,3 +344,12 @@ def test_parse_json_fixes_backslash_before_real_newline():
     assert "Character B" in detail["positive_prompt"]
 
 
+
+
+def test_parse_json_preserves_mixed_string_object_arrays():
+    """The `", {"` repair rule must not corrupt valid ["a", {...}] arrays —
+    it now runs only as a last-resort candidate after safe repairs fail."""
+    from content_machine.llm_client import _parse_json
+
+    out = _parse_json('{"list": ["a", {"b": 1}],}')
+    assert out == {"list": ["a", {"b": 1}]}

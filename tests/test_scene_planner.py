@@ -13,7 +13,6 @@ from content_machine.scene_planner import (
     _prompt_fits_context,
     _repair_sentence_coverage,
     _resolve_scene,
-    _STORY_BIBLE_SYSTEM,
     _validate_groups,
     _validate_scenes,
     _validate_story_bible,
@@ -252,11 +251,16 @@ def test_normalize_and_validate_story_bible():
     assert norm["emotional_arc"] == []
     assert norm["visual_motifs"] == []
     assert norm["cut_guidance"] == []
+    # Generation normalizes like the cached-load path: missing keys become
+    # empty lists instead of a hard failure…
+    partial = _validate_story_bible({"acts": [{"name": "Open"}]})
+    assert partial["acts"] and partial["cut_guidance"] == []
+    # …but a bible with no usable content at all is rejected.
     try:
         _validate_story_bible({"acts": []})
-        assert False, "expected missing keys"
+        assert False, "expected no-content rejection"
     except RuntimeError as exc:
-        assert "missing keys" in str(exc)
+        assert "no usable content" in str(exc)
 
 
 def test_plan_story_bible_cache_hit(tmp_path, monkeypatch):
@@ -417,3 +421,123 @@ def test_resolve_scene_by_index_filename_and_id():
         assert False, "expected missing id"
     except ValueError as exc:
         assert "99" in str(exc)
+
+
+def _beat(i: int, cue: str, start: float, end: float) -> dict:
+    return {
+        "index": i,
+        "cue_text": cue,
+        "narration": f"narration {i}",
+        "sentence_ids": [i],
+        "start": start,
+        "end": end,
+        "word_index": i * 3,
+    }
+
+
+def _partial_scene(i: int, cue: str, start: float, end: float) -> Scene:
+    return Scene(
+        id=i,
+        start=start,
+        end=end,
+        narration=f"narration {i}",
+        cue_text=cue,
+        sentence_ids=[i],
+        positive_prompt=f"prompt {i}",
+    )
+
+
+def test_detail_scenes_rejects_partial_diverging_from_beats(tmp_path, monkeypatch):
+    """Stale partial scenes checkpointed against an older cue plan must be
+    re-detailed, not silently stitched into the new manifest."""
+    from content_machine.scene_planner import _detail_scenes, _save_partial_scenes
+
+    beat_specs = [_beat(0, "new cue zero", 0.0, 3.0), _beat(1, "new cue one", 3.0, 6.0)]
+    _save_partial_scenes(
+        tmp_path,
+        [
+            _partial_scene(0, "old cue zero", 0.0, 4.0),
+            _partial_scene(1, "old cue one", 4.0, 8.0),
+        ],
+    )
+    detailed: list[int] = []
+
+    def fake_detail(**kwargs):
+        detailed.append(kwargs["index"])
+        return _partial_scene(
+            kwargs["index"], kwargs["cue_text"], kwargs["start"], kwargs["end"]
+        )
+
+    monkeypatch.setattr(
+        "content_machine.scene_planner._detail_one_scene", fake_detail
+    )
+    scenes = _detail_scenes(
+        beat_specs,
+        {"style_prompt": "ink"},
+        {},
+        {},
+        story_bible=_sample_bible(),
+        project_dir=tmp_path,
+        force=False,
+    )
+    assert detailed == [0, 1]  # both re-detailed, nothing stale reused
+    assert [s.cue_text for s in scenes] == ["new cue zero", "new cue one"]
+
+
+def test_detail_scenes_resumes_matching_partial(tmp_path, monkeypatch):
+    from content_machine.scene_planner import _detail_scenes, _save_partial_scenes
+
+    beat_specs = [_beat(0, "cue zero", 0.0, 3.0), _beat(1, "cue one", 3.0, 6.0)]
+    _save_partial_scenes(tmp_path, [_partial_scene(0, "cue zero", 0.0, 3.0)])
+    detailed: list[int] = []
+
+    def fake_detail(**kwargs):
+        detailed.append(kwargs["index"])
+        return _partial_scene(
+            kwargs["index"], kwargs["cue_text"], kwargs["start"], kwargs["end"]
+        )
+
+    monkeypatch.setattr(
+        "content_machine.scene_planner._detail_one_scene", fake_detail
+    )
+    scenes = _detail_scenes(
+        beat_specs,
+        {"style_prompt": "ink"},
+        {},
+        {},
+        story_bible=_sample_bible(),
+        project_dir=tmp_path,
+        force=False,
+    )
+    assert detailed == [1]  # scene 0 came from the matching partial
+    assert len(scenes) == 2
+
+
+def test_cue_plan_cache_invalidated_by_fingerprint(tmp_path):
+    from content_machine.scene_planner import (
+        _load_cue_plan,
+        _save_cue_plan,
+    )
+
+    beats = [_beat(0, "cue zero", 0.0, 3.0)]
+    _save_cue_plan(tmp_path, beats, fingerprint="align-hash-a:auto")
+    assert _load_cue_plan(tmp_path, fingerprint="align-hash-a:auto") is not None
+    # Different alignment or max_scenes → stale, must replan.
+    assert _load_cue_plan(tmp_path, fingerprint="align-hash-b:auto") is None
+    assert _load_cue_plan(tmp_path, fingerprint="align-hash-a:5") is None
+
+
+def test_drop_unresolvable_cues_keeps_order_and_warns():
+    from content_machine.models import ScriptWordTiming
+    from content_machine.scene_planner import _drop_unresolvable_cues
+
+    words = [
+        ScriptWordTiming(
+            index=i, word=w, start=i * 0.5, end=i * 0.5 + 0.4, sentence_id=0, surface=w
+        )
+        for i, w in enumerate(["the", "fox", "ran", "far", "away", "home"])
+    ]
+    kept = _drop_unresolvable_cues(
+        ["the fox", "not in script", "far away"], words
+    )
+    assert kept == ["the fox", "far away"]

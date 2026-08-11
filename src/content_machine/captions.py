@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 from content_machine.config import load_config
 from content_machine.models import AlignedTiming, ScriptWordTiming
@@ -14,18 +13,6 @@ CAPTIONS_ASS = "captions.ass"
 ALIGNED_TIMING_PATH = "aligned_timing.json"
 
 # Defaults match config/default.yaml video.captions
-_DEFAULTS = {
-    "max_chars_per_line": 42,
-    "max_lines": 2,
-    "max_cps": 17.0,
-    "min_cue_seconds": 0.833,
-    "gap_merge_seconds": 0.35,
-    "font_name": "Arial",
-    "font_size": 48,
-    "margin_v": 80,
-}
-
-
 @dataclass(frozen=True)
 class CaptionCue:
     start: float
@@ -65,24 +52,24 @@ def captions_ass_path(project_dir: Path) -> Path:
 
 
 def load_caption_settings() -> CaptionSettings:
+    """Config overlay on the dataclass defaults (single source of defaults)."""
     video = load_config().get("video") or {}
     raw = video.get("captions") or {}
     width, height = _parse_resolution(str(video.get("resolution", "1920x1080")))
+    d = CaptionSettings()
     return CaptionSettings(
-        max_chars_per_line=int(raw.get("max_chars_per_line", _DEFAULTS["max_chars_per_line"])),
-        max_lines=int(raw.get("max_lines", _DEFAULTS["max_lines"])),
-        max_cps=float(raw.get("max_cps", _DEFAULTS["max_cps"])),
-        min_cue_seconds=float(raw.get("min_cue_seconds", _DEFAULTS["min_cue_seconds"])),
-        gap_merge_seconds=float(
-            raw.get("gap_merge_seconds", _DEFAULTS["gap_merge_seconds"])
-        ),
-        font_name=str(raw.get("font_name", _DEFAULTS["font_name"])),
-        font_size=int(raw.get("font_size", _DEFAULTS["font_size"])),
-        margin_v=int(raw.get("margin_v", _DEFAULTS["margin_v"])),
+        max_chars_per_line=int(raw.get("max_chars_per_line", d.max_chars_per_line)),
+        max_lines=int(raw.get("max_lines", d.max_lines)),
+        max_cps=float(raw.get("max_cps", d.max_cps)),
+        min_cue_seconds=float(raw.get("min_cue_seconds", d.min_cue_seconds)),
+        gap_merge_seconds=float(raw.get("gap_merge_seconds", d.gap_merge_seconds)),
+        font_name=str(raw.get("font_name", d.font_name)),
+        font_size=int(raw.get("font_size", d.font_size)),
+        margin_v=int(raw.get("margin_v", d.margin_v)),
         play_res_x=width,
         play_res_y=height,
-        enabled=bool(raw.get("enabled", True)),
-        burn=bool(raw.get("burn", True)),
+        enabled=bool(raw.get("enabled", d.enabled)),
+        burn=bool(raw.get("burn", d.burn)),
     )
 
 
@@ -92,8 +79,10 @@ def _parse_resolution(res: str) -> tuple[int, int]:
 
 
 def _word_display(w: ScriptWordTiming) -> str:
-    surface = (w.surface or "").strip()
-    return surface if surface else w.word
+    surface = (w.surface or "").strip() or w.word
+    # Source backslashes would read as ASS control sequences (\N, \h) after
+    # wrapping inserts the one intentional \N — neutralize them up front.
+    return surface.replace("\\", "/")
 
 
 def _join_words(words: list[ScriptWordTiming]) -> str:
@@ -261,12 +250,14 @@ def _apply_gap_policy(
             if 0 < gap < settings.gap_merge_seconds:
                 end = nxt
             elif gap <= 0:
-                # Overlap / touching — clamp end just before next (1ms).
-                end = max(start + 0.001, nxt)
+                # Overlap / touching — clamp end just before next. 10ms, not
+                # 1ms: ASS timestamps round to centiseconds, so a 1ms cue
+                # would render start == end (invisible).
+                end = max(start + 0.01, nxt)
         if out and start < out[-1].end:
             start = out[-1].end
         if end <= start:
-            end = start + 0.001
+            end = start + 0.01
         out.append(CaptionCue(start=start, end=end, text=cue.text))
     return out
 
@@ -379,16 +370,3 @@ def build_captions(
     return CaptionsArtifacts(
         srt_path=srt_path, ass_path=ass_path, cue_count=len(cues)
     )
-
-
-def captions_config_snapshot() -> dict[str, Any]:
-    s = load_caption_settings()
-    return {
-        "enabled": s.enabled,
-        "burn": s.burn,
-        "max_chars_per_line": s.max_chars_per_line,
-        "max_lines": s.max_lines,
-        "max_cps": s.max_cps,
-        "min_cue_seconds": s.min_cue_seconds,
-        "gap_merge_seconds": s.gap_merge_seconds,
-    }

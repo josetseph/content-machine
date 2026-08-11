@@ -37,13 +37,35 @@ class ResolvedCue:
     start: float
 
 
+def _normalized_haystack(
+    words: list[ScriptWordTiming],
+) -> tuple[list[str], list[int]]:
+    """Normalized tokens + their word indexes, skipping words that normalize
+    to nothing (standalone em dashes, ellipses, bare quotes) — tokenize_phrase
+    drops those from the cue side, so keeping them in the haystack would make
+    exact script phrases unresolvable."""
+    hay: list[str] = []
+    idx: list[int] = []
+    for wi, w in enumerate(words):
+        tok = normalize_token(w.word)
+        if tok:
+            hay.append(tok)
+            idx.append(wi)
+    return hay, idx
+
+
 def find_cue_word_index(
     words: list[ScriptWordTiming],
     cue_text: str,
     *,
     min_index: int = 0,
+    haystack: tuple[list[str], list[int]] | None = None,
 ) -> int:
-    """Find the first word index where ``cue_text`` matches as a contiguous token run."""
+    """Find the first word index where ``cue_text`` matches as a contiguous token run.
+
+    Pass a prebuilt ``haystack`` (from ``_normalized_haystack``) when resolving
+    many cues against the same words — building it dominates on long scripts.
+    """
     cue_tokens = tokenize_phrase(cue_text)
     if not cue_tokens:
         raise ValueError(f"Empty cue_text {cue_text!r}")
@@ -51,16 +73,9 @@ def find_cue_word_index(
         raise ValueError("No aligned words available to resolve cues")
 
     n = len(cue_tokens)
-    # Skip words that normalize to nothing (standalone em dashes, ellipses,
-    # bare quotes) — tokenize_phrase drops them from the cue side, so keeping
-    # them in the haystack would make exact script phrases unresolvable.
-    hay: list[str] = []
-    hay_word_idx: list[int] = []
-    for wi, w in enumerate(words):
-        tok = normalize_token(w.word)
-        if tok:
-            hay.append(tok)
-            hay_word_idx.append(wi)
+    hay, hay_word_idx = (
+        haystack if haystack is not None else _normalized_haystack(words)
+    )
     start_at = 0
     while start_at < len(hay_word_idx) and hay_word_idx[start_at] < max(0, min_index):
         start_at += 1
@@ -79,10 +94,11 @@ def resolve_cues(
     words: list[ScriptWordTiming],
 ) -> list[ResolvedCue]:
     """Resolve ordered cues; each cue must appear at or after the previous match."""
+    haystack = _normalized_haystack(words)
     resolved: list[ResolvedCue] = []
     cursor = 0
     for cue in cue_texts:
-        idx = find_cue_word_index(words, cue, min_index=cursor)
+        idx = find_cue_word_index(words, cue, min_index=cursor, haystack=haystack)
         resolved.append(
             ResolvedCue(cue_text=cue, word_index=idx, start=float(words[idx].start))
         )
@@ -195,43 +211,62 @@ def split_long_holds(
     if not cues or max_hold_sec <= 0 or len(words) < 4:
         return cues
 
+    # Resolve ONCE, then split by word index — inserted cues carry their own
+    # index from pick_split_cue, so no re-resolution is needed. Every over-long
+    # window splits per round (previously one split per full re-resolve, which
+    # was minutes of O(k²·w) Python on hour-long chapters).
+    entries: list[tuple[str, int]] = [
+        (r.cue_text, r.word_index) for r in resolve_cues(cues, words)
+    ]
+    seen = {c.lower() for c in cues}
+    unsplittable: set[int] = set()
+
     while True:
-        resolved = resolve_cues(cues, words)
-        windows = build_display_windows(
-            resolved, audio_duration=audio_duration, lead_with_first=True
-        )
-        longest_i = max(range(len(windows)), key=lambda i: windows[i][1] - windows[i][0])
-        dur = windows[longest_i][1] - windows[longest_i][0]
-        if dur <= max_hold_sec:
+        starts = [float(words[wi].start) for _, wi in entries]
+        if starts:
+            starts[0] = 0.0
+        for i in range(1, len(starts)):
+            if starts[i] < starts[i - 1]:
+                starts[i] = starts[i - 1]
+
+        inserted = False
+        new_entries: list[tuple[str, int]] = []
+        for i, (cue, wi) in enumerate(entries):
+            new_entries.append((cue, wi))
+            start_t = starts[i]
+            end_t = starts[i + 1] if i + 1 < len(starts) else float(audio_duration)
+            end_w = entries[i + 1][1] if i + 1 < len(entries) else len(words)
+            if end_t - start_t <= max_hold_sec or wi in unsplittable:
+                continue
+            if end_w - wi < 6:
+                unsplittable.add(wi)
+                continue
+
+            new_cue, split_w = pick_split_cue(words, wi, end_w)
+            # Avoid duplicating an existing cue string (re-resolution downstream
+            # matches by text, so duplicates would land on the wrong word).
+            if new_cue.lower() in seen:
+                # Nudge one word forward.
+                mid = wi + (end_w - wi) // 2 + 1
+                if mid >= end_w - 1:
+                    unsplittable.add(wi)
+                    continue
+                new_cue = " ".join(
+                    (w.surface or w.word) for w in words[mid : mid + min(3, end_w - mid)]
+                )
+                split_w = mid
+                if new_cue.lower() in seen:
+                    unsplittable.add(wi)
+                    continue
+            seen.add(new_cue.lower())
+            new_entries.append((new_cue, split_w))
+            inserted = True
+
+        entries = new_entries
+        if not inserted:
             break
 
-        # Word span for this window.
-        start_w = resolved[longest_i].word_index
-        end_w = (
-            resolved[longest_i + 1].word_index
-            if longest_i + 1 < len(resolved)
-            else len(words)
-        )
-        if end_w - start_w < 6:
-            break  # cannot split further usefully
-
-        new_cue, _ = pick_split_cue(words, start_w, end_w)
-        # Insert after longest_i
-        insert_at = longest_i + 1
-        # Avoid duplicating an existing cue string in the same neighborhood.
-        if new_cue.lower() in {c.lower() for c in cues}:
-            # Nudge one word forward.
-            mid = start_w + (end_w - start_w) // 2 + 1
-            if mid >= end_w - 1:
-                break
-            new_cue = " ".join(
-                (w.surface or w.word) for w in words[mid : mid + min(3, end_w - mid)]
-            )
-            if new_cue.lower() in {c.lower() for c in cues}:
-                break  # nudged cue still collides — stop splitting this window
-        cues.insert(insert_at, new_cue)
-
-    return cues
+    return [c for c, _ in entries]
 
 
 def timeline_duration(aligned: AlignedTiming) -> float:

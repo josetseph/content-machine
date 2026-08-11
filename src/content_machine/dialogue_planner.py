@@ -115,7 +115,9 @@ def _ascii_double_quote_looks_like_opener(script: str, j: int) -> bool:
     if not (prev.isspace() or prev in "([{/"):
         return False
     if not nxt or nxt.isspace():
-        return True
+        # `" ` followed by space/EOF reads as a closer (as in `"Wait — " he
+        # said`) — real openers are immediately followed by content.
+        return False
     return nxt.isalnum() or nxt in "'\"“‘"
 
 

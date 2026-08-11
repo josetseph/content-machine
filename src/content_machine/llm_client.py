@@ -103,6 +103,22 @@ def strip_thinking(text: str) -> str:
     return text.strip()
 
 
+class PromptTooLargeError(RuntimeError):
+    """Prompt cannot fit the context window — deterministic, never retried."""
+
+
+def _effective_n_ctx(cfg: dict[str, Any]) -> int:
+    """The n_ctx the llama.cpp loader will actually run with.
+
+    Mirrors ``_get_llama``: defaults to 32768 and is raised to
+    max_tokens + prompt_reserve_tokens when the configured value is smaller.
+    """
+    max_tokens = int(cfg.get("max_tokens", 18432))
+    prompt_reserve = int(cfg.get("prompt_reserve_tokens", 8192))
+    n_ctx = int(cfg.get("n_ctx", 32768) or 32768)
+    return max(n_ctx, max_tokens + prompt_reserve)
+
+
 class LLMClient:
     """LLM backend. Default is in-process llama.cpp (GGUF); LM Studio remains optional."""
 
@@ -272,21 +288,20 @@ class LLMClient:
 
         llama.cpp rejects the request entirely when
         ``prompt_tokens + max_tokens > n_ctx``. Char/4 is a coarse estimate;
-        leave slack for chat-template overhead.
+        leave slack for chat-template overhead. Uses the same effective n_ctx
+        the loader will actually run with (``_effective_n_ctx``).
         """
         if self.max_tokens <= 0:
             return None
-        n_ctx = int(self.cfg.get("n_ctx", 0) or 0)
-        if n_ctx <= 0:
-            return self.max_tokens
+        n_ctx = _effective_n_ctx(self.cfg)
         prompt_chars = sum(len(str(m.get("content") or "")) for m in messages)
         # Slightly pessimistic vs chars/4 so we don't overshoot tokenization.
         prompt_est = max(1, (prompt_chars + 2) // 3) + 256
         room = n_ctx - prompt_est
         if room < 256:
-            raise ValueError(
-                f"Requested tokens ({prompt_est + self.max_tokens}) exceed "
-                f"context window of {n_ctx}"
+            raise PromptTooLargeError(
+                f"Prompt (~{prompt_est} tokens) nearly fills the context "
+                f"window of {n_ctx}; shrink the payload or raise llm.n_ctx."
             )
         fitted = min(self.max_tokens, room)
         if fitted < self.max_tokens and self.log_stream:
@@ -311,23 +326,15 @@ class LLMClient:
             create_kwargs["chat_template_kwargs"] = {
                 "enable_thinking": self.enable_thinking,
             }
-        if self.log_stream:
-            return self._chat_llama_cpp_stream(llm, create_kwargs)
-        response = llm.create_chat_completion(**create_kwargs)
-        choice = response["choices"][0]["message"]
-        raw = (choice.get("content") or "").strip()
-        reasoning = (choice.get("reasoning_content") or "").strip()
-        if reasoning and reasoning not in raw:
-            raw = f"<|channel>thought\n{reasoning}\n<channel|>{raw}"
-        _raise_if_degeneration(raw)
-        thinking, answer = extract_thinking(raw)
-        if not thinking and reasoning:
-            thinking = reasoning
-        return ChatResult(raw=raw, thinking=thinking, answer=answer)
+        # Always consume via the stream so the repetition-loop abort can fire
+        # early; log_stream only controls whether tokens echo to stderr.
+        return self._chat_llama_cpp_stream(llm, create_kwargs)
 
     def _chat_llama_cpp_stream(self, llm: Any, create_kwargs: dict[str, Any]) -> ChatResult:
-        """Stream tokens to stderr live (LM Studio–style) while collecting the full text."""
-        print("\n─── LLM stream ───", file=sys.stderr, flush=True)
+        """Stream tokens (echo to stderr when log_stream) while collecting full text."""
+        echo = self.log_stream
+        if echo:
+            print("\n─── LLM stream ───", file=sys.stderr, flush=True)
         parts: list[str] = []
         stream_kwargs = dict(create_kwargs, stream=True)
         try:
@@ -339,11 +346,17 @@ class LLMClient:
             )
             choice = response["choices"][0]["message"]
             raw = (choice.get("content") or "").strip()
+            reasoning = (choice.get("reasoning_content") or "").strip()
+            if reasoning and reasoning not in raw:
+                raw = f"<|channel>thought\n{reasoning}\n<channel|>{raw}"
             _raise_if_degeneration(raw)
             thinking, answer = extract_thinking(raw)
-            if raw:
-                print(raw, file=sys.stderr, flush=True)
-            print("─── end stream ───\n", file=sys.stderr, flush=True)
+            if not thinking and reasoning:
+                thinking = reasoning
+            if echo:
+                if raw:
+                    print(raw, file=sys.stderr, flush=True)
+                print("─── end stream ───\n", file=sys.stderr, flush=True)
             return ChatResult(raw=raw, thinking=thinking, answer=answer)
 
         reasoning_parts: list[str] = []
@@ -363,21 +376,24 @@ class LLMClient:
                 parts.append(content_piece)
             else:
                 reasoning_parts.append(reasoning_piece)
-            print(piece, end="", file=sys.stderr, flush=True)
+            if echo:
+                print(piece, end="", file=sys.stderr, flush=True)
             # Abort early so a runaway ordinal loop doesn't burn the full max_tokens.
             if (len(parts) + len(reasoning_parts)) % 32 == 0:
                 so_far = "".join(reasoning_parts) + "".join(parts)
                 if _ORDINAL_LOOP_RE.search(so_far):
-                    print(
-                        "\n─── abort: repetition loop detected ───\n",
-                        file=sys.stderr,
-                        flush=True,
-                    )
+                    if echo:
+                        print(
+                            "\n─── abort: repetition loop detected ───\n",
+                            file=sys.stderr,
+                            flush=True,
+                        )
                     raise RuntimeError(
                         "LLM entered a repetition loop (ordinal/or-the cascade). "
                         "Retrying with a fresh sample."
                     )
-        print("\n─── end stream ───\n", file=sys.stderr, flush=True)
+        if echo:
+            print("\n─── end stream ───\n", file=sys.stderr, flush=True)
         raw = "".join(parts).strip()
         reasoning = "".join(reasoning_parts).strip()
         if reasoning and reasoning not in raw:
@@ -465,6 +481,9 @@ class LLMClient:
                         n_ctx=int(self.cfg.get("n_ctx", 0)) or None,
                         enable_thinking=self.enable_thinking,
                     )
+                    if isinstance(exc, PromptTooLargeError):
+                        # Deterministic — an identical prompt cannot fit on retry.
+                        raise
                     if attempt < retries:
                         print(
                             f"LLM JSON attempt {attempt + 1}/{retries + 1} failed "
@@ -529,16 +548,14 @@ def _get_llama(cfg: dict[str, Any]) -> Any:
         ) from exc
 
     max_tokens = int(cfg.get("max_tokens", 18432))
-    prompt_reserve = int(cfg.get("prompt_reserve_tokens", 8192))
-    n_ctx = int(cfg.get("n_ctx", 32768))
-    min_ctx = max_tokens + prompt_reserve
-    if n_ctx < min_ctx:
+    configured_ctx = int(cfg.get("n_ctx", 32768) or 32768)
+    n_ctx = _effective_n_ctx(cfg)
+    if n_ctx != configured_ctx:
         print(
-            f"Raising n_ctx {n_ctx} → {min_ctx} "
-            f"(max_tokens={max_tokens} + prompt_reserve={prompt_reserve})",
+            f"Raising n_ctx {configured_ctx} → {n_ctx} "
+            "(max_tokens + prompt_reserve_tokens)",
             file=sys.stderr,
         )
-        n_ctx = min_ctx
 
     n_gpu_layers = int(cfg.get("n_gpu_layers", -1))
     n_threads = cfg.get("n_threads")
@@ -673,16 +690,23 @@ def _fix_invalid_json_escapes(text: str) -> str:
     return "".join(out)
 
 
-def _repair_llm_json(text: str) -> str:
-    """Best-effort fixups for common LLM JSON mistakes."""
+def _repair_llm_json(text: str, *, aggressive: bool = False) -> str:
+    """Best-effort fixups for common LLM JSON mistakes.
+
+    ``aggressive`` adds rules that can corrupt VALID constructs (e.g. arrays
+    mixing strings and objects) — only applied as a last-resort candidate
+    after the safe repairs failed to parse.
+    """
     text = _fix_invalid_json_escapes(text)
     # `,"}` / `,"]` — started next key then abandoned the object/array.
     text = re.sub(r',\s*"\s*([}\]])', r"\1", text)
     # `},"{"next` — stray quote between array objects.
     text = re.sub(r'\}\s*,\s*"\s*\{', "},{", text)
-    # `"…", {"next` — closed a string then started next object without `}`
-    # (common when cue_text contains escaped quotes).
-    text = re.sub(r'"\s*,\s*\{\s*"', '"}, {"', text)
+    if aggressive:
+        # `"…", {"next` — closed a string then started next object without `}`
+        # (common when cue_text contains escaped quotes). Corrupts legitimate
+        # `["a", {"b": 1}]`, hence aggressive-only.
+        text = re.sub(r'"\s*,\s*\{\s*"', '"}, {"', text)
     # Trailing commas before } or ].
     prev = None
     while prev != text:
@@ -718,7 +742,11 @@ def _parse_json(text: str) -> Any:
 
     last_error: Exception | None = None
     for candidate in candidates:
-        for attempt in (candidate, _repair_llm_json(candidate)):
+        for attempt in (
+            candidate,
+            _repair_llm_json(candidate),
+            _repair_llm_json(candidate, aggressive=True),
+        ):
             try:
                 return json.loads(attempt)
             except json.JSONDecodeError as exc:

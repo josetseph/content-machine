@@ -422,3 +422,15 @@ def test_generate_voice_turns_switches_refs(tmp_path: Path, monkeypatch):
     assert len(prompts_created) == 2
     assert clone_calls == ["Once upon a time.", "Hello there."]
     assert elapsed >= 0
+
+
+def test_find_quote_spans_space_before_closer_stays_closed():
+    """A closing `"` after a space (`"Wait — " he said`) must close the quote —
+    misreading it as an opener sent narration to a character voice in TTS."""
+    spans = find_quote_spans(
+        '"Wait — " he said, and the room went quiet.\n\nMore narration follows.'
+    )
+    assert [s.text for s in spans] == ['"Wait — "']
+
+    spans2 = find_quote_spans('She sighed, "Well… " and walked away. More narration.')
+    assert [s.text for s in spans2] == ['"Well… "']

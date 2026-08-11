@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import functools
+import hashlib
+import json
 import subprocess
 from pathlib import Path
 
@@ -24,6 +27,7 @@ def assemble_video(
     from content_machine.captions import (
         build_captions,
         captions_ass_path,
+        captions_srt_path,
         load_caption_settings,
     )
     from content_machine.models import ImageManifest, ImageManifestEntry, SceneManifest
@@ -78,6 +82,11 @@ def assemble_video(
             "Run plan-scenes and generate-images first."
         )
 
+    if write_captions:
+        # Build caption files up front: validates aligned_timing BEFORE the
+        # expensive segment encode, and the burn/soft mux reads them below.
+        build_captions(project_dir, settings=cap_settings)
+
     reporter.log(
         f"Building absolute timeline ({len(timeline.images)} stills, "
         f"audio {audio_duration:.1f}s)..."
@@ -100,110 +109,126 @@ def assemble_video(
     concat_list = clips_dir / "concat_list.txt"
     concat_list.write_text("".join(_concat_line(p) for p in segment_files))
     output = project_dir / output_name
-    with reporter.indeterminate("Muxing full audio with ffmpeg"):
-        # Segments share codec/size/fps/pixfmt, so concat stream-copies the video
-        # (no second encode pass). Explicit -t locks length to the audio file so
-        # narration is never truncated against a compacted video track.
-        if burn_captions:
-            bare = clips_dir / f"_bare_{output_name}"
-            _run_ffmpeg(
-                [
-                    "ffmpeg", "-y",
-                    "-f", "concat", "-safe", "0", "-i", str(concat_list),
-                    "-i", str(audio),
-                    "-c:v", "copy",
-                    "-c:a", "aac",
-                    "-t", str(audio_duration),
-                    "-map", "0:v:0", "-map", "1:a:0",
-                    str(bare),
-                ]
-            )
-            if write_captions or not captions_ass_path(project_dir).exists():
-                build_captions(project_dir, settings=cap_settings)
-            ass = captions_ass_path(project_dir)
-            if not ass.exists():
-                raise FileNotFoundError(
-                    f"Missing {ass} for burn-in. Run generate-captions first."
-                )
+
+    # Base mux: concat stream-copies the video (segments share codec/size/fps/
+    # pixfmt — no second encode pass). Explicit -t locks length to the audio
+    # file so narration is never truncated against a compacted video track.
+    base_cmd = [
+        "ffmpeg", "-y",
+        "-f", "concat", "-safe", "0", "-i", str(concat_list),
+        "-i", str(audio),
+        "-c:a", "aac",
+        "-t", str(audio_duration),
+        "-map", "0:v:0", "-map", "1:a:0",
+    ]
+
+    burn_filter: str | None = None
+    if burn_captions:
+        ass = captions_ass_path(project_dir)
+        burn_filter = _caption_burn_vf(ass)
+        if burn_filter is not None:
             reporter.log(f"Burning captions from {ass.name}…")
-            # Final-pass re-encode: ASS filter needs a decoded video stream.
-            burn_filter = _caption_burn_vf(ass)
-            if burn_filter is not None:
-                _run_ffmpeg(
-                    [
-                        "ffmpeg", "-y",
-                        "-i", str(bare),
-                        "-vf", burn_filter,
-                        "-c:v", "libx264",
-                        "-pix_fmt", "yuv420p",
-                        "-c:a", "copy",
-                        str(output),
-                    ]
-                )
-            else:
-                # Homebrew ffmpeg bottles often omit libass → no ass/subtitles filters.
-                srt = project_dir / "captions.srt"
-                if write_captions or not srt.exists():
-                    build_captions(project_dir, settings=cap_settings)
-                if not srt.exists():
-                    raise RuntimeError(
-                        "Cannot burn captions: this ffmpeg build has no 'ass'/'subtitles' "
-                        "filters (libass missing), and captions.srt is absent. "
-                        "Install ffmpeg with libass, or run assemble with --no-captions."
-                    )
-                reporter.log(
-                    "Warning: ffmpeg has no libass (ass/subtitles filters missing). "
-                    "Muxing soft SRT subtitles instead of burning ASS. "
-                    "For burned-in captions, install an ffmpeg build with libass."
-                )
-                _run_ffmpeg(
-                    [
-                        "ffmpeg", "-y",
-                        "-i", str(bare),
-                        "-i", str(srt),
-                        "-c:v", "copy",
-                        "-c:a", "copy",
-                        "-c:s", "mov_text",
-                        "-map", "0:v:0",
-                        "-map", "0:a:0",
-                        "-map", "1:0",
-                        "-metadata:s:s:0", "language=eng",
-                        str(output),
-                    ]
-                )
-            bare.unlink(missing_ok=True)
+            # Single pass: the concat demuxer feeds the ASS filter directly —
+            # no intermediate file, same number of lossy generations. CRF 18
+            # keeps the second x264 generation visually lossless.
+            cmd = [
+                *base_cmd,
+                "-vf", burn_filter,
+                "-c:v", "libx264", "-crf", "18",
+                "-pix_fmt", "yuv420p",
+                str(output),
+            ]
+            mode = "burn"
         else:
-            _run_ffmpeg(
-                [
-                    "ffmpeg", "-y",
-                    "-f", "concat", "-safe", "0", "-i", str(concat_list),
-                    "-i", str(audio),
-                    "-c:v", "copy",
-                    "-c:a", "aac",
-                    "-t", str(audio_duration),
-                    "-map", "0:v:0", "-map", "1:a:0",
-                    str(output),
-                ]
+            # Homebrew ffmpeg bottles often omit libass → no ass/subtitles
+            # filters. Fall back to muxing soft SRT subtitles.
+            reporter.log(
+                "Warning: ffmpeg has no libass (ass/subtitles filters missing). "
+                "Muxing soft SRT subtitles instead of burning ASS. "
+                "For burned-in captions, install an ffmpeg build with libass."
             )
-            if write_captions:
-                build_captions(project_dir, settings=cap_settings)
+            srt = captions_srt_path(project_dir)
+            cmd = [
+                "ffmpeg", "-y",
+                "-f", "concat", "-safe", "0", "-i", str(concat_list),
+                "-i", str(audio),
+                "-i", str(srt),
+                "-c:v", "copy",
+                "-c:a", "aac",
+                "-c:s", "mov_text",
+                "-t", str(audio_duration),
+                "-map", "0:v:0", "-map", "1:a:0", "-map", "2:0",
+                "-metadata:s:s:0", "language=eng",
+                str(output),
+            ]
+            mode = "soft"
+    else:
+        cmd = [*base_cmd, "-c:v", "copy", str(output)]
+        mode = "plain"
+
+    signature = _assemble_signature(
+        project_dir,
+        mode=mode,
+        concat_text=concat_list.read_text(),
+        audio=audio,
+        audio_duration=audio_duration,
+        burn=burn_filter is not None,
+    )
+    meta = clips_dir / f"{output_name}.meta"
+    if output.exists() and meta.exists() and meta.read_text() == signature:
+        reporter.log(f"Skipping mux (unchanged): {output}")
+        return output
+
+    with reporter.indeterminate("Muxing full audio with ffmpeg"):
+        _run_ffmpeg(cmd)
+    meta.write_text(signature)
     reporter.log(f"Assembled {output}")
     return output
 
 
+def _assemble_signature(
+    project_dir: Path,
+    *,
+    mode: str,
+    concat_text: str,
+    audio: Path,
+    audio_duration: float,
+    burn: bool,
+) -> str:
+    """Cache key for the final mux — burning re-encodes the whole video, so a
+    re-run with unchanged segments/captions/audio must be a no-op."""
+    from content_machine.captions import captions_ass_path, captions_srt_path
+
+    caption_file = (
+        captions_ass_path(project_dir) if burn else captions_srt_path(project_dir)
+    )
+    cap_digest = ""
+    if mode != "plain" and caption_file.exists():
+        cap_digest = hashlib.sha256(caption_file.read_bytes()).hexdigest()[:16]
+    payload = {
+        "mode": mode,
+        "concat": hashlib.sha256(concat_text.encode()).hexdigest()[:16],
+        "captions": cap_digest,
+        "audio": f"{audio.resolve()}:{audio.stat().st_mtime_ns}",
+        "duration": round(float(audio_duration), 3),
+    }
+    return json.dumps(payload, sort_keys=True)
+
+
 def _ffmpeg_filter_path(path: Path) -> str:
-    """Escape a filesystem path for use inside an ffmpeg filtergraph argument."""
+    """Escape a filesystem path for use inside an ffmpeg filtergraph argument.
+
+    Filter option values pass through TWO parsers: the option parser
+    (specials ``\\ ' :``), then the filtergraph parser (``\\ ' [ ] , ; =``) —
+    so option-level specials need double escaping. Single-level escaping
+    breaks on any path containing ``'`` or ``:`` (e.g. O'Brien, C:\\...).
+    """
     text = str(path.resolve())
-    # ffmpeg filter escaping: \ : [ ] , ; ' =
-    out: list[str] = []
-    for ch in text:
-        if ch in "\\:[]',;=":
-            out.append("\\" + ch)
-        else:
-            out.append(ch)
-    return "".join(out)
+    level1 = "".join("\\" + ch if ch in "\\':" else ch for ch in text)
+    return "".join("\\" + ch if ch in "\\'[],;=" else ch for ch in level1)
 
 
+@functools.lru_cache(maxsize=8)
 def _ffmpeg_has_filter(name: str) -> bool:
     """True when this ffmpeg build registers the named video filter."""
     ffmpeg = find_ffmpeg()

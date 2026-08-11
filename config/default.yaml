@@ -94,7 +94,7 @@ alignment:
   words_per_minute: 150
 
 scene_planner:
-  max_scenes_per_minute: 12
+  max_scenes_per_minute: 20
   # Soft cap: after cue resolve, auto-insert mid-cues so no still holds longer than this.
   max_hold_sec: 7.0
 

@@ -521,18 +521,22 @@ def cleanup_project_cmd(project_dir: Path) -> None:
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
 @click.option("--output", "output_name", default="output.mp4")
 @click.option(
-    "--no-captions",
-    is_flag=True,
-    help="Skip soft caption files and ASS burn-in (keeps -c:v copy mux)",
+    "--captions/--no-captions",
+    "captions_flag",
+    default=None,
+    help=(
+        "Force captions on (burn) or off (keeps -c:v copy mux); "
+        "default follows video.captions config"
+    ),
 )
 @_with_project_log("assemble")
-def assemble(project_dir: Path, output_name: str, no_captions: bool) -> None:
+def assemble(project_dir: Path, output_name: str, captions_flag: bool | None) -> None:
     """Assemble final video with audio (burns captions by default)."""
     out = assemble_video(
         project_dir,
         motion_mode=default_motion_mode(),
         output_name=output_name,
-        captions=False if no_captions else None,
+        captions=captions_flag,
     )
     log_artifact(out)
     click.echo(f"Wrote {out}")

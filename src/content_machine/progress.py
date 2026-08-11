@@ -96,12 +96,19 @@ class PlainProgressReporter:
     def stage(self, name: str) -> Iterator[None]:
         self.log(f"▶ {name}")
         start = time.time()
+        # Push a frame (like the Rich reporter) so bare update() calls under a
+        # stage get counts + throttling instead of unthrottled description spam.
+        self._task_stack.append(
+            {"label": name, "total": None, "completed": 0.0, "start": start}
+        )
         try:
             yield
         except Exception:
+            self._task_stack.pop()
             self.log(f"✗ {name} · failed · {format_duration(time.time() - start)}")
             raise
         else:
+            self._task_stack.pop()
             self.log(f"✓ {name} · done · {format_duration(time.time() - start)}")
 
     @contextmanager
@@ -151,7 +158,12 @@ class PlainProgressReporter:
     ) -> None:
         if not self._task_stack:
             if description:
-                self.log(f"  {description}")
+                signature = f"|{description}"
+                now = time.time()
+                if signature != self._last_signature or now - self._last_print >= 15.0:
+                    self.log(f"  {description}")
+                    self._last_signature = signature
+                    self._last_print = now
             return
         state = self._task_stack[-1]
         if total is not None:
@@ -332,7 +344,16 @@ def bind_reporter(
     *,
     force_plain: bool | None = None,
 ) -> Iterator[ProgressReporter]:
-    """Bind a reporter for the current context (CLI stage / tests)."""
+    """Bind a reporter for the current context (CLI stage / tests).
+
+    Nested binds reuse the already-active reporter — starting a second Rich
+    ``Live`` display would raise ``rich.errors.LiveError``.
+    """
+    if reporter is None:
+        active = _reporter.get()
+        if active is not None:
+            yield active
+            return
     r = reporter if reporter is not None else create_reporter(force_plain=force_plain)
     token = _reporter.set(r)
     started_rich = False

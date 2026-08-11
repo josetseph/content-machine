@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -86,6 +87,31 @@ def test_find_quote_spans_curly_apostrophe_mid_word():
     spans = find_quote_spans(script)
     assert len(spans) == 1
     assert spans[0].text == "‘Don’t worry, it’s fine,’"
+
+
+def test_find_quote_spans_unclosed_stops_at_paragraph_not_next_quote():
+    """Missing closer must not swallow the next paragraph's dialogue opener."""
+    script = (
+        'She said, "Do it quickly, before the second wife comes.\n\n'
+        'But despite that, whispers grew. "Infertile," they said.\n\n'
+        '"Barren."\n\n'
+        "The end."
+    )
+    spans = find_quote_spans(script)
+    texts = [s.text for s in spans]
+    assert texts == [
+        '"Do it quickly, before the second wife comes.',
+        '"Infertile,"',
+        '"Barren."',
+    ]
+    assert not any(t.strip('"').strip() == "" for t in texts)
+
+
+def test_find_quote_spans_drops_empty_interior():
+    script = 'Lead-in "" between empties "ok" done.'
+    # Only the real quote should survive (empty "" dropped).
+    spans = find_quote_spans(script)
+    assert [s.text for s in spans] == ['"ok"']
 
 
 def test_match_known_character_token_overlap_not_role_maps():
@@ -235,6 +261,52 @@ def test_infer_speakers_llm_accepts_valid_payload(monkeypatch):
 
         def complete_json(self, system, user):
             return {"speakers": ["Sam", "Lee"]}
+
+    monkeypatch.setattr(
+        "content_machine.dialogue_planner.LLMClient",
+        FakeClient,
+    )
+    names = infer_speakers_llm(script, spans, known=["Sam", "Lee"])
+    assert names == ["Sam", "Lee"]
+
+
+def test_infer_speakers_llm_accepts_index_map_for_gaps(monkeypatch):
+    script = 'Sam said, "Go." Then Lee said, "Stay." Then Sam, "Again."'
+    spans = find_quote_spans(script)
+    assert len(spans) == 3
+
+    class FakeClient:
+        def require_configured_model(self):
+            return None
+
+        def complete_json(self, system, user):
+            payload = json.loads(user)
+            assert payload["quotes_needing_speakers"][0]["index"] == 1
+            return {"speakers": {"1": "Lee"}}
+
+    monkeypatch.setattr(
+        "content_machine.dialogue_planner.LLMClient",
+        FakeClient,
+    )
+    names = infer_speakers_llm(
+        script,
+        spans,
+        known=["Sam", "Lee"],
+        seed_speakers=["Sam", "", "Sam"],
+    )
+    assert names == ["Sam", "Lee", "Sam"]
+
+
+def test_infer_speakers_llm_tolerates_off_by_one_array(monkeypatch):
+    script = 'Sam said, "Go." Then Lee said, "Stay."'
+    spans = find_quote_spans(script)
+
+    class FakeClient:
+        def require_configured_model(self):
+            return None
+
+        def complete_json(self, system, user):
+            return {"speakers": ["Sam", "Lee", "Extra"]}
 
     monkeypatch.setattr(
         "content_machine.dialogue_planner.LLMClient",

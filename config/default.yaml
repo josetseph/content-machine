@@ -120,7 +120,8 @@ llm:
   # Penalize token reuse — backup against rare degeneration loops.
   repeat_penalty: 1.12
   flash_attn: false
-  log_stream: true
+  # Token streams to stderr — leave false; use CLI --debug for live dumps.
+  log_stream: false
   unload_after_use: true
   # LM Studio fallback (only used when provider: lmstudio):
   base_url: http://localhost:1234/v1
@@ -144,3 +145,15 @@ video:
   motion_mode: scene
   resolution: 1920x1080
   fps: 24
+  # Soft SRT/ASS from aligned_timing.json; burn ASS into output.mp4 on assemble.
+  captions:
+    enabled: true
+    burn: true
+    max_chars_per_line: 42
+    max_lines: 2
+    max_cps: 17
+    min_cue_seconds: 0.833
+    gap_merge_seconds: 0.35
+    font_name: Arial
+    font_size: 48
+    margin_v: 80

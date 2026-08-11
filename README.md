@@ -108,7 +108,7 @@ content-machine prepare-project "$PROJECT"      # LLM: characters (skip-if-exist
 # Optional: edit characters/*.yaml / style.yaml, then:
 #   content-machine prepare-project "$PROJECT" --force   # or plan-scenes --force alone
 content-machine generate-all-images "$PROJECT"  # ComfyUI: scene stills, then thumbnail
-content-machine assemble "$PROJECT"             # always rebuilds output.mp4
+content-machine assemble "$PROJECT"             # output.mp4 + captions.srt/.ass (burn-in by default)
 # Review title.txt / description.txt / thumbnail.png / output.mp4, then:
 content-machine upload "$PROJECT"               # YouTube PUBLIC
 content-machine cleanup-project "$PROJECT"      # clear artifacts when done
@@ -128,9 +128,10 @@ content-machine fetch-wattpad "$PROJECT" 'https://www.wattpad.com/632967598-…'
 | *(separate)*          | `plan-characters`, then `generate-voice` (auto `plan-dialogue` + pool cast + multi-voice clone), then `align` |
 | `prepare-project`     | `plan-characters` (skip-if-exists), `plan-scenes`, `plan-title`, `plan-description`, `plan-thumbnail` |
 | `generate-all-images` | scene stills + thumbnail (CLIP → diffusion → VAE; resume via disk artifacts)         |
-| `assemble`            | rebuild video from current manifests/images                                          |
+| `assemble`            | rebuild video from current manifests/images; captions.srt/.ass + ASS burn-in by default |
+| `generate-captions`   | write soft captions.srt + captions.ass from aligned_timing.json                      |
 | `upload`              | public YouTube upload (video + title/description/thumbnail)                          |
-| `cleanup-project`     | remove generated files; keep script / style / voices                                 |
+| `cleanup-project`     | remove generated files; keep script / style                                          |
 
 
 Batched LLM commands keep the model loaded for the whole group and unload once at the end. Re-running a batch after a crash skips finished outputs unless you pass `--force`.
@@ -260,7 +261,13 @@ content-machine plan-characters "$PROJECT"
 
 ### Scenes — `plan-scenes`
 
-LLM picks ordered **display cues** (exact phrases from the script). Code resolves each cue against Whisper words → absolute `start`/`end`. Long holds (> `max_hold_sec`, default 7s) get an auto mid-cue.
+Hierarchical LLM planning (fits local 16k context on long chapters):
+
+1. **Story bible** → `story_bible.json` (acts, entrances, locations, motifs; skip-if-exists unless `--force`)
+2. **Display cues** — exact script phrases, planned in chunks with the bible always present
+3. **Still prompts** — per scene, with bible + nearby scene window (not the full script/map)
+
+Code resolves each cue against Whisper words → absolute `start`/`end`. Long holds (> `max_hold_sec`, default 7s) get an auto mid-cue.
 
 Image prompts are labeled 6-part stills (same shape for `zimage` and `krea2`). See [Switch stills backend](#switch-stills-backend-z-image--krea-2).
 
@@ -319,11 +326,21 @@ content-machine generate-thumbnail "$PROJECT"
 
 Absolute-timeline holds (first still from t=0, last still through end of audio) + full audio mux → `output.mp4`.
 
+By default assemble also builds **captions** from `aligned_timing.json` (`captions.srt` + `captions.ass`) and **burns** the ASS into `output.mp4` (final ffmpeg re-encode). Soft files stay on disk for YouTube / editing. Captions follow reading-speed rules (max ~42 chars/line, ~17 CPS, min cue ~0.83s).
+
+If your ffmpeg build has no libass (common Homebrew bottles — `ffmpeg -filters` shows no `ass`/`subtitles`), assemble **falls back to soft SRT** muxed into `output.mp4` instead of burn-in. For true burned captions, install an ffmpeg with libass.
+
 ```bash
 content-machine assemble "$PROJECT"
+content-machine assemble "$PROJECT" --no-captions   # mux only (-c:v copy)
+content-machine generate-captions "$PROJECT"        # soft files only
 ```
 
-No `--force` needed; always rebuilds clips from current manifests/images.
+Re-run `generate-captions` / `assemble` after `align --force` so cue times match the new clocks. Config: `video.captions` in `config/default.yaml` (`enabled`, `burn`, font, CPL/CPS).
+
+No `--force` needed for assemble; always rebuilds clips from current manifests/images.
+
+**Sync check:** after a burn-in assemble, watch the first 15–20s of `output.mp4` and confirm captions land on the spoken words before trusting a full export.
 
 ### Upload — `upload` (manual)
 
@@ -340,7 +357,7 @@ Upload leaves project files in place. When you are done reviewing / iterating:
 content-machine cleanup-project "$PROJECT"
 ```
 
-That removes generated artifacts and keeps `script.txt`, `style.yaml`, `style_brief.txt`, and `voices/`.
+That removes generated artifacts (including `voices/`) and keeps `script.txt`, `style.yaml`, and `style_brief.txt`.
 
 **Setup (once):**
 
@@ -369,7 +386,7 @@ That forces a fresh browser login and rewrites `secrets/youtube_token.json`. You
 ### Timing
 
 1. **Align** maps every script word to a Whisper timestamp.
-2. **plan-scenes** asks the LLM for cut-in phrases (`cue_text`), not sentence groups.
+2. **plan-scenes** builds a story bible, then asks the LLM for cut-in phrases (`cue_text`) in chunks (bible always present).
 3. Cues resolve to wall-clock times; each still holds until the next cue (last still to end of audio).
 4. **Assemble** builds that absolute timeline and muxes the **full** audio file (no compacted concat / `-shortest` truncation).
 
@@ -456,6 +473,9 @@ projects/my-video/
   characters/*.yaml
   whisper_raw.json
   aligned_timing.json       # sentences + words (cue clock)
+  story_bible.json          # hierarchical continuity (acts/motifs/entrances)
+  cue_plan.json             # resolved beats (resume-friendly)
+  scene_manifest.partial.json  # in-progress still prompts (deleted when done)
   scene_manifest.json       # cues, windows, image prompts
   images/scene_XXX.png
   image_manifests/scene.json
@@ -480,11 +500,16 @@ projects/my-video/
 
 Every CLI stage appends to `logs/`:
 
-- `pipeline.jsonl` — structured events
-- `pipeline.log` — human-readable (full LLM payloads, image prompts)
+- `pipeline.jsonl` — structured events (compact by default)
+- `pipeline.log` — human-readable mirror
 - `sessions/<timestamp>-<stage>.log` — per invocation
 
----
+Default logs keep LLM/image payloads short (sizes + metadata). For full prompts,
+thinking, raw responses, and live token streams:
+
+```bash
+content-machine --debug plan-scenes projects/current
+```
 
 
 

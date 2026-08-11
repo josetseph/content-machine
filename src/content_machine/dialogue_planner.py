@@ -104,6 +104,31 @@ def script_has_quoted_dialogue(script: str) -> bool:
     return bool(find_quote_spans(script))
 
 
+def _ascii_double_quote_looks_like_opener(script: str, j: int) -> bool:
+    """True when ASCII ``"`` at ``j`` looks like a new opener, not a closer.
+
+    Same-glyph open/close makes ``"Word`` after whitespace look like a closer for a
+    previous unclosed quote; that cascades into bogus ``"\\n\\n"`` spans.
+    """
+    prev = script[j - 1] if j > 0 else ""
+    nxt = script[j + 1] if j + 1 < len(script) else ""
+    if not (prev.isspace() or prev in "([{/"):
+        return False
+    if not nxt or nxt.isspace():
+        return True
+    return nxt.isalnum() or nxt in "'\"“‘"
+
+
+def _quote_interior(text: str, opener: str, closer: str) -> str:
+    """Strip outer quote glyphs; used to drop empty ``\"\\n\\n\"`` false spans."""
+    body = text
+    if opener and body.startswith(opener):
+        body = body[len(opener) :]
+    if closer and body.endswith(closer):
+        body = body[: -len(closer)]
+    return body
+
+
 def find_quote_spans(script: str) -> list[QuoteSpan]:
     """Find dialogue quote spans as exact script slices (including quote marks)."""
     spans: list[QuoteSpan] = []
@@ -142,20 +167,34 @@ def find_quote_spans(script: str) -> list[QuoteSpan]:
                 ):
                     j += 1
                     continue
+                # ASCII ": opener-looking " is a new quote, not this one's closer.
+                if opener == closer == '"' and _ascii_double_quote_looks_like_opener(
+                    script, j
+                ):
+                    end = j
+                    break
                 end = j + len(closer)
                 break
-            # New opening quote of same style → treat previous as unclosed to here.
-            if script.startswith(opener, j) and j > i + len(opener):
+            # Distinct opener glyph: new opening ends the previous unclosed span.
+            if (
+                opener != closer
+                and script.startswith(opener, j)
+                and j > i + len(opener)
+            ):
+                end = j
+                break
+            # Unclosed quote across a paragraph break → end before the blank line.
+            if script.startswith("\n\n", j):
                 end = j
                 break
             j += 1
         if end is None:
-            # Unclosed quote (common for long speeches): take through next blank line or EOF.
-            para = script.find("\n\n", i + len(opener))
-            end = para if para != -1 else n
+            # Unclosed quote through EOF.
+            end = n
 
         text = script[start:end]
-        if text.strip():
+        interior = _quote_interior(text, opener or "", closer or "")
+        if text.strip() and interior.strip():
             spans.append(QuoteSpan(start=start, end=end, text=text))
         i = end
 
@@ -436,20 +475,78 @@ def apply_structural_continuation(
     return out
 
 
-def _parse_speakers_payload(data: Any, n: int) -> list[str] | None:
+def _coerce_speaker_item(item: Any) -> str:
+    if isinstance(item, dict):
+        name = str(item.get("speaker") or item.get("name") or "").strip()
+    else:
+        name = str(item).strip()
+    return _normalize_speaker_name(name)
+
+
+def _parse_speakers_payload(
+    data: Any,
+    n: int,
+    *,
+    empty_idxs: list[int] | None = None,
+) -> list[str] | None:
+    """Parse LLM speaker payload into a length-``n`` list.
+
+    Accepts:
+    - full ``speakers`` array of length ``n`` (also tolerates ``n+1`` by truncation)
+    - ``speakers`` object / list of ``{index, speaker}`` covering ``empty_idxs`` only
+    """
     if not isinstance(data, dict):
         return None
     raw = data.get("speakers")
-    if not isinstance(raw, list) or len(raw) != n:
-        return None
-    out: list[str] = []
-    for item in raw:
-        if isinstance(item, dict):
-            name = str(item.get("speaker") or item.get("name") or "").strip()
+    need = list(empty_idxs) if empty_idxs is not None else list(range(n))
+
+    # Index map: {"12": "Name", ...} or [{"index": 12, "speaker": "Name"}, ...]
+    if isinstance(raw, dict) or (
+        isinstance(raw, list)
+        and raw
+        and all(isinstance(x, dict) and ("index" in x or "i" in x) for x in raw)
+    ):
+        by_idx: dict[int, str] = {}
+        if isinstance(raw, dict):
+            items = raw.items()
+            for key, val in items:
+                try:
+                    idx = int(key)
+                except (TypeError, ValueError):
+                    continue
+                by_idx[idx] = _coerce_speaker_item(val)
         else:
-            name = str(item).strip()
-        out.append(_normalize_speaker_name(name))
-    return out
+            for item in raw:
+                try:
+                    idx = int(item.get("index", item.get("i")))
+                except (TypeError, ValueError):
+                    continue
+                by_idx[idx] = _coerce_speaker_item(item)
+        if any(i not in by_idx or not by_idx[i] for i in need):
+            return None
+        out = [""] * n
+        for i in need:
+            out[i] = by_idx[i]
+        return out
+
+    if not isinstance(raw, list):
+        return None
+
+    # Full array — exact length, or common off-by-one (truncate extras).
+    if len(raw) == n or len(raw) == n + 1:
+        items = raw[:n]
+        return [_coerce_speaker_item(item) for item in items]
+
+    # Array covering only the empty slots (same order as empty_idxs).
+    if empty_idxs is not None and len(raw) == len(empty_idxs):
+        out = [""] * n
+        for idx, item in zip(empty_idxs, raw):
+            out[idx] = _coerce_speaker_item(item)
+        if any(not out[i] for i in empty_idxs):
+            return None
+        return out
+
+    return None
 
 
 def infer_speakers_llm(
@@ -463,7 +560,7 @@ def infer_speakers_llm(
     """Ask LLM only for speaker names (not full script text). Retries; raises on failure.
 
     When ``seed_speakers`` is provided, non-empty seeds are kept and the model is
-    asked to fill only the empty slots (full-length array still required).
+    asked to fill only the empty slots (index map preferred; full array still accepted).
     """
     if not spans:
         return []
@@ -485,8 +582,11 @@ def infer_speakers_llm(
     client = LLMClient()
     client.require_configured_model()
 
+    empty_idxs = [i for i, s in enumerate(seeds) if not s.strip()]
+    # Only send gaps (+ light seeded neighbors for continuity context).
     quotes_payload = []
-    for i, span in enumerate(spans):
+    for i in empty_idxs:
+        span = spans[i]
         before = script[max(0, span.start - 80) : span.start]
         after = script[span.end : min(len(script), span.end + 80)]
         preview = " ".join(span.text.split())
@@ -498,21 +598,19 @@ def infer_speakers_llm(
                 "quote": preview,
                 "before": " ".join(before.split())[-80:],
                 "after": " ".join(after.split())[:80],
-                "seed_speaker": seeds[i] or None,
             }
         )
 
-    empty_idxs = [i for i, s in enumerate(seeds) if not s.strip()]
     system = f"{DIALOGUE_SPEAKER_RULES}\n\n{_JSON_ONLY}"
     base_user = {
         "known_characters": known,
-        "quotes": quotes_payload,
+        "quotes_needing_speakers": quotes_payload,
         "note": (
-            "Return exactly one speaker name per quote index "
-            f"(speakers length must be {len(spans)}). "
-            "Keep seed_speaker values when present; only invent/fill empty seeds. "
-            f"Empty indexes: {empty_idxs}. "
-            "Prefer known_characters when they fit; otherwise invent stable short names."
+            f"Fill speakers for these {len(empty_idxs)} quote index(es) only: "
+            f"{empty_idxs}. "
+            "Prefer known_characters when they fit; otherwise invent stable short names. "
+            'Preferred JSON: {"speakers": {"<index>": "<Name>", ...}}. '
+            "Alternatively return a speakers array of that same length in index order."
         ),
     }
 
@@ -522,8 +620,8 @@ def infer_speakers_llm(
         if attempt > 1:
             user_obj["retry_hint"] = (
                 f"Previous attempt failed ({last_error}). "
-                f"Return JSON with speakers array of length {len(spans)}; "
-                "no empty names for previously empty seeds; never Narrator."
+                f"Return speakers covering indexes {empty_idxs} exactly; "
+                "no empty names; never Narrator."
             )
         user = json.dumps(user_obj, indent=2)
         try:
@@ -536,11 +634,21 @@ def infer_speakers_llm(
             )
             continue
 
-        parsed = _parse_speakers_payload(data, len(spans))
+        parsed = _parse_speakers_payload(
+            data, len(spans), empty_idxs=empty_idxs
+        )
         if parsed is None:
             raw = data.get("speakers") if isinstance(data, dict) else None
-            got = 0 if not isinstance(raw, list) else len(raw)
-            last_error = f"bad speakers list (got {got}, need {len(spans)})"
+            if isinstance(raw, dict):
+                got = f"map:{len(raw)}"
+            elif isinstance(raw, list):
+                got = str(len(raw))
+            else:
+                got = "missing"
+            last_error = (
+                f"bad speakers payload (got {got}, need indexes {empty_idxs} "
+                f"or full length {len(spans)})"
+            )
             print(
                 f"Speaker naming attempt {attempt}/{max_attempts}: {last_error}",
                 flush=True,

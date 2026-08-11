@@ -265,12 +265,14 @@ SPEAKER_GENDER_RULES = (
 
 DIALOGUE_SPEAKER_RULES = (
     "You assign speaking-character names to quoted dialogue spans in a narrated story.\n"
-    "Return JSON only:\n"
+    "Return JSON only. Prefer an index map for the quotes you are asked to fill:\n"
     "{\n"
-    '  "speakers": ["NameOne", "NameTwo", "NameThree"]\n'
+    '  "speakers": {"0": "NameOne", "3": "NameTwo"}\n'
     "}\n"
+    "A speakers array is also accepted (same order/length as quotes_needing_speakers, "
+    "or a full-length array matching total quote count).\n"
     "Rules:\n"
-    "- speakers length MUST equal quotes length; speakers[i] names quotes[i].\n"
+    "- Cover every requested quote index with a non-empty speaker name.\n"
     "- Prefer known_characters when they match the quote or nearby context "
     "(said X / asked Y / replies from a named person).\n"
     "- When known_characters is empty or no match, invent a stable short display name "

@@ -12,6 +12,7 @@ import numpy as np
 from content_machine.audio_utils import find_ffmpeg
 from content_machine.config import load_config, resolve_path
 from content_machine.memory import release_accelerator_memory
+from content_machine.progress import current_reporter
 
 VOICE_REF_STEM = "voice_ref"
 VOICE_REF_TXT_NAME = "voice_ref.txt"
@@ -96,9 +97,8 @@ def ensure_voice_ref_wav(source: Path, ref_cache_dir: Path) -> Path:
 
     ffmpeg = find_ffmpeg()
     dest.parent.mkdir(parents=True, exist_ok=True)
-    print(
-        f"Converting {source.name} → {dest.name} (mono 24kHz wav for clone)...",
-        flush=True,
+    current_reporter().log(
+        f"Converting {source.name} → {dest.name} (mono 24kHz wav for clone)..."
     )
     cmd = [
         ffmpeg,
@@ -483,42 +483,52 @@ class QwenTtsClient:
             all_wavs: list[np.ndarray] = []
             sr = 24000
             prompt_cache: dict[str, Any] = {}
+            reporter = current_reporter()
+            total_chunks = sum(len(t["chunks"]) for t in prepared)
 
-            for turn in prepared:
-                speaker = turn.get("speaker") or "?"
-                ref_dir = Path(turn["ref_cache_dir"])
-                key = str(ref_dir.resolve())
-                ref = refs_by_dir[key]
-                language = str(turn.get("language") or "English")
-                seed = turn.get("seed")
-                chunks: list[str] = turn["chunks"]
+            with reporter.task(
+                f"TTS ({len(prepared)} turns / {total_chunks} chunks)",
+                total=len(prepared),
+            ):
+                for turn in prepared:
+                    speaker = turn.get("speaker") or "?"
+                    ref_dir = Path(turn["ref_cache_dir"])
+                    key = str(ref_dir.resolve())
+                    ref = refs_by_dir[key]
+                    language = str(turn.get("language") or "English")
+                    seed = turn.get("seed")
+                    chunks: list[str] = turn["chunks"]
 
-                if key not in prompt_cache:
-                    prompt_kwargs: dict[str, Any] = {
-                        "ref_audio": str(ref.wav_path),
-                        "x_vector_only_mode": ref.x_vector_only,
-                    }
-                    if not ref.x_vector_only:
-                        prompt_kwargs["ref_text"] = ref.ref_text
-                    prompt_cache[key] = clone.create_voice_clone_prompt(**prompt_kwargs)
+                    if key not in prompt_cache:
+                        prompt_kwargs: dict[str, Any] = {
+                            "ref_audio": str(ref.wav_path),
+                            "x_vector_only_mode": ref.x_vector_only,
+                        }
+                        if not ref.x_vector_only:
+                            prompt_kwargs["ref_text"] = ref.ref_text
+                        prompt_cache[key] = clone.create_voice_clone_prompt(
+                            **prompt_kwargs
+                        )
 
-                prompt = prompt_cache[key]
-                label = ref.original_path.name
-                print(
-                    f"  [{speaker}] {len(chunks)} chunk(s) via {label}…",
-                    flush=True,
-                )
-                _set_seed(int(seed) if seed is not None else None)
-                for i in range(0, len(chunks), batch_size):
-                    batch = chunks[i : i + batch_size]
-                    n = len(batch)
-                    out, sr = clone.generate_voice_clone(
-                        text=batch if n > 1 else batch[0],
-                        language=[language] * n if n > 1 else language,
-                        voice_clone_prompt=prompt,
-                        **gen,
+                    prompt = prompt_cache[key]
+                    label = ref.original_path.name
+                    reporter.update(
+                        description=(
+                            f"TTS · [{speaker}] {len(chunks)} chunk(s) via {label}"
+                        )
                     )
-                    all_wavs.extend(out)
+                    _set_seed(int(seed) if seed is not None else None)
+                    for i in range(0, len(chunks), batch_size):
+                        batch = chunks[i : i + batch_size]
+                        n = len(batch)
+                        out, sr = clone.generate_voice_clone(
+                            text=batch if n > 1 else batch[0],
+                            language=[language] * n if n > 1 else language,
+                            voice_clone_prompt=prompt,
+                            **gen,
+                        )
+                        all_wavs.extend(out)
+                    reporter.advance(1)
 
             wav = _concat_wavs(all_wavs, int(sr))
             path = _write_audio(wav, int(sr), dest)

@@ -46,7 +46,7 @@ def test_strip_thinking_removes_gemma_channel():
 def test_log_llm_call_includes_thinking_and_raw(tmp_path):
     project = tmp_path / "proj"
     project.mkdir()
-    with project_logging(project, "plan-frames"):
+    with project_logging(project, "plan-frames", debug=True):
         log_llm_call(
             system="sys",
             user="user",
@@ -218,6 +218,34 @@ def test_unload_llm_models_delegates(monkeypatch):
     assert called == [True]
 
 
+def test_fit_max_tokens_caps_to_remaining_context():
+    client = LLMClient.__new__(LLMClient)
+    client.max_tokens = 10240
+    client.log_stream = False
+    client.cfg = {"n_ctx": 16384}
+    fitted = client._fit_max_tokens(
+        [
+            {"role": "system", "content": "x" * 6000},
+            {"role": "user", "content": "y" * 18000},
+        ]
+    )
+    assert fitted is not None
+    assert fitted < 10240
+    assert fitted >= 256
+
+
+def test_fit_max_tokens_errors_when_prompt_alone_too_large():
+    client = LLMClient.__new__(LLMClient)
+    client.max_tokens = 10240
+    client.log_stream = False
+    client.cfg = {"n_ctx": 16384}
+    try:
+        client._fit_max_tokens([{"role": "user", "content": "z" * 80_000}])
+        assert False, "expected ValueError"
+    except ValueError as exc:
+        assert "exceed context window" in str(exc)
+
+
 def test_complete_json_rejects_empty_response(monkeypatch):
     from content_machine.llm_client import ChatResult
 
@@ -266,5 +294,38 @@ def test_complete_json_parses_after_thinking_strip(monkeypatch):
     monkeypatch.setattr(client, "_model_label", lambda: "x.gguf")
 
     assert client.complete_json("sys", "user", retries=0) == {"a": 1}
+
+
+def test_parse_json_repairs_missing_brace_after_quoted_cue():
+    from content_machine.llm_client import _parse_json
+    from content_machine.scene_planner import _parse_cues
+
+    # Gemma often emits: "cue_text": "say \"hi\"", {"cue_text": "next"
+    raw = (
+        '{"cues": [{"cue_text": "I am Chiedza."}, '
+        '{"cue_text": "whispering, \\"It\'ll be alright.\\"", '
+        '{"cue_text": "standing by the mound of soil"}]}'
+    )
+    parsed = _parse_json(raw)
+    cues = _parse_cues(parsed)
+    assert cues[0] == "I am Chiedza."
+    assert "alright" in cues[1]
+    assert cues[2] == "standing by the mound of soil"
+
+
+def test_parse_json_fixes_backslash_before_real_newline():
+    from content_machine.llm_client import _parse_json
+    from content_machine.scene_planner import _extract_scene_detail
+
+    # Invalid JSON: backslash + real newline inside the string (meant \n).
+    raw = (
+        '{"scene":{"characters":["Chiedza"],'
+        '"positive_prompt":"1. Subject:\\nCharacter A: [chiedza], smiling.\\'
+        '\nCharacter B: [baba], laughing.\\n2. Scene:\\nA courtyard."}}'
+    )
+    parsed = _parse_json(raw)
+    detail = _extract_scene_detail(parsed)
+    assert "Character A" in detail["positive_prompt"]
+    assert "Character B" in detail["positive_prompt"]
 
 

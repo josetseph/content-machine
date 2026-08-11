@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -39,8 +40,10 @@ _SCENE_DETAIL_SYSTEM = (
     f"{Z_IMAGE_PROMPT_RULES} "
     f"{SCENE_IMAGE_FIELD_GUIDE} "
     f"{SCENE_CONTINUITY_RULES} "
-    "You are given the FULL script and the complete scene map (all scenes in order) "
-    "for global context, but you must plan ONLY current_scene_index. "
+    "You are given story_bible (global continuity), the current scene, and a small "
+    "nearby scene_map_window — plan ONLY current_scene_index. "
+    "Honor story_bible motifs, locations, and emotional beat for continuity; "
+    "do not invent plot beyond the current narration. "
     'Return JSON only: {"scene": {...}}. '
     "The scene object fields: characters, positive_prompt. "
     "Do NOT include id, start, end, cue_text, narration, sentence_ids, or negative_prompt — "
@@ -56,6 +59,49 @@ _SCENE_DETAIL_SYSTEM = (
     "Do NOT describe motion, animation, or video — describe one still frame only. "
     f"{DEFINITIVE_VISUAL_RULES} {_JSON_ONLY}"
 )
+
+_STORY_BIBLE_SYSTEM = (
+    "Compress a narration script into a SHORT visual story bible for still-image "
+    "YouTube scene planning. Be compact — short bullet fields only, no essay prose. "
+    "Return JSON only with keys: acts, character_entrances, locations, emotional_arc, "
+    "visual_motifs, cut_guidance. "
+    'acts: [{"name","summary","approx_start_sec","approx_end_sec"}] '
+    "(approx_* may be null). "
+    'character_entrances: [{"name","around","note"}] — use only known character names. '
+    'locations: [{"name","visual"}]. '
+    "emotional_arc / visual_motifs / cut_guidance: short string arrays. "
+    f"{_JSON_ONLY}"
+)
+
+_STORY_BIBLE_MERGE_SYSTEM = (
+    "Merge partial story bible JSON segments into ONE compact story bible. "
+    "Deduplicate entrances, locations, and motifs. Keep chronological act order. "
+    "Same schema as a single bible: acts, character_entrances, locations, "
+    "emotional_arc, visual_motifs, cut_guidance. Be compact. "
+    f"{_JSON_ONLY}"
+)
+
+_STORY_BIBLE_KEYS = (
+    "acts",
+    "character_entrances",
+    "locations",
+    "emotional_arc",
+    "visual_motifs",
+    "cut_guidance",
+)
+
+# Cue-planning payloads must fit llm.n_ctx with room for thinking+JSON.
+# ~12k chars ≈ 3–4k tokens of timed lines; leave headroom for system/output.
+_CUE_CHUNK_CHARS = 12000
+# Keep per-chunk cue JSON small enough that thinking+completion is not truncated.
+_MAX_CUES_PER_CHUNK = 36
+_SCENE_MAP_RADIUS = 2
+# Plain-script chunks for Pass A when the full chapter does not fit n_ctx.
+_BIBLE_SCRIPT_CHUNK_CHARS = 18000
+_BIBLE_COMPLETION_RESERVE = 2048
+_STORY_BIBLE_FILENAME = "story_bible.json"
+_CUE_PLAN_FILENAME = "cue_plan.json"
+_SCENE_PARTIAL_FILENAME = "scene_manifest.partial.json"
 
 
 def plan_scenes(
@@ -104,6 +150,8 @@ def plan_scenes(
             project_chars,
             cfg,
             max_scenes=limit,
+            project_dir=project_dir,
+            force=force,
         )
 
         out.write_text(manifest.model_dump_json(indent=2))
@@ -147,29 +195,29 @@ def regenerate_scene_prompt(
                 f"No characters in {project_dir / 'characters'}. Run plan-characters first."
             )
 
-        aligned = AlignedTiming.model_validate_json(
-            (project_dir / "aligned_timing.json").read_text()
-        )
-
         LLMClient().require_configured_model()
-        full_script = _full_script_text(aligned.sentences)
+        story_bible = load_story_bible(project_dir) or {}
+        # Scene map window + bible; avoid re-sending the whole chapter script.
         scene_map = [
             {
-                "index": s.id,
+                "index": i,
                 "cue_text": s.cue_text,
                 "narration": s.narration,
                 "start": s.start,
                 "end": s.end,
             }
-            for s in manifest.scenes
+            for i, s in enumerate(manifest.scenes)
         ]
+        scene_pos = next(
+            i for i, s in enumerate(manifest.scenes) if s.id == scene.id
+        )
         updated = _detail_one_scene(
             style_data=style_data,
             characters=char_map,
             project_chars=project_chars,
-            full_script=full_script,
             scene_map=scene_map,
-            index=scene.id,
+            story_bible=story_bible,
+            index=scene_pos,
             total=len(manifest.scenes),
             cue_text=scene.cue_text,
             narration=scene.narration,
@@ -246,80 +294,406 @@ def _plan_cue_based(
     project_chars: dict[str, dict[str, Any]],
     cfg: dict[str, Any],
     max_scenes: int | None,
+    *,
+    project_dir: Path,
+    force: bool = False,
 ) -> SceneManifest:
     sentences = aligned.sentences
-    full_script = _full_script_text(sentences)
     audio_duration = timeline_duration(aligned)
     max_per_minute = int(cfg.get("max_scenes_per_minute", 12))
     max_hold_sec = float(cfg.get("max_hold_sec", 7.0))
 
-    cue_texts = _plan_cues(
+    story_bible = plan_story_bible(
+        project_dir,
         sentences=sentences,
-        full_script=full_script,
         characters=characters,
         style=style,
-        audio_duration=audio_duration,
-        max_per_minute=max_per_minute,
-        max_hold_sec=max_hold_sec,
-        max_scenes=max_scenes,
-    )
-    print(f"LLM proposed {len(cue_texts)} display cues; resolving against words...", flush=True)
-
-    # Ensure we can resolve; may insert mid-cues for long holds.
-    cue_texts = split_long_holds(
-        cue_texts,
-        aligned.words,
-        audio_duration=audio_duration,
-        max_hold_sec=max_hold_sec,
-    )
-    resolved = resolve_cues(cue_texts, aligned.words)
-    windows = build_display_windows(
-        resolved, audio_duration=audio_duration, lead_with_first=True
+        force=force,
     )
 
-    beat_specs: list[dict[str, Any]] = []
-    for i, (cue, window) in enumerate(zip(resolved, windows)):
-        next_word = (
-            resolved[i + 1].word_index if i + 1 < len(resolved) else None
+    beat_specs = _load_cue_plan(project_dir) if not force else None
+    if beat_specs is not None:
+        print(
+            f"Skipping cue planning (cached {len(beat_specs)} beats): "
+            f"{_cue_plan_path(project_dir)}",
+            flush=True,
         )
-        narration, sentence_ids = script_slice_between(
-            aligned.words, sentences, cue.word_index, next_word
+    else:
+        cue_texts = _plan_cues(
+            sentences=sentences,
+            characters=characters,
+            style=style,
+            audio_duration=audio_duration,
+            max_per_minute=max_per_minute,
+            max_hold_sec=max_hold_sec,
+            max_scenes=max_scenes,
+            story_bible=story_bible,
         )
-        beat_specs.append(
-            {
-                "index": i,
-                "cue_text": cue.cue_text,
-                "narration": narration,
-                "sentence_ids": sentence_ids,
-                "start": window[0],
-                "end": window[1],
-                "word_index": cue.word_index,
-            }
+        print(
+            f"LLM proposed {len(cue_texts)} display cues; resolving against words...",
+            flush=True,
         )
+
+        cue_texts = split_long_holds(
+            cue_texts,
+            aligned.words,
+            audio_duration=audio_duration,
+            max_hold_sec=max_hold_sec,
+        )
+        resolved = resolve_cues(cue_texts, aligned.words)
+        windows = build_display_windows(
+            resolved, audio_duration=audio_duration, lead_with_first=True
+        )
+
+        beat_specs = []
+        for i, (cue, window) in enumerate(zip(resolved, windows)):
+            next_word = (
+                resolved[i + 1].word_index if i + 1 < len(resolved) else None
+            )
+            narration, sentence_ids = script_slice_between(
+                aligned.words, sentences, cue.word_index, next_word
+            )
+            beat_specs.append(
+                {
+                    "index": i,
+                    "cue_text": cue.cue_text,
+                    "narration": narration,
+                    "sentence_ids": sentence_ids,
+                    "start": window[0],
+                    "end": window[1],
+                    "word_index": cue.word_index,
+                }
+            )
+        _save_cue_plan(project_dir, beat_specs)
 
     scenes = _detail_scenes(
-        beat_specs, style_data, characters, project_chars, full_script
+        beat_specs,
+        style_data,
+        characters,
+        project_chars,
+        story_bible=story_bible,
+        project_dir=project_dir,
+        force=force,
     )
     _validate_scenes(scenes)
+    partial = _scene_partial_path(project_dir)
+    if partial.exists():
+        partial.unlink()
     return SceneManifest(scenes=scenes, characters=characters, style=style)
+
+
+def _cue_plan_path(project_dir: Path) -> Path:
+    return Path(project_dir) / _CUE_PLAN_FILENAME
+
+
+def _scene_partial_path(project_dir: Path) -> Path:
+    return Path(project_dir) / _SCENE_PARTIAL_FILENAME
+
+
+def _save_cue_plan(project_dir: Path, beat_specs: list[dict[str, Any]]) -> None:
+    path = _cue_plan_path(project_dir)
+    path.write_text(json.dumps({"beats": beat_specs}, indent=2) + "\n")
+    print(f"Wrote cue plan ({len(beat_specs)} beats) → {path}", flush=True)
+
+
+def _load_cue_plan(project_dir: Path) -> list[dict[str, Any]] | None:
+    path = _cue_plan_path(project_dir)
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+    beats = data.get("beats") if isinstance(data, dict) else None
+    if not isinstance(beats, list) or not beats:
+        return None
+    required = {"index", "cue_text", "narration", "sentence_ids", "start", "end"}
+    for beat in beats:
+        if not isinstance(beat, dict) or not required.issubset(beat):
+            return None
+    return beats
+
+
+def _load_partial_scenes(project_dir: Path) -> list[Scene]:
+    path = _scene_partial_path(project_dir)
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return []
+    raw = data.get("scenes") if isinstance(data, dict) else None
+    if not isinstance(raw, list):
+        return []
+    scenes: list[Scene] = []
+    for item in raw:
+        try:
+            scenes.append(Scene.model_validate(item))
+        except Exception:
+            break
+    return scenes
+
+
+def _save_partial_scenes(project_dir: Path, scenes: list[Scene]) -> None:
+    path = _scene_partial_path(project_dir)
+    payload = {"scenes": [s.model_dump() for s in scenes]}
+    path.write_text(json.dumps(payload, indent=2) + "\n")
 
 
 def _full_script_text(sentences: list[SentenceTiming]) -> str:
     return " ".join(s.text.strip() for s in sentences if s.text.strip())
 
 
+def story_bible_path(project_dir: Path) -> Path:
+    return Path(project_dir) / _STORY_BIBLE_FILENAME
+
+
+def load_story_bible(project_dir: Path) -> dict[str, Any] | None:
+    """Load cached story bible if present and well-formed."""
+    path = story_bible_path(project_dir)
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    return _normalize_story_bible(data)
+
+
+def plan_story_bible(
+    project_dir: Path,
+    *,
+    sentences: list[SentenceTiming],
+    characters: dict[str, str],
+    style: str,
+    force: bool = False,
+    n_ctx: int | None = None,
+    script_chunk_chars: int = _BIBLE_SCRIPT_CHUNK_CHARS,
+) -> dict[str, Any]:
+    """Pass A — compress the chapter into a short visual story bible."""
+    out = story_bible_path(project_dir)
+    if out.exists() and not force:
+        cached = load_story_bible(project_dir)
+        if cached is not None:
+            print(f"Skipping story bible (exists): {out}", flush=True)
+            return cached
+        print(f"Rebuilding invalid story bible: {out}", flush=True)
+
+    print("Planning story bible (global continuity)...", flush=True)
+    script = _full_script_text(sentences)
+    if not script.strip():
+        raise RuntimeError("Cannot plan story bible: empty script")
+
+    ctx = n_ctx
+    if ctx is None:
+        ctx = int(load_config().get("llm", {}).get("n_ctx", 16384) or 16384)
+
+    bible = _generate_story_bible(
+        script=script,
+        characters=characters,
+        style=style,
+        n_ctx=ctx,
+        script_chunk_chars=script_chunk_chars,
+    )
+    out.write_text(json.dumps(bible, indent=2) + "\n")
+    print(f"Wrote story bible → {out}", flush=True)
+    return bible
+
+
+def _estimate_prompt_tokens(*parts: str) -> int:
+    chars = sum(len(p) for p in parts)
+    return max(1, (chars + 2) // 3) + 256
+
+
+def _prompt_fits_context(
+    system: str,
+    user: str,
+    *,
+    n_ctx: int,
+    completion_reserve: int = _BIBLE_COMPLETION_RESERVE,
+) -> bool:
+    return _estimate_prompt_tokens(system, user) + completion_reserve + 64 <= n_ctx
+
+
+def _chunk_script_text(script: str, max_chars: int) -> list[str]:
+    """Split plain script on sentence-ish boundaries under max_chars."""
+    text = " ".join(script.split()).strip()
+    if not text:
+        return []
+    if len(text) <= max_chars:
+        return [text]
+    parts = re.split(r"(?<=[.!?])\s+", text)
+    chunks: list[str] = []
+    buf = ""
+    for part in parts:
+        part = part.strip()
+        if not part:
+            continue
+        if not buf:
+            if len(part) > max_chars:
+                for i in range(0, len(part), max_chars):
+                    chunks.append(part[i : i + max_chars])
+                continue
+            buf = part
+            continue
+        candidate = f"{buf} {part}"
+        if len(candidate) <= max_chars:
+            buf = candidate
+            continue
+        chunks.append(buf)
+        if len(part) > max_chars:
+            for i in range(0, len(part), max_chars):
+                chunks.append(part[i : i + max_chars])
+            buf = ""
+        else:
+            buf = part
+    if buf:
+        chunks.append(buf)
+    return chunks
+
+
+def _normalize_story_bible(data: dict[str, Any]) -> dict[str, Any]:
+    """Ensure required keys exist; coerce missing to empty lists."""
+    out: dict[str, Any] = {}
+    for key in _STORY_BIBLE_KEYS:
+        val = data.get(key)
+        if isinstance(val, list):
+            out[key] = val
+        elif val is None:
+            out[key] = []
+        else:
+            out[key] = [val]
+    return out
+
+
+def _validate_story_bible(data: Any) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        raise RuntimeError("Story bible LLM response was not a JSON object")
+    missing = [k for k in _STORY_BIBLE_KEYS if k not in data]
+    if missing:
+        raise RuntimeError(f"Story bible missing keys: {missing}")
+    return _normalize_story_bible(data)
+
+
+def _bible_user_payload(
+    *,
+    script: str,
+    characters: dict[str, str],
+    style: str,
+    segment_index: int | None = None,
+    segment_count: int | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "script": script,
+        "characters": list(characters.keys()),
+        "style": style,
+        "note": "Keep the bible short (target ~1–2k tokens). Bullet fields only.",
+    }
+    if segment_index is not None and segment_count is not None:
+        payload["segment_index"] = segment_index
+        payload["segment_count"] = segment_count
+    return payload
+
+
+def _generate_story_bible(
+    *,
+    script: str,
+    characters: dict[str, str],
+    style: str,
+    n_ctx: int,
+    script_chunk_chars: int = _BIBLE_SCRIPT_CHUNK_CHARS,
+) -> dict[str, Any]:
+    user_obj = _bible_user_payload(script=script, characters=characters, style=style)
+    user = json.dumps(user_obj, separators=(",", ":"))
+    if _prompt_fits_context(_STORY_BIBLE_SYSTEM, user, n_ctx=n_ctx):
+        data = LLMClient().complete_json(
+            _STORY_BIBLE_SYSTEM, user, max_tokens=_BIBLE_COMPLETION_RESERVE
+        )
+        return _validate_story_bible(data)
+
+    chunks = _chunk_script_text(script, script_chunk_chars)
+    # If a single oversized chunk still won't fit, shrink until it does.
+    while len(chunks) == 1 and len(chunks[0]) > 500:
+        script_chunk_chars = max(500, script_chunk_chars // 2)
+        chunks = _chunk_script_text(script, script_chunk_chars)
+        probe = json.dumps(
+            _bible_user_payload(
+                script=chunks[0], characters=characters, style=style, segment_index=0, segment_count=2
+            ),
+            separators=(",", ":"),
+        )
+        if _prompt_fits_context(_STORY_BIBLE_SYSTEM, probe, n_ctx=n_ctx):
+            break
+        if script_chunk_chars <= 500:
+            break
+
+    print(
+        f"Story bible in {len(chunks)} script chunks to fit LLM context...",
+        flush=True,
+    )
+    partials: list[dict[str, Any]] = []
+    for i, chunk in enumerate(chunks):
+        part_user = json.dumps(
+            _bible_user_payload(
+                script=chunk,
+                characters=characters,
+                style=style,
+                segment_index=i,
+                segment_count=len(chunks),
+            ),
+            separators=(",", ":"),
+        )
+        if not _prompt_fits_context(_STORY_BIBLE_SYSTEM, part_user, n_ctx=n_ctx):
+            # Last resort: truncate chunk text.
+            budget_chars = max(400, (n_ctx - _BIBLE_COMPLETION_RESERVE - 400) * 2)
+            truncated = chunk[:budget_chars]
+            part_user = json.dumps(
+                _bible_user_payload(
+                    script=truncated,
+                    characters=characters,
+                    style=style,
+                    segment_index=i,
+                    segment_count=len(chunks),
+                ),
+                separators=(",", ":"),
+            )
+        data = LLMClient().complete_json(
+            _STORY_BIBLE_SYSTEM, part_user, max_tokens=_BIBLE_COMPLETION_RESERVE
+        )
+        partials.append(_validate_story_bible(data))
+        print(f"  bible chunk {i + 1}/{len(chunks)}", flush=True)
+
+    if len(partials) == 1:
+        return partials[0]
+
+    merge_user = json.dumps(
+        {"partial_bibles": partials, "characters": list(characters.keys())},
+        separators=(",", ":"),
+    )
+    merged = LLMClient().complete_json(
+        _STORY_BIBLE_MERGE_SYSTEM, merge_user, max_tokens=_BIBLE_COMPLETION_RESERVE
+    )
+    return _validate_story_bible(merged)
+
+
 def _plan_cues(
     *,
     sentences: list[SentenceTiming],
-    full_script: str,
     characters: dict[str, str],
     style: str,
     audio_duration: float,
     max_per_minute: int,
     max_hold_sec: float,
     max_scenes: int | None,
+    story_bible: dict[str, Any],
 ) -> list[str]:
-    """LLM picks ordered display cues (exact script phrases) — not sentence groups."""
+    """LLM picks ordered display cues (exact script phrases) — not sentence groups.
+
+    Long chapters are planned in sentence chunks so prompt+completion fits n_ctx.
+    Every chunk receives the full story_bible for global continuity.
+    """
     target_max = max(1, int(audio_duration / 60.0 * max_per_minute)) if audio_duration else 12
     if max_scenes is not None:
         target_max = min(target_max, max_scenes)
@@ -330,52 +704,163 @@ def _plan_cues(
         f"prefer ≤{max_hold_sec:.0f}s per still)...",
         flush=True,
     )
-    system = (
-        "Plan still-image CUT POINTS for a YouTube narration video. "
-        "You decide WHEN each picture appears by quoting an exact contiguous phrase "
-        "from the script (cue_text). The picture for a cue stays on screen until the "
-        "next cue. "
-        "Rules:\n"
-        "- cue_text MUST be an exact contiguous phrase copied from the script "
-        "(2–8 words preferred). Do not paraphrase.\n"
-        "- Cues must appear in script order; no overlapping / out-of-order cues.\n"
-        "- Cut when the subject, location, or story beat changes — especially when a "
-        "new character is INTRODUCED (cut on that character's name, not earlier).\n"
-        f"- Prefer a new still about every {max_hold_sec:.0f}s of speech; never leave "
-        "a long descriptive stretch without a cut if you can find a natural phrase.\n"
-        f"- Aim for at most {target_max} cues total.\n"
-        "- First cue should be near the opening of the script.\n"
-        'Return JSON only: {"cues": [{"cue_text": "...", "reason": "..."}]}. '
-        f"{_JSON_ONLY}"
-    )
-    user = json.dumps(
-        {
-            "full_script": full_script,
-            "sentences": [
-                {"id": s.id, "start": s.start, "end": s.end, "text": s.text}
-                for s in sentences
-            ],
-            "characters": list(characters.keys()),
-            "audio_duration_sec": round(audio_duration, 2),
-            "max_scenes": target_max,
-            "max_hold_sec": max_hold_sec,
-            "style": style,
-            "note": (
-                "Sentence start/end times are HINTS for pacing only. "
-                "Do not group by sentence ids — pick cue phrases."
+
+    chunks = _chunk_sentences_for_cues(sentences, max_chars=_CUE_CHUNK_CHARS)
+    if len(chunks) > 1:
+        print(
+            f"Cue planning in {len(chunks)} chunks to fit LLM context...",
+            flush=True,
+        )
+
+    all_cues: list[str] = []
+    for chunk_i, chunk in enumerate(chunks):
+        chunk_start = float(chunk[0].start)
+        chunk_end = float(chunk[-1].end)
+        chunk_dur = max(0.1, chunk_end - chunk_start)
+        remaining_scenes = max(1, target_max - len(all_cues))
+        chunk_max = max(
+            1,
+            min(
+                remaining_scenes,
+                int(round(target_max * (chunk_dur / max(audio_duration, 0.1)))),
             ),
-        },
-        indent=2,
-    )
-    data = LLMClient().complete_json(system, user)
-    cues = _parse_cues(data)
-    if max_scenes is not None and len(cues) > max_scenes:
-        cues = cues[:max_scenes]
-    return cues
+        )
+        hold_floor = max(1, int(chunk_dur / max(max_hold_sec, 1.0)))
+        chunk_max = max(chunk_max, min(remaining_scenes, hold_floor))
+        chunk_max = min(chunk_max, _MAX_CUES_PER_CHUNK, remaining_scenes)
+
+        system = (
+            "Plan still-image CUT POINTS for a YouTube narration video. "
+            "You decide WHEN each picture appears by quoting an exact contiguous phrase "
+            "from this script segment (cue_text). The picture for a cue stays on screen "
+            "until the next cue. "
+            "Use story_bible for global continuity: prefer cuts on character entrances, "
+            "location changes, and major emotional beats listed there. "
+            "Rules:\n"
+            "- cue_text MUST be an exact contiguous phrase copied from the segment "
+            "(2–8 words preferred). Do not paraphrase.\n"
+            "- Cues must appear in script order; no overlapping / out-of-order cues.\n"
+            "- Cut when the subject, location, or story beat changes — especially when a "
+            "new character is INTRODUCED (cut on that character's name, not earlier).\n"
+            f"- Prefer a new still about every {max_hold_sec:.0f}s of speech; never leave "
+            "a long descriptive stretch without a cut if you can find a natural phrase.\n"
+            f"- Aim for at most {chunk_max} cues in THIS segment.\n"
+            "- First cue of the first segment should be near the opening.\n"
+            "- Do not repeat previous_cues; continue after them in this segment only.\n"
+            "- Each cue object MUST contain ONLY cue_text. "
+            "Do NOT add visual, reason, prompt, or any other keys.\n"
+            "- Prefer cue phrases without quotation marks / dialogue quotes "
+            "(they break JSON); quote a nearby non-dialogue phrase instead.\n"
+            'Return JSON only: {"cues":[{"cue_text":"..."}]}. '
+            f"{_JSON_ONLY}"
+        )
+        user_obj = _cue_chunk_user_payload(
+            chunk=chunk,
+            chunk_i=chunk_i,
+            chunk_count=len(chunks),
+            characters=characters,
+            style=style,
+            audio_duration=audio_duration,
+            chunk_max=chunk_max,
+            max_hold_sec=max_hold_sec,
+            story_bible=story_bible,
+            previous_cues=all_cues[-3:] if all_cues else None,
+        )
+        data = LLMClient().complete_json(system, json.dumps(user_obj, separators=(",", ":")))
+        part = _parse_cues(data)
+        if all_cues and part and part[0] == all_cues[-1]:
+            part = part[1:]
+        all_cues.extend(part)
+        print(
+            f"  cue chunk {chunk_i + 1}/{len(chunks)}: "
+            f"+{len(part)} cues (total {len(all_cues)}, budget {chunk_max})",
+            flush=True,
+        )
+        if len(all_cues) >= target_max:
+            break
+
+    if max_scenes is not None and len(all_cues) > max_scenes:
+        all_cues = all_cues[:max_scenes]
+    elif len(all_cues) > target_max:
+        all_cues = all_cues[:target_max]
+    return all_cues
+
+
+def _cue_chunk_user_payload(
+    *,
+    chunk: list[SentenceTiming],
+    chunk_i: int,
+    chunk_count: int,
+    characters: dict[str, str],
+    style: str,
+    audio_duration: float,
+    chunk_max: int,
+    max_hold_sec: float,
+    story_bible: dict[str, Any],
+    previous_cues: list[str] | None,
+) -> dict[str, Any]:
+    chunk_start = float(chunk[0].start)
+    chunk_end = float(chunk[-1].end)
+    user_obj: dict[str, Any] = {
+        "story_bible": story_bible,
+        "segment_index": chunk_i,
+        "segment_count": chunk_count,
+        "timed_lines": [
+            f"[{s.start:.1f}-{s.end:.1f}s] {s.text.strip()}" for s in chunk
+        ],
+        "characters": list(characters.keys()),
+        "segment_start_sec": round(chunk_start, 2),
+        "segment_end_sec": round(chunk_end, 2),
+        "audio_duration_sec": round(audio_duration, 2),
+        "max_scenes_this_segment": chunk_max,
+        "max_hold_sec": max_hold_sec,
+        "style": style,
+        "note": (
+            "Times are HINTS for pacing only. Pick cue phrases from timed_lines. "
+            "Honor story_bible entrances/locations/motifs when choosing cuts."
+        ),
+    }
+    if previous_cues:
+        user_obj["previous_cues"] = previous_cues
+    return user_obj
+
+
+def _chunk_sentences_for_cues(
+    sentences: list[SentenceTiming],
+    *,
+    max_chars: int = _CUE_CHUNK_CHARS,
+) -> list[list[SentenceTiming]]:
+    """Split sentences into timed-line batches under ``max_chars``."""
+    if not sentences:
+        return []
+    chunks: list[list[SentenceTiming]] = []
+    buf: list[SentenceTiming] = []
+    size = 0
+    for s in sentences:
+        line = f"[{s.start:.1f}-{s.end:.1f}s] {(s.text or '').strip()}"
+        extra = len(line) + 1
+        if buf and size + extra > max_chars:
+            chunks.append(buf)
+            buf = []
+            size = 0
+        buf.append(s)
+        size += extra
+    if buf:
+        chunks.append(buf)
+    return chunks
 
 
 def _parse_cues(data: Any) -> list[str]:
-    raw = data.get("cues", []) if isinstance(data, dict) else []
+    """Extract cue phrases from {"cues":[...]} or a bare list (truncated outer object)."""
+    if isinstance(data, list):
+        raw = data
+    elif isinstance(data, dict):
+        raw = data.get("cues", [])
+        # Some models nest once: {"cues":{"cues":[...]}} — rare; ignore.
+        if raw is None:
+            raw = []
+    else:
+        raw = []
     cues: list[str] = []
     for item in raw:
         if isinstance(item, str) and item.strip():
@@ -391,12 +876,27 @@ def _parse_cues(data: Any) -> list[str]:
     return cues
 
 
+def _windowed_scene_map(
+    scene_map: list[dict[str, Any]],
+    index: int,
+    *,
+    radius: int = _SCENE_MAP_RADIUS,
+) -> list[dict[str, Any]]:
+    """Nearby scenes only — full maps blow n_ctx on long chapters."""
+    lo = max(0, index - radius)
+    hi = min(len(scene_map), index + radius + 1)
+    return scene_map[lo:hi]
+
+
 def _detail_scenes(
     beat_specs: list[dict[str, Any]],
     style_data: dict[str, Any],
     characters: dict[str, str],
     project_chars: dict[str, dict[str, Any]],
-    full_script: str,
+    *,
+    story_bible: dict[str, Any],
+    project_dir: Path,
+    force: bool = False,
 ) -> list[Scene]:
     scene_map = [
         {
@@ -408,9 +908,29 @@ def _detail_scenes(
         }
         for b in beat_specs
     ]
-    scenes: list[Scene] = []
     total = len(beat_specs)
-    for i, beat in enumerate(beat_specs):
+    scenes: list[Scene] = []
+    if not force:
+        scenes = _load_partial_scenes(project_dir)
+        if scenes and len(scenes) > total:
+            scenes = []
+        elif scenes:
+            # Only keep a contiguous prefix matching beat indices.
+            kept: list[Scene] = []
+            for i, scene in enumerate(scenes):
+                if scene.id != i or i >= total:
+                    break
+                kept.append(scene)
+            scenes = kept
+            if scenes:
+                print(
+                    f"Resuming still prompts from scene {len(scenes) + 1}/{total} "
+                    f"(partial cache)...",
+                    flush=True,
+                )
+
+    for i in range(len(scenes), total):
+        beat = beat_specs[i]
         print(
             f"Detailing scene {i + 1}/{total} "
             f"(cue={beat['cue_text']!r}, {beat['start']:.1f}–{beat['end']:.1f}s)...",
@@ -421,8 +941,8 @@ def _detail_scenes(
                 style_data=style_data,
                 characters=characters,
                 project_chars=project_chars,
-                full_script=full_script,
                 scene_map=scene_map,
+                story_bible=story_bible,
                 index=i,
                 total=total,
                 cue_text=beat["cue_text"],
@@ -432,16 +952,16 @@ def _detail_scenes(
                 sentence_ids=list(beat["sentence_ids"]),
             )
         )
+        _save_partial_scenes(project_dir, scenes)
     return scenes
 
 
-def _detail_one_scene(
+def _detail_payload(
     *,
     style_data: dict[str, Any],
     characters: dict[str, str],
-    project_chars: dict[str, dict[str, Any]],
-    full_script: str,
     scene_map: list[dict[str, Any]],
+    story_bible: dict[str, Any],
     index: int,
     total: int,
     cue_text: str,
@@ -451,13 +971,14 @@ def _detail_one_scene(
     sentence_ids: list[int],
     previous_positive_prompt: str | None = None,
     revision_note: str | None = None,
-) -> Scene:
+) -> dict[str, Any]:
     token_map = {name: character_token(name) for name in characters}
     style_prompt = " ".join(str(style_data.get("style_prompt", "")).split()).strip()
     payload: dict[str, Any] = {
-        "full_script": full_script,
-        "scene_map": scene_map,
+        "story_bible": story_bible,
+        "scene_map_window": _windowed_scene_map(scene_map, index),
         "current_scene_index": index,
+        "scene_count": total,
         "current_scene": {
             "cue_text": cue_text,
             "narration": narration,
@@ -495,8 +1016,42 @@ def _detail_one_scene(
         if note:
             revision["revision_note"] = note
         payload["revision"] = revision
+    return payload
 
-    user = json.dumps(payload, indent=2)
+
+def _detail_one_scene(
+    *,
+    style_data: dict[str, Any],
+    characters: dict[str, str],
+    project_chars: dict[str, dict[str, Any]],
+    scene_map: list[dict[str, Any]],
+    story_bible: dict[str, Any],
+    index: int,
+    total: int,
+    cue_text: str,
+    narration: str,
+    start: float,
+    end: float,
+    sentence_ids: list[int],
+    previous_positive_prompt: str | None = None,
+    revision_note: str | None = None,
+) -> Scene:
+    payload = _detail_payload(
+        style_data=style_data,
+        characters=characters,
+        scene_map=scene_map,
+        story_bible=story_bible,
+        index=index,
+        total=total,
+        cue_text=cue_text,
+        narration=narration,
+        start=start,
+        end=end,
+        sentence_ids=sentence_ids,
+        previous_positive_prompt=previous_positive_prompt,
+        revision_note=revision_note,
+    )
+    user = json.dumps(payload, separators=(",", ":"))
     data = LLMClient().complete_json(_SCENE_DETAIL_SYSTEM, user)
     detail = _extract_scene_detail(data)
     return _assemble_scene(

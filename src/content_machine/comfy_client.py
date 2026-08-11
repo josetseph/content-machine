@@ -16,6 +16,7 @@ import httpx
 
 from content_machine.config import load_config, resolve_path
 from content_machine.models import BenchmarkEntry, ImageJob
+from content_machine.progress import current_reporter, format_duration, format_eta
 from content_machine.project_log import log_image_job
 
 # Reject empty / truncated phase artifacts (harvest race with torch.save).
@@ -147,21 +148,11 @@ def _remove_unusable(path: Path) -> None:
 
 
 def _format_duration(seconds: float) -> str:
-    secs = max(0, int(seconds))
-    if secs < 60:
-        return f"{secs}s"
-    mins, rem = divmod(secs, 60)
-    if mins < 60:
-        return f"{mins}m {rem:02d}s"
-    hours, mins = divmod(mins, 60)
-    return f"{hours}h {mins:02d}m"
+    return format_duration(seconds)
 
 
 def _format_eta(elapsed: float, done: int, total: int) -> str | None:
-    if done <= 0 or total <= done:
-        return None
-    per = elapsed / done
-    return _format_duration(per * (total - done))
+    return format_eta(elapsed, done, total)
 
 
 def _load_path_for_node(path: Path) -> str:
@@ -399,7 +390,7 @@ class ComfyClient:
             return
         _remove_unusable(dest)
         self._harvest(src, dest)
-        print(f"    harvested {dest.relative_to(project_dir)}", flush=True)
+        current_reporter().log(f"    harvested {dest.relative_to(project_dir)}")
 
     def _clear_project_scratch(self, project_dir: Path, filename: str) -> None:
         for path in (
@@ -638,10 +629,9 @@ class ComfyClient:
             ws.connect(self._ws_url(client_id))
             return ws
         except Exception as exc:
-            print(
+            current_reporter().log(
                 f"  (ComfyUI progress WebSocket unavailable: {exc}; "
-                "falling back to HTTP + artifact polling)",
-                flush=True,
+                "falling back to HTTP + artifact polling)"
             )
             return None
 
@@ -823,10 +813,9 @@ class ComfyClient:
                             and queue_state not in ("running",)
                             and not str(queue_state).startswith("queued")
                         ):
-                            print(
+                            current_reporter().log(
                                 f"  … {label or self.backend}: all {total} artifacts ready "
-                                f"({_format_duration(elapsed)}); continuing",
-                                flush=True,
+                                f"({_format_duration(elapsed)}); continuing"
                             )
                             return
 
@@ -835,22 +824,29 @@ class ComfyClient:
                         f"{state.get('step')}|{state.get('step_max')}|"
                         f"{state.get('node')}"
                     )
-                    # Print on real progress, else heartbeat every 15s.
+                    # Update live progress on real change, else heartbeat every 15s.
                     if signature != last_signature or now - last_print >= 15.0:
-                        print(
-                            self._progress_line(
-                                label=label,
-                                elapsed=elapsed,
-                                queue_state=queue_state,
-                                done=done,
-                                total=total,
-                                latest=latest,
-                                step=state.get("step"),
-                                step_max=state.get("step_max"),
-                                node=state.get("node"),
-                            ),
-                            flush=True,
-                        )
+                        reporter = current_reporter()
+                        detail_parts = [queue_state]
+                        if done is not None and total is not None and total > 0:
+                            bit = f"{done}/{total} saved"
+                            if latest:
+                                bit += f" (+{latest})"
+                            detail_parts.append(bit)
+                        if state.get("step") is not None and state.get("step_max"):
+                            detail_parts.append(
+                                f"step {state['step']}/{state['step_max']}"
+                            )
+                            if state.get("node"):
+                                detail_parts.append(f"node {state['node']}")
+                        tag = label or self.backend
+                        desc = f"{tag} · " + " · ".join(detail_parts)
+                        if done is not None and total is not None and total > 0:
+                            reporter.update(
+                                completed=done, total=total, description=desc
+                            )
+                        else:
+                            reporter.update(description=desc)
                         last_print = now
                         last_signature = signature
                     time.sleep(0.5 if ws is not None else 1.5)
@@ -863,10 +859,9 @@ class ComfyClient:
         if ready_count is not None:
             done, total, _ = ready_count()
             if total > 0 and done >= total:
-                print(
+                current_reporter().log(
                     f"  … {label or self.backend}: timed out but all {total} artifacts "
-                    "are present; continuing",
-                    flush=True,
+                    "are present; continuing"
                 )
                 return
         raise TimeoutError(f"ComfyUI prompt {prompt_id} timed out")
@@ -961,10 +956,9 @@ class ComfyClient:
                 continue
             stale += 1
         if stale:
-            print(
+            current_reporter().log(
                 f"    (ignoring {stale}/{len(filenames)} pre-existing {kind} "
-                "scratch file(s) from earlier runs)",
-                flush=True,
+                "scratch file(s) from earlier runs)"
             )
 
         def _is_new_scratch(src: Path, name: str) -> bool:
@@ -1009,9 +1003,8 @@ class ComfyClient:
                 if dest_fn is not None:
                     dest = dest_fn(name)
                     self._harvest(src, dest)
-                    print(
-                        f"    harvested {dest.relative_to(project_dir)}",
-                        flush=True,
+                    current_reporter().log(
+                        f"    harvested {dest.relative_to(project_dir)}"
                     )
                 pending_stable.pop(name, None)
                 harvested.add(name)
@@ -1031,26 +1024,25 @@ class ComfyClient:
         """Queue CLIP → diffusion → VAE; harvest scratch into project ``comfy/``."""
         slug = project_slug(project_dir)
         elapsed = 0.0
+        reporter = current_reporter()
 
         if need_clip:
-            print(
-                f"  Phase CLIP ({len(need_clip)}): "
-                + ", ".join(j.filename for j in need_clip),
-                flush=True,
-            )
+            names = ", ".join(j.filename for j in need_clip)
+            reporter.log(f"  Phase CLIP ({len(need_clip)}): {names}")
             wf = self.build_clip_workflow(need_clip, project_slug=slug)
             t0 = time.time()
-            self._execute_prompt(
-                wf,
-                label="CLIP",
-                ready_count=self._live_artifact_progress(
-                    project_dir=project_dir,
-                    slug=slug,
-                    filenames=[j.filename for j in need_clip],
-                    kind="conditioning",
-                ),
-                timeout=self._phase_timeout(len(need_clip)),
-            )
+            with reporter.task(f"CLIP ({self.backend})", total=len(need_clip)):
+                self._execute_prompt(
+                    wf,
+                    label="CLIP",
+                    ready_count=self._live_artifact_progress(
+                        project_dir=project_dir,
+                        slug=slug,
+                        filenames=[j.filename for j in need_clip],
+                        kind="conditioning",
+                    ),
+                    timeout=self._phase_timeout(len(need_clip)),
+                )
             elapsed += time.time() - t0
             for job in need_clip:
                 dest = project_conditioning_path(project_dir, job.filename)
@@ -1075,28 +1067,26 @@ class ComfyClient:
                         f"(expected {project_conditioning_path(project_dir, job.filename)})"
                     )
                 cond_paths[job.filename] = _load_path_for_node(found)
-            print(
-                f"  Phase diffusion ({len(need_diffusion)}): "
-                + ", ".join(j.filename for j in need_diffusion),
-                flush=True,
-            )
+            names = ", ".join(j.filename for j in need_diffusion)
+            reporter.log(f"  Phase diffusion ({len(need_diffusion)}): {names}")
             wf = self.build_diffusion_workflow(
                 need_diffusion,
                 project_slug=slug,
                 conditioning_paths=cond_paths,
             )
             t0 = time.time()
-            self._execute_prompt(
-                wf,
-                label="diffusion",
-                ready_count=self._live_artifact_progress(
-                    project_dir=project_dir,
-                    slug=slug,
-                    filenames=[j.filename for j in need_diffusion],
-                    kind="latent",
-                ),
-                timeout=self._phase_timeout(len(need_diffusion)),
-            )
+            with reporter.task(f"diffusion ({self.backend})", total=len(need_diffusion)):
+                self._execute_prompt(
+                    wf,
+                    label="diffusion",
+                    ready_count=self._live_artifact_progress(
+                        project_dir=project_dir,
+                        slug=slug,
+                        filenames=[j.filename for j in need_diffusion],
+                        kind="latent",
+                    ),
+                    timeout=self._phase_timeout(len(need_diffusion)),
+                )
             elapsed += time.time() - t0
             for job in need_diffusion:
                 dest = project_latent_path(project_dir, job.filename)
@@ -1121,28 +1111,26 @@ class ComfyClient:
                         f"(expected {project_latent_path(project_dir, job.filename)})"
                     )
                 lat_paths[job.filename] = _load_path_for_node(found)
-            print(
-                f"  Phase VAE ({len(need_vae)}): "
-                + ", ".join(j.filename for j in need_vae),
-                flush=True,
-            )
+            names = ", ".join(j.filename for j in need_vae)
+            reporter.log(f"  Phase VAE ({len(need_vae)}): {names}")
             wf = self.build_vae_workflow(
                 need_vae,
                 project_slug=slug,
                 latent_paths=lat_paths,
             )
             t0 = time.time()
-            self._execute_prompt(
-                wf,
-                label="VAE",
-                ready_count=self._live_artifact_progress(
-                    project_dir=project_dir,
-                    slug=slug,
-                    filenames=[j.filename for j in need_vae],
-                    kind="image",
-                ),
-                timeout=self._phase_timeout(len(need_vae)),
-            )
+            with reporter.task(f"VAE ({self.backend})", total=len(need_vae)):
+                self._execute_prompt(
+                    wf,
+                    label="VAE",
+                    ready_count=self._live_artifact_progress(
+                        project_dir=project_dir,
+                        slug=slug,
+                        filenames=[j.filename for j in need_vae],
+                        kind="image",
+                    ),
+                    timeout=self._phase_timeout(len(need_vae)),
+                )
             elapsed += time.time() - t0
 
         return elapsed
@@ -1195,7 +1183,7 @@ class ComfyClient:
         for job in jobs:
             dest = _dest_for(job)
             if dest.exists() and not force:
-                print(f"skip existing {job.filename}", flush=True)
+                current_reporter().log(f"skip existing {job.filename}")
                 log_image_job(
                     filename=job.filename,
                     prompt=job.prompt,
@@ -1226,7 +1214,7 @@ class ComfyClient:
         ]
         need_vae = list(pending)
 
-        print(
+        current_reporter().log(
             f"ComfyUI backend={self.backend} project={slug} "
             f"scratch={project_comfy_root(project_dir)} "
             f"CLIP={self._phase_workflow_path('clip').name} "
@@ -1234,15 +1222,14 @@ class ComfyClient:
             f"VAE={self._phase_workflow_path('vae').name} "
             f"({len(pending)} to render / {total} total; "
             f"clip={len(need_clip)} diffusion={len(need_diffusion)} "
-            f"vae={len(need_vae)})",
-            flush=True,
+            f"vae={len(need_vae)})"
         )
 
         if not pending:
             return [paths_by_name[job.filename] for job in jobs]
 
         for job in pending:
-            print(f"  {job.filename} (seed={job.seed})", flush=True)
+            current_reporter().log(f"  {job.filename} (seed={job.seed})")
 
         try:
             elapsed = self._run_phases(
@@ -1284,9 +1271,8 @@ class ComfyClient:
                             ),
                         )
                     )
-            print(
-                f"  done ({len(pending)} images in {elapsed:.1f}s)",
-                flush=True,
+            current_reporter().log(
+                f"  done ({len(pending)} images in {elapsed:.1f}s)"
             )
         except Exception as exc:
             for job in pending:

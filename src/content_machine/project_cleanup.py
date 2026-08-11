@@ -1,4 +1,4 @@
-"""Clear generated project artifacts while keeping source briefs and voice assets."""
+"""Clear generated project artifacts while keeping source briefs."""
 
 from __future__ import annotations
 
@@ -13,13 +13,13 @@ KEEP_FILES = frozenset(
         "style_brief.txt",
     }
 )
-KEEP_DIRS = frozenset({"voices"})
+KEEP_DIRS = frozenset()
 
 
 def cleanup_project(project_dir: Path) -> list[str]:
     """Remove generated artifacts from a project directory.
 
-    Keeps only: script.txt, style.yaml, style_brief.txt, and the voices/ folder.
+    Keeps only: script.txt, style.yaml, and style_brief.txt.
     Returns sorted names removed.
     """
     project_dir = Path(project_dir)

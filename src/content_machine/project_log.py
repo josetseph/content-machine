@@ -8,6 +8,9 @@ Events land in:
   <project>/logs/pipeline.jsonl   — one JSON object per line
   <project>/logs/pipeline.log     — human-readable mirror
   <project>/logs/sessions/<ts>-<stage>.log — per CLI invocation transcript
+
+By default logs stay compact (metadata + short summaries). Pass ``--debug`` on
+the CLI (or call ``set_debug_logging(True)``) for full LLM payloads and prompts.
 """
 
 from __future__ import annotations
@@ -20,9 +23,21 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from content_machine.progress import bind_reporter
+
 _project_dir: ContextVar[Path | None] = ContextVar("project_log_dir", default=None)
 _stage: ContextVar[str | None] = ContextVar("project_log_stage", default=None)
 _session_log: ContextVar[Path | None] = ContextVar("project_log_session", default=None)
+_debug_logging: ContextVar[bool] = ContextVar("project_log_debug", default=False)
+
+
+def set_debug_logging(enabled: bool) -> None:
+    """Enable/disable verbose payload logging for the current context."""
+    _debug_logging.set(bool(enabled))
+
+
+def is_debug_logging() -> bool:
+    return bool(_debug_logging.get())
 
 
 def logs_dir(project_dir: Path) -> Path:
@@ -40,7 +55,12 @@ def current_stage() -> str | None:
 
 
 @contextmanager
-def project_logging(project_dir: Path, stage: str) -> Iterator[Path]:
+def project_logging(
+    project_dir: Path,
+    stage: str,
+    *,
+    debug: bool | None = None,
+) -> Iterator[Path]:
     """Bind logging to a project for the duration of a CLI/pipeline stage."""
     project_dir = Path(project_dir).resolve()
     logs = logs_dir(project_dir)
@@ -53,15 +73,24 @@ def project_logging(project_dir: Path, stage: str) -> Iterator[Path]:
     token_dir = _project_dir.set(project_dir)
     token_stage = _stage.set(stage)
     token_session = _session_log.set(session_path)
+    token_debug = None
+    if debug is not None:
+        token_debug = _debug_logging.set(bool(debug))
     try:
-        log_event(
-            "stage_start",
-            stage=stage,
-            message=f"Starting {stage}",
-            data={"project_dir": str(project_dir), "session_log": str(session_path)},
-        )
-        yield session_path
-        log_event("stage_end", stage=stage, message=f"Finished {stage}")
+        with bind_reporter() as reporter:
+            log_event(
+                "stage_start",
+                stage=stage,
+                message=f"Starting {stage}",
+                data={
+                    "project_dir": str(project_dir),
+                    "session_log": str(session_path),
+                    "debug": is_debug_logging(),
+                },
+            )
+            with reporter.stage(stage):
+                yield session_path
+            log_event("stage_end", stage=stage, message=f"Finished {stage}")
     except Exception as exc:
         log_event(
             "stage_error",
@@ -71,6 +100,8 @@ def project_logging(project_dir: Path, stage: str) -> Iterator[Path]:
         )
         raise
     finally:
+        if token_debug is not None:
+            _debug_logging.reset(token_debug)
         _session_log.reset(token_session)
         _stage.reset(token_stage)
         _project_dir.reset(token_dir)
@@ -131,26 +162,44 @@ def log_llm_call(
     n_ctx: int | None = None,
     enable_thinking: bool | None = None,
 ) -> None:
-    """Log a full LLM exchange — prompts, thinking, raw text, and parsed JSON."""
+    """Log an LLM exchange.
+
+    Compact by default (sizes + metadata). With ``--debug``, includes full
+    prompts, thinking, raw text, and parsed JSON.
+    """
+    data: dict[str, Any] = {
+        "model": model,
+        "provider": provider,
+        "attempt": attempt,
+        "elapsed_sec": elapsed_sec,
+        "max_tokens": max_tokens,
+        "n_ctx": n_ctx,
+        "enable_thinking": enable_thinking,
+        "error": error,
+    }
+    if is_debug_logging():
+        data.update(
+            {
+                "system": system,
+                "user": user,
+                "thinking": thinking,
+                "raw_response": raw_response,
+                "answer": answer,
+                "response": response,
+            }
+        )
+    else:
+        data["system_chars"] = len(system or "")
+        data["user_chars"] = len(user or "")
+        data["thinking_chars"] = len(thinking or "")
+        data["answer_chars"] = len(answer or "")
+        data["raw_chars"] = len(raw_response or "")
+        if response is not None:
+            data["response_type"] = type(response).__name__
     log_event(
         "llm_call",
         message=error or "LLM JSON completion",
-        data={
-            "model": model,
-            "provider": provider,
-            "attempt": attempt,
-            "elapsed_sec": elapsed_sec,
-            "max_tokens": max_tokens,
-            "n_ctx": n_ctx,
-            "enable_thinking": enable_thinking,
-            "system": system,
-            "user": user,
-            "thinking": thinking,
-            "raw_response": raw_response,
-            "answer": answer,
-            "response": response,
-            "error": error,
-        },
+        data=data,
     )
 
 
@@ -167,6 +216,13 @@ def log_image_job(
     scene_id: int | None = None,
     beat_id: int | None = None,
 ) -> None:
+    prompt_out: str | None
+    if is_debug_logging():
+        prompt_out = prompt
+    elif prompt:
+        prompt_out = prompt if len(prompt) <= 96 else f"{prompt[:93]}..."
+    else:
+        prompt_out = prompt
     log_event(
         "image_job",
         message=error or ("skipped existing" if skipped else f"image {filename}"),
@@ -174,7 +230,8 @@ def log_image_job(
             "filename": filename,
             "scene_id": scene_id,
             "beat_id": beat_id,
-            "prompt": prompt,
+            "prompt": prompt_out,
+            "prompt_chars": len(prompt or ""),
             "seed": seed,
             "dest": dest,
             "source": source,

@@ -9,6 +9,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from content_machine.progress import current_reporter
+
 _USER_AGENT = (
     "Mozilla/5.0 (compatible; content-machine/0.1; +https://github.com/josetseph/content-machine)"
 )
@@ -80,23 +82,29 @@ def fetch_wattpad_part_text(
     part_id = parse_wattpad_part_id(url_or_id)
     pages: list[str] = []
     truncated = True
-    for page in range(1, max_pages + 1):
-        raw = _fetch_page_bytes(part_id, page, timeout=timeout)
-        if not raw:
-            truncated = False
-            break
-        text = _html_to_text(raw.decode("utf-8", errors="replace"))
-        if not text:
-            truncated = False
-            break
-        pages.append(text)
-        print(f"  fetched page {page} ({len(text)} chars)", flush=True)
+    reporter = current_reporter()
+    with reporter.task(f"Wattpad fetch (up to {max_pages} pages)", total=max_pages):
+        for page in range(1, max_pages + 1):
+            raw = _fetch_page_bytes(part_id, page, timeout=timeout)
+            if not raw:
+                truncated = False
+                reporter.update(completed=page - 1)
+                break
+            text = _html_to_text(raw.decode("utf-8", errors="replace"))
+            if not text:
+                truncated = False
+                reporter.update(completed=page - 1)
+                break
+            pages.append(text)
+            reporter.update(
+                completed=page,
+                description=f"Wattpad · page {page} ({len(text)} chars)",
+            )
     if truncated:
-        print(
+        reporter.log(
             f"WARNING: Wattpad part {part_id} still returned text at page "
             f"{max_pages}; the script may be truncated mid-story. "
-            "Raise max_pages if the part is longer.",
-            flush=True,
+            "Raise max_pages if the part is longer."
         )
 
     if not pages:
@@ -126,11 +134,10 @@ def write_wattpad_script(
         raise ValueError("output_name must be a filename like script.txt")
     dest = project_dir / name
 
-    print(f"Fetching Wattpad chapter → {dest}…", flush=True)
+    current_reporter().log(f"Fetching Wattpad chapter → {dest}…")
     part_id, text = fetch_wattpad_part_text(url_or_id)
     dest.write_text(text, encoding="utf-8")
-    print(
-        f"Wrote {dest} ({len(text)} chars, part_id={part_id})",
-        flush=True,
+    current_reporter().log(
+        f"Wrote {dest} ({len(text)} chars, part_id={part_id})"
     )
     return dest

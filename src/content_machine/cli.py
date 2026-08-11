@@ -23,7 +23,11 @@ from content_machine.pipeline import (
     run_pipeline,
     show_image_prompt,
 )
-from content_machine.project_log import log_artifact, project_logging
+from content_machine.project_log import (
+    log_artifact,
+    project_logging,
+    set_debug_logging,
+)
 from content_machine.project_cleanup import cleanup_project
 from content_machine.style_planner import plan_style_from_brief
 from content_machine.thumbnail_generator import generate_thumbnail
@@ -60,9 +64,17 @@ def _with_project_log(stage: str) -> Callable[[F], F]:
 
 
 @click.group()
-def main() -> None:
+@click.option(
+    "--debug",
+    is_flag=True,
+    help="Verbose logging: full LLM payloads, image prompts, and token streams",
+)
+@click.pass_context
+def main(ctx: click.Context, debug: bool) -> None:
     """YouTube video creation pipeline."""
-
+    ctx.ensure_object(dict)
+    ctx.obj["debug"] = debug
+    set_debug_logging(debug)
 
 @main.command()
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
@@ -496,28 +508,47 @@ def upload(
 @main.command("cleanup-project")
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
 def cleanup_project_cmd(project_dir: Path) -> None:
-    """Remove generated artifacts; keep script, style, voice briefs/yaml, and voices/."""
+    """Remove generated artifacts; keep script.txt, style.yaml, and style_brief.txt."""
     removed = cleanup_project(project_dir)
     if not removed:
         click.echo("Nothing to clean.")
         return
     click.echo(f"Removed: {', '.join(removed)}")
-    click.echo("Kept: script.txt, style.yaml, style_brief.txt, voices/")
+    click.echo("Kept: script.txt, style.yaml, style_brief.txt")
 
 
 @main.command()
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
 @click.option("--output", "output_name", default="output.mp4")
+@click.option(
+    "--no-captions",
+    is_flag=True,
+    help="Skip soft caption files and ASS burn-in (keeps -c:v copy mux)",
+)
 @_with_project_log("assemble")
-def assemble(project_dir: Path, output_name: str) -> None:
-    """Assemble final video with audio."""
+def assemble(project_dir: Path, output_name: str, no_captions: bool) -> None:
+    """Assemble final video with audio (burns captions by default)."""
     out = assemble_video(
         project_dir,
         motion_mode=default_motion_mode(),
         output_name=output_name,
+        captions=False if no_captions else None,
     )
     log_artifact(out)
     click.echo(f"Wrote {out}")
+
+
+@main.command("generate-captions")
+@click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@_with_project_log("generate-captions")
+def generate_captions_cmd(project_dir: Path) -> None:
+    """Build captions.srt + captions.ass from aligned_timing.json."""
+    from content_machine.captions import build_captions
+
+    arts = build_captions(project_dir)
+    log_artifact(arts.srt_path, note=f"{arts.cue_count} cues")
+    log_artifact(arts.ass_path)
+    click.echo(f"Wrote {arts.srt_path} and {arts.ass_path} ({arts.cue_count} cues)")
 
 
 @main.command()

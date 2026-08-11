@@ -46,11 +46,11 @@ def test_cleanup_project_keeps_sources_removes_artifacts(tmp_path: Path) -> None
         ".DS_Store",
         "voice.yaml",
         "voice_brief.txt",
+        "voices",
     }
     remaining = {p.name for p in tmp_path.iterdir()}
     assert remaining == KEEP_FILES | KEEP_DIRS
-    assert (voices / "voice_ref.wav").exists()
-    assert (voices / "cast.yaml").exists()
+    assert not voices.exists()
 
 
 def test_cleanup_project_is_idempotent(tmp_path: Path) -> None:

@@ -12,7 +12,7 @@ from urllib.parse import urlparse, urlunparse
 import httpx
 
 from content_machine.config import load_config
-from content_machine.project_log import log_llm_call
+from content_machine.project_log import is_debug_logging, log_llm_call
 
 _CHAT_PROBE_ATTEMPTS = 3
 
@@ -115,8 +115,8 @@ class LLMClient:
         self.unload_after_use = bool(cfg.get("unload_after_use", True))
         self.max_tokens = int(cfg.get("max_tokens", 18432))
         self.enable_thinking = bool(cfg.get("enable_thinking", True))
-        # Stream tokens to stderr live (LM Studio–style developer view).
-        self.log_stream = bool(cfg.get("log_stream", True))
+        # Stream tokens to stderr only when config asks or CLI --debug is set.
+        self.log_stream = bool(cfg.get("log_stream", False)) or is_debug_logging()
         self.repeat_penalty = float(cfg.get("repeat_penalty", 1.12))
         self._openai = None
         self._server_base = ""
@@ -267,12 +267,43 @@ class LLMClient:
         thinking, answer = extract_thinking(raw)
         return ChatResult(raw=raw, thinking=thinking, answer=answer)
 
+    def _fit_max_tokens(self, messages: list[dict[str, str]]) -> int | None:
+        """Cap n_predict so prompt + completion stays inside n_ctx.
+
+        llama.cpp rejects the request entirely when
+        ``prompt_tokens + max_tokens > n_ctx``. Char/4 is a coarse estimate;
+        leave slack for chat-template overhead.
+        """
+        if self.max_tokens <= 0:
+            return None
+        n_ctx = int(self.cfg.get("n_ctx", 0) or 0)
+        if n_ctx <= 0:
+            return self.max_tokens
+        prompt_chars = sum(len(str(m.get("content") or "")) for m in messages)
+        # Slightly pessimistic vs chars/4 so we don't overshoot tokenization.
+        prompt_est = max(1, (prompt_chars + 2) // 3) + 256
+        room = n_ctx - prompt_est
+        if room < 256:
+            raise ValueError(
+                f"Requested tokens ({prompt_est + self.max_tokens}) exceed "
+                f"context window of {n_ctx}"
+            )
+        fitted = min(self.max_tokens, room)
+        if fitted < self.max_tokens and self.log_stream:
+            print(
+                f"Capping max_tokens {self.max_tokens} → {fitted} "
+                f"(~{prompt_est} prompt tokens, n_ctx={n_ctx})",
+                file=sys.stderr,
+                flush=True,
+            )
+        return fitted
+
     def _chat_llama_cpp(self, messages: list[dict[str, str]], temperature: float) -> ChatResult:
         llm = _get_llama(self.cfg)
         create_kwargs: dict[str, Any] = {
             "messages": messages,
             "temperature": temperature,
-            "max_tokens": self.max_tokens if self.max_tokens > 0 else None,
+            "max_tokens": self._fit_max_tokens(messages),
             "repeat_penalty": self.repeat_penalty,
         }
         # Gemma thinking toggle — only when this llama-cpp build accepts it.
@@ -602,17 +633,74 @@ def _assistant_text(message: Any) -> str:
     return (reasoning or "").strip()
 
 
+def _fix_invalid_json_escapes(text: str) -> str:
+    """Fix illegal backslash escapes LLMs often emit inside JSON strings.
+
+    Common cases: ``\\`` + real newline (meant ``\\n``), ``\\'``, or ``\\`` before
+    an arbitrary character. Walk the text so we don't break valid ``\\`` / ``\\uXXXX``.
+    """
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch != "\\" or i + 1 >= n:
+            out.append(ch)
+            i += 1
+            continue
+        nxt = text[i + 1]
+        if nxt in '"\\/bfnrt':
+            out.append(ch)
+            out.append(nxt)
+            i += 2
+            continue
+        if nxt == "u" and i + 5 < n and all(
+            c in "0123456789abcdefABCDEF" for c in text[i + 2 : i + 6]
+        ):
+            out.append(text[i : i + 6])
+            i += 6
+            continue
+        if nxt in "\r\n":
+            # `\` + real linebreak → JSON newline escape
+            out.append("\\n")
+            i += 2
+            if nxt == "\r" and i < n and text[i] == "\n":
+                i += 1
+            continue
+        # Drop the backslash; keep the following character (e.g. `\'` → `'`).
+        out.append(nxt)
+        i += 2
+    return "".join(out)
+
+
 def _repair_llm_json(text: str) -> str:
     """Best-effort fixups for common LLM JSON mistakes."""
+    text = _fix_invalid_json_escapes(text)
     # `,"}` / `,"]` — started next key then abandoned the object/array.
     text = re.sub(r',\s*"\s*([}\]])', r"\1", text)
     # `},"{"next` — stray quote between array objects.
     text = re.sub(r'\}\s*,\s*"\s*\{', "},{", text)
+    # `"…", {"next` — closed a string then started next object without `}`
+    # (common when cue_text contains escaped quotes).
+    text = re.sub(r'"\s*,\s*\{\s*"', '"}, {"', text)
     # Trailing commas before } or ].
     prev = None
     while prev != text:
         prev = text
         text = re.sub(r",(\s*[}\]])", r"\1", text)
+    # Truncated wrappers: {"cues":[...]<EOF> missing final }.
+    stripped = text.rstrip()
+    if stripped.startswith("{"):
+        # Close strings left open by mid-token truncation (best-effort).
+        if stripped.count('"') % 2 == 1:
+            stripped += '"'
+        opens_brace = stripped.count("{") - stripped.count("}")
+        opens_bracket = stripped.count("[") - stripped.count("]")
+        if opens_bracket > 0:
+            stripped += "]" * opens_bracket
+        if opens_brace > 0:
+            stripped += "}" * opens_brace
+        text = stripped
     return text
 
 
@@ -635,6 +723,25 @@ def _parse_json(text: str) -> Any:
                 return json.loads(attempt)
             except json.JSONDecodeError as exc:
                 last_error = exc
+    # Last resort for cue-planning blobs: scrape "cue_text" string values.
+    scraped = _scrape_cue_texts(text)
+    if scraped:
+        return {"cues": scraped}
     if last_error is not None:
         raise last_error
     return json.loads(text)
+
+
+def _scrape_cue_texts(text: str) -> list[str]:
+    """Pull cue_text string values out of broken JSON via regex."""
+    found = re.findall(r'"cue_text"\s*:\s*"((?:[^"\\]|\\.)*)"', text)
+    cues: list[str] = []
+    for raw in found:
+        try:
+            decoded = json.loads(f'"{raw}"')
+        except json.JSONDecodeError:
+            decoded = raw.replace('\\"', '"').replace("\\n", " ")
+        cleaned = " ".join(str(decoded).split()).strip()
+        if cleaned:
+            cues.append(cleaned)
+    return cues

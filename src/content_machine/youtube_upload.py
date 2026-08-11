@@ -7,6 +7,7 @@ from typing import Any
 
 from content_machine.config import load_config, resolve_path
 from content_machine.description_planner import description_path, description_json_path
+from content_machine.progress import current_reporter
 from content_machine.thumbnail_generator import thumbnail_image_path
 from content_machine.title_planner import title_path
 
@@ -269,10 +270,10 @@ def upload_project(
     if payload.tags:
         body["snippet"]["tags"] = payload.tags
 
-    print(
+    reporter = current_reporter()
+    reporter.log(
         f"Uploading PUBLIC video ({payload.video_path.name}, "
-        f"{payload.video_path.stat().st_size / (1024 * 1024):.1f} MiB)…",
-        flush=True,
+        f"{payload.video_path.stat().st_size / (1024 * 1024):.1f} MiB)…"
     )
     media = _media_file_upload(
         payload.video_path, mimetype="video/mp4", resumable=True
@@ -283,17 +284,19 @@ def upload_project(
         media_body=media,
     )
     response: dict[str, Any] | None = None
-    while response is None:
-        status, response = request.next_chunk()
-        if status:
-            print(f"  upload {int(status.progress() * 100)}%", flush=True)
+    with reporter.task("YouTube upload", total=100):
+        while response is None:
+            status, response = request.next_chunk()
+            if status:
+                pct = int(status.progress() * 100)
+                reporter.update(completed=pct, description=f"YouTube upload · {pct}%")
 
     if not response or not response.get("id"):
         raise RuntimeError(f"YouTube upload failed (empty response): {response!r}")
 
     video_id = str(response["id"])
     url = f"https://www.youtube.com/watch?v={video_id}"
-    print(f"Uploaded → {url}", flush=True)
+    reporter.log(f"Uploaded → {url}")
 
     result = YoutubeUploadResult(
         video_id=video_id,
@@ -314,20 +317,19 @@ def upload_project(
     }
     out = upload_result_path(project_dir)
     out.write_text(json.dumps(record, indent=2) + "\n")
-    print(f"Wrote {out}", flush=True)
+    reporter.log(f"Wrote {out}")
 
-    print(f"Setting thumbnail from {payload.thumbnail_path.name}…", flush=True)
+    reporter.log(f"Setting thumbnail from {payload.thumbnail_path.name}…")
     try:
         thumb_media = _media_file_upload(payload.thumbnail_path, mimetype="image/png")
         youtube.thumbnails().set(videoId=video_id, media_body=thumb_media).execute()
     except Exception as exc:
-        print(
+        reporter.log(
             f"WARNING: thumbnail upload failed ({exc}). Video is live at {url}; "
-            "set the thumbnail manually in YouTube Studio.",
-            flush=True,
+            "set the thumbnail manually in YouTube Studio."
         )
     else:
-        print("Thumbnail set.", flush=True)
+        reporter.log("Thumbnail set.")
         record["thumbnail_set"] = True
         out.write_text(json.dumps(record, indent=2) + "\n")
 

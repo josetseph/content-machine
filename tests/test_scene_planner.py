@@ -2,11 +2,24 @@ from content_machine.characters import characters_in_text
 from content_machine.models import Scene, SceneManifest, SentenceTiming
 from content_machine.scene_planner import (
     _assemble_scene,
+    _chunk_script_text,
+    _chunk_sentences_for_cues,
+    _cue_chunk_user_payload,
+    _detail_payload,
     _extract_scene_detail,
+    _generate_story_bible,
+    _normalize_story_bible,
+    _parse_cues,
+    _prompt_fits_context,
     _repair_sentence_coverage,
     _resolve_scene,
+    _STORY_BIBLE_SYSTEM,
     _validate_groups,
     _validate_scenes,
+    _validate_story_bible,
+    _windowed_scene_map,
+    load_story_bible,
+    plan_story_bible,
 )
 
 
@@ -166,6 +179,210 @@ def test_repair_sentence_coverage_raises_on_gaps():
         assert False, "expected missing id error"
     except RuntimeError as exc:
         assert "missed sentence ids" in str(exc)
+
+
+def test_chunk_sentences_for_cues_respects_char_budget():
+    sentences = [
+        SentenceTiming(id=i, text=("word " * 20).strip(), start=float(i), end=float(i) + 0.9)
+        for i in range(40)
+    ]
+    chunks = _chunk_sentences_for_cues(sentences, max_chars=500)
+    assert len(chunks) >= 2
+    assert sum(len(c) for c in chunks) == 40
+    for chunk in chunks:
+        size = sum(
+            len(f"[{s.start:.1f}-{s.end:.1f}s] {s.text.strip()}") + 1 for s in chunk
+        )
+        # First sentence in a chunk may alone exceed max_chars; others must fit.
+        if len(chunk) > 1:
+            assert size <= 500 + 80  # small slack for the last accepted line
+
+
+def test_parse_cues_accepts_string_or_object():
+    assert _parse_cues({"cues": ["Hello world", {"cue_text": "the Fox"}]}) == [
+        "Hello world",
+        "the Fox",
+    ]
+
+
+def test_parse_cues_accepts_bare_list_from_truncated_wrapper():
+    """When outer {"cues":...} is truncated, json repair may yield the inner list."""
+    assert _parse_cues(
+        [
+            {"cue_text": "I am Chiedza.", "visual": "ignore me"},
+            {"cue_text": "Baba raised me alone"},
+        ]
+    ) == ["I am Chiedza.", "Baba raised me alone"]
+
+
+def test_parse_json_repairs_truncated_cues_object():
+    from content_machine.llm_client import _parse_json
+
+    # Missing final } after the cues array (seen with Gemma mid-stream cutoff).
+    raw = (
+        '```json\n{"cues": [{"cue_text": "I am Chiedza."}, '
+        '{"cue_text": "finish my chores."}]\n```'
+    )
+    parsed = _parse_json(raw)
+    assert isinstance(parsed, dict)
+    assert _parse_cues(parsed) == ["I am Chiedza.", "finish my chores."]
+
+
+def test_windowed_scene_map_keeps_neighbors():
+    scene_map = [{"index": i, "cue_text": str(i)} for i in range(10)]
+    window = _windowed_scene_map(scene_map, 5, radius=2)
+    assert [s["index"] for s in window] == [3, 4, 5, 6, 7]
+    assert [s["index"] for s in _windowed_scene_map(scene_map, 0, radius=2)] == [0, 1, 2]
+
+
+def _sample_bible() -> dict:
+    return {
+        "acts": [{"name": "Open", "summary": "Village morning", "approx_start_sec": 0, "approx_end_sec": 60}],
+        "character_entrances": [{"name": "Hare", "around": "opening", "note": "first"}],
+        "locations": [{"name": "village", "visual": "dusty path"}],
+        "emotional_arc": ["hope"],
+        "visual_motifs": ["dust light"],
+        "cut_guidance": ["Cut on entrances"],
+    }
+
+
+def test_normalize_and_validate_story_bible():
+    raw = {"acts": [], "character_entrances": [], "locations": []}
+    norm = _normalize_story_bible(raw)
+    assert norm["emotional_arc"] == []
+    assert norm["visual_motifs"] == []
+    assert norm["cut_guidance"] == []
+    try:
+        _validate_story_bible({"acts": []})
+        assert False, "expected missing keys"
+    except RuntimeError as exc:
+        assert "missing keys" in str(exc)
+
+
+def test_plan_story_bible_cache_hit(tmp_path, monkeypatch):
+    bible = _sample_bible()
+    (tmp_path / "story_bible.json").write_text(__import__("json").dumps(bible))
+    called: list[bool] = []
+
+    def boom(*_a, **_k):
+        called.append(True)
+        raise AssertionError("LLM should not run on cache hit")
+
+    monkeypatch.setattr(
+        "content_machine.scene_planner._generate_story_bible", boom
+    )
+    sentences = [SentenceTiming(id=0, text="Hello world.", start=0.0, end=1.0)]
+    out = plan_story_bible(
+        tmp_path,
+        sentences=sentences,
+        characters={"Hare": "fur"},
+        style="ink",
+        force=False,
+    )
+    assert out["acts"][0]["name"] == "Open"
+    assert called == []
+    assert load_story_bible(tmp_path) is not None
+
+
+def test_plan_story_bible_force_rebuilds(tmp_path, monkeypatch):
+    old = _sample_bible()
+    (tmp_path / "story_bible.json").write_text(__import__("json").dumps(old))
+    fresh = dict(old)
+    fresh["acts"] = [{"name": "New", "summary": "x", "approx_start_sec": 0, "approx_end_sec": 1}]
+
+    monkeypatch.setattr(
+        "content_machine.scene_planner._generate_story_bible",
+        lambda **_k: fresh,
+    )
+    out = plan_story_bible(
+        tmp_path,
+        sentences=[SentenceTiming(id=0, text="Hi.", start=0.0, end=1.0)],
+        characters={},
+        style="ink",
+        force=True,
+    )
+    assert out["acts"][0]["name"] == "New"
+    assert load_story_bible(tmp_path)["acts"][0]["name"] == "New"
+
+
+def test_generate_story_bible_chunks_when_context_tiny(monkeypatch):
+    calls: list[str] = []
+
+    class FakeClient:
+        def complete_json(self, system, user, retries=2, max_tokens=None):
+            calls.append(system[:40])
+            data = __import__("json").loads(user)
+            if "partial_bibles" in data:
+                return _sample_bible()
+            return _sample_bible()
+
+    monkeypatch.setattr("content_machine.scene_planner.LLMClient", FakeClient)
+    script = ("Sentence one is here. " * 80).strip()
+    bible = _generate_story_bible(
+        script=script,
+        characters={"Hare": "fur"},
+        style="ink",
+        n_ctx=1200,
+        script_chunk_chars=400,
+    )
+    assert bible["visual_motifs"]
+    assert len(calls) >= 2  # partials + merge (or multiple partials)
+
+
+def test_chunk_script_text_splits_long_script():
+    script = "Alpha. Bravo. Charlie. Delta. Echo. Foxtrot."
+    chunks = _chunk_script_text(script, max_chars=20)
+    assert len(chunks) >= 2
+    assert "".join(c.replace(" ", "") for c in chunks) == script.replace(" ", "")
+
+
+def test_prompt_fits_context_heuristic():
+    assert _prompt_fits_context("sys", "user", n_ctx=16384)
+    assert not _prompt_fits_context("x" * 50000, "y" * 50000, n_ctx=16384)
+
+
+def test_cue_payload_includes_story_bible():
+    chunk = [
+        SentenceTiming(id=0, text="Hello world tonight.", start=0.0, end=1.0),
+        SentenceTiming(id=1, text="The fox ran.", start=1.0, end=2.0),
+    ]
+    bible = _sample_bible()
+    payload = _cue_chunk_user_payload(
+        chunk=chunk,
+        chunk_i=0,
+        chunk_count=1,
+        characters={"Fox": "red"},
+        style="ink",
+        audio_duration=10.0,
+        chunk_max=3,
+        max_hold_sec=7.0,
+        story_bible=bible,
+        previous_cues=None,
+    )
+    assert payload["story_bible"] is bible
+    assert "timed_lines" in payload
+
+
+def test_detail_payload_includes_story_bible():
+    bible = _sample_bible()
+    payload = _detail_payload(
+        style_data={"style_prompt": "ink wash", "director_defaults": ""},
+        characters={"Fox": "red fur"},
+        scene_map=[
+            {"index": 0, "cue_text": "Hello", "narration": "Hello world", "start": 0, "end": 1}
+        ],
+        story_bible=bible,
+        index=0,
+        total=1,
+        cue_text="Hello",
+        narration="Hello world",
+        start=0.0,
+        end=1.0,
+        sentence_ids=[0],
+    )
+    assert payload["story_bible"] is bible
+    assert "scene_map_window" in payload
+    assert "full_script" not in payload
 
 
 def test_resolve_scene_by_index_filename_and_id():

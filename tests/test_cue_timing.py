@@ -127,3 +127,19 @@ def test_split_long_holds_inserts_mid_cue():
         max_hold_sec=7.0,
     )
     assert len(cues) >= 2
+
+
+def test_split_long_holds_keeps_splitting_until_max_hold():
+    # ~40s with one cue — must keep inserting past the old fixed round cap.
+    pairs = [(f"w{i}", float(i), float(i) + 0.95) for i in range(40)]
+    words = _words(pairs)
+    cues = split_long_holds(
+        ["w0"],
+        words,
+        audio_duration=40.0,
+        max_hold_sec=7.0,
+    )
+    resolved = resolve_cues(cues, words)
+    windows = build_display_windows(resolved, audio_duration=40.0, lead_with_first=True)
+    assert all((end - start) <= 7.0 + 1e-6 for start, end in windows)
+    assert len(cues) >= 6

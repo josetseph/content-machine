@@ -185,14 +185,17 @@ def split_long_holds(
     *,
     audio_duration: float,
     max_hold_sec: float,
-    max_rounds: int = 8,
 ) -> list[str]:
-    """Insert mid-cues until no display window exceeds ``max_hold_sec`` (when possible)."""
+    """Insert mid-cues until no display window exceeds ``max_hold_sec`` (when possible).
+
+    Runs until every hold fits, a span is too short to split, or a new cue would
+    collide with an existing one — no fixed round cap.
+    """
     cues = list(cue_texts)
     if not cues or max_hold_sec <= 0 or len(words) < 4:
         return cues
 
-    for _ in range(max_rounds):
+    while True:
         resolved = resolve_cues(cues, words)
         windows = build_display_windows(
             resolved, audio_duration=audio_duration, lead_with_first=True

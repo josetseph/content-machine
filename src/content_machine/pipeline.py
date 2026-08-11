@@ -10,6 +10,7 @@ from content_machine.image_client import get_image_client, resolve_image_backend
 from content_machine.config import default_motion_mode, load_config, repo_root
 from content_machine.llm_client import unload_llm_models
 from content_machine.models import AlignedTiming, BenchmarkEntry, ImageJob, WhisperRaw
+from content_machine.progress import current_reporter
 from content_machine.style_planner import ensure_project_style
 from content_machine.voice_client import QwenTtsClient
 from content_machine.prompt_builder import (
@@ -35,42 +36,44 @@ def align_project(project_dir: Path, force: bool = False, proportional: bool = F
     audio = find_audio(project_dir)
     whisper_path = project_dir / "whisper_raw.json"
     aligned_path = project_dir / "aligned_timing.json"
+    log = current_reporter().log
 
     requested_method = "proportional" if proportional else "whisper_sequence"
     if not force and aligned_path.exists():
         existing = AlignedTiming.model_validate_json(aligned_path.read_text())
         if existing.alignment_method == requested_method:
-            print(f"Skipping align (exists): {aligned_path}", flush=True)
+            log(f"Skipping align (exists): {aligned_path}")
             return existing
-        print(
+        log(
             f"Re-aligning: existing timing is {existing.alignment_method!r}, "
-            f"requested {requested_method!r}",
-            flush=True,
+            f"requested {requested_method!r}"
         )
 
     if proportional:
         from content_machine.align import align_script_proportional
 
-        print("Aligning with proportional word-count timing...", flush=True)
+        log("Aligning with proportional word-count timing...")
         result = align_script_proportional(script, audio, aligned_path)
-        print(f"Align complete: {aligned_path}", flush=True)
+        log(f"Align complete: {aligned_path}")
         return result
 
     if force or not whisper_path.exists():
-        print(f"Transcribing audio with Whisper: {audio.name}...", flush=True)
-        raw = transcribe_audio(audio, whisper_path)
-        print(f"Whisper done → {whisper_path}", flush=True)
+        with current_reporter().indeterminate(
+            f"Transcribing audio with Whisper: {audio.name}"
+        ):
+            raw = transcribe_audio(audio, whisper_path)
+        log(f"Whisper done → {whisper_path}")
     else:
-        print(f"Reusing existing Whisper transcript: {whisper_path}", flush=True)
+        log(f"Reusing existing Whisper transcript: {whisper_path}")
         raw = WhisperRaw.model_validate_json(whisper_path.read_text())
-    print("Aligning script to Whisper timings...", flush=True)
+    log("Aligning script to Whisper timings...")
     from content_machine.audio_utils import get_audio_duration
 
     audio_duration = get_audio_duration(audio)
     result = align_script_to_whisper(
         script, raw, aligned_path, audio_duration=audio_duration
     )
-    print(f"Align complete: {aligned_path}", flush=True)
+    log(f"Align complete: {aligned_path}")
     return result
 
 
@@ -88,9 +91,8 @@ def generate_images(
     if not client.health_check():
         raise RuntimeError("ComfyUI is not reachable. Start ComfyUI before generate-images.")
 
-    print(
-        f"=== generate-images ({backend_name}, {motion_mode}, {len(jobs)} jobs) ===",
-        flush=True,
+    current_reporter().log(
+        f"=== generate-images ({backend_name}, {motion_mode}, {len(jobs)} jobs) ==="
     )
     images_dir = images_dir_for(project_dir)
     paths = client.generate_images_batch(

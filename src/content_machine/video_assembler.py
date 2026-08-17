@@ -143,28 +143,55 @@ def assemble_video(
             ]
             mode = "burn"
         else:
-            # Homebrew ffmpeg bottles often omit libass → no ass/subtitles
-            # filters. Fall back to muxing soft SRT subtitles.
-            reporter.log(
-                "Warning: ffmpeg has no libass (ass/subtitles filters missing). "
-                "Muxing soft SRT subtitles instead of burning ASS. "
-                "For burned-in captions, install an ffmpeg build with libass."
+            # This ffmpeg has no libass. Render the captions with Pillow and
+            # overlay an alpha track instead — still burned in, no dependency.
+            overlay = _pillow_caption_overlay(
+                project_dir,
+                width=width,
+                height=height,
+                duration=audio_duration,
             )
-            srt = captions_srt_path(project_dir)
-            cmd = [
-                "ffmpeg", "-y",
-                "-f", "concat", "-safe", "0", "-i", str(concat_list),
-                "-i", str(audio),
-                "-i", str(srt),
-                "-c:v", "copy",
-                "-c:a", "aac",
-                "-c:s", "mov_text",
-                "-t", str(audio_duration),
-                "-map", "0:v:0", "-map", "1:a:0", "-map", "2:0",
-                "-metadata:s:s:0", "language=eng",
-                str(output),
-            ]
-            mode = "soft"
+            if overlay is not None:
+                reporter.log(
+                    f"Burning {overlay.cue_count} captions via Pillow overlay "
+                    "(this ffmpeg has no libass)…"
+                )
+                # Built explicitly rather than sliced from base_cmd: every -i
+                # must precede the output options, and overlay remaps video.
+                cmd = [
+                    "ffmpeg", "-y",
+                    "-f", "concat", "-safe", "0", "-i", str(concat_list),
+                    "-i", str(audio),
+                    *overlay.input_args(),
+                    "-filter_complex", overlay.filter_complex,
+                    "-map", f"[{overlay.out_label}]", "-map", "1:a:0",
+                    "-c:v", "libx264", "-crf", "18",
+                    "-pix_fmt", "yuv420p",
+                    "-c:a", "aac",
+                    "-t", str(audio_duration),
+                    str(output),
+                ]
+                mode = "burn-pillow"
+            else:
+                reporter.log(
+                    "Warning: no libass and no caption cues to render. "
+                    "Muxing soft SRT subtitles instead."
+                )
+                srt = captions_srt_path(project_dir)
+                cmd = [
+                    "ffmpeg", "-y",
+                    "-f", "concat", "-safe", "0", "-i", str(concat_list),
+                    "-i", str(audio),
+                    "-i", str(srt),
+                    "-c:v", "copy",
+                    "-c:a", "aac",
+                    "-c:s", "mov_text",
+                    "-t", str(audio_duration),
+                    "-map", "0:v:0", "-map", "1:a:0", "-map", "2:0",
+                    "-metadata:s:s:0", "language=eng",
+                    str(output),
+                ]
+                mode = "soft"
     else:
         cmd = [*base_cmd, "-c:v", "copy", str(output)]
         mode = "plain"
@@ -248,6 +275,33 @@ def _ffmpeg_has_filter(name: str) -> bool:
         if len(parts) >= 2 and parts[1] == name:
             return True
     return False
+
+
+def _pillow_caption_overlay(
+    project_dir: Path, *, width: int, height: int, duration: float
+):
+    """Pillow-rendered caption overlay, for ffmpeg builds without libass."""
+    from content_machine.caption_overlay import build_caption_overlay
+    from content_machine.captions import build_cues, load_aligned_timing, load_caption_settings
+
+    try:
+        settings = load_caption_settings()
+        cues = build_cues(load_aligned_timing(project_dir), settings)
+        font_path = (
+            ((load_config().get("video") or {}).get("captions") or {}).get("font_path")
+        )
+        return build_caption_overlay(
+            project_dir,
+            cues,
+            width=width,
+            height=height,
+            duration=duration,
+            settings=settings,
+            font_path=font_path or None,
+        )
+    except Exception as exc:  # never fail assembly over captions
+        current_reporter().log(f"  Caption overlay unavailable ({exc}); falling back to soft subs.")
+        return None
 
 
 def _caption_burn_vf(ass_path: Path) -> str | None:

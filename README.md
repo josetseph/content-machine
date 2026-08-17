@@ -27,6 +27,9 @@ Requires:
 - Whisper (faster-whisper); CT2 model on NAS (`config/default.yaml` → `whisper.model_path`)
 - ModernBookNLP weights on NAS when enabled (`dialogue.booknlp_model_path`, default `/Volumes/NAS/Projects/models/booknlp`; HF cache at `dialogue.hf_home`)
 - `ffmpeg` on PATH (encodes TTS wav → `audio.mp3`)
+  - Caption burn-in prefers a build with **libass**. Homebrew bottles sometimes omit it; when
+    that happens captions are rendered with Pillow and overlaid instead, so burn-in still works.
+    Point `video.captions.ffmpeg_path` at a static build to use libass again.
 
 
 

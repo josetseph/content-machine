@@ -184,3 +184,8 @@ video:
     font_name: Arial
     font_size: 48
     margin_v: 80
+    # Burn-in needs libass. When the resolved ffmpeg lacks it, captions are
+    # rendered with Pillow and overlaid instead — same result, no dependency.
+    # Point ffmpeg_path at a static build (e.g. evermeet.cx) to use libass again.
+    ffmpeg_path: null
+    font_path: null

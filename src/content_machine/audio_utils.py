@@ -17,8 +17,60 @@ def _find_tool(name: str, extra_paths: tuple[str, ...]) -> str:
     raise RuntimeError(f"{name} not found. Install with: brew install ffmpeg")
 
 
+_FFMPEG_FALLBACKS = ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg")
+
+# Where a hand-installed static build (e.g. evermeet.cx) is likely to live. These
+# are preferred over the PATH binary *only* when they support libass and it does
+# not — Homebrew bottles are sometimes built without it, which silently disables
+# caption burn-in.
+_STATIC_FFMPEG_CANDIDATES = (
+    "/opt/ffmpeg/bin/ffmpeg",
+    "/usr/local/opt/ffmpeg/bin/ffmpeg",
+    str(Path.home() / "bin" / "ffmpeg"),
+    str(Path.home() / ".local" / "bin" / "ffmpeg"),
+)
+
+
+def _has_ass_filter(binary: str) -> bool:
+    try:
+        result = subprocess.run(
+            [binary, "-hide_banner", "-filters"],
+            capture_output=True, text=True, check=False, timeout=20,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    blob = (result.stdout or "") + (result.stderr or "")
+    for line in blob.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[1] in ("ass", "subtitles"):
+            return True
+    return False
+
+
 def find_ffmpeg() -> str:
-    return _find_tool("ffmpeg", ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"))
+    """Preferred ffmpeg, favouring a build that can burn subtitles.
+
+    ``video.captions.ffmpeg_path`` in config wins outright. Otherwise the PATH
+    binary is used unless it lacks libass and a known static build has it.
+    """
+    from content_machine.config import load_config
+
+    try:
+        configured = (
+            ((load_config().get("video") or {}).get("captions") or {}).get("ffmpeg_path")
+        )
+    except Exception:
+        configured = None
+    if configured and Path(str(configured)).is_file():
+        return str(configured)
+
+    primary = _find_tool("ffmpeg", _FFMPEG_FALLBACKS)
+    if _has_ass_filter(primary):
+        return primary
+    for candidate in _STATIC_FFMPEG_CANDIDATES:
+        if Path(candidate).is_file() and _has_ass_filter(candidate):
+            return candidate
+    return primary
 
 
 def find_ffprobe() -> str:

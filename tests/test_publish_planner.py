@@ -541,3 +541,15 @@ def test_colon_is_allowed_when_the_subtitle_carries_information():
     _validate_title(
         VideoTitlePlan(title="The Ass and the Cliff: He Pulled Until the Rope Went Slack")
     )
+
+
+def test_title_prompt_examples_use_an_unrelated_story():
+    """Worked examples must not be liftable. Using the project's own fable in the
+    prompt produced a title that was the example verbatim plus two words."""
+    from content_machine.llm_instructions import TITLE_PLANNING_RULES
+
+    assert "DIFFERENT story" in TITLE_PLANNING_RULES
+    assert "Never reuse their wording" in TITLE_PLANNING_RULES
+    # the example set includes a near-miss, so the ending-inferable rule is shown
+    # being applied and not just asserted
+    assert "the ending is right there in the title" in TITLE_PLANNING_RULES

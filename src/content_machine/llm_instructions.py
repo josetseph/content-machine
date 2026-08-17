@@ -277,12 +277,16 @@ TITLE_PLANNING_RULES = (
     "- The thumbnail carries its own short hook, so the title must not read as the same "
     "sentence — they should complement each other, never restate.\n"
     "\n"
-    "GOOD vs BAD for the same story (an ass that pulls away from its master and falls):\n"
-    "  BAD  'The Cost of Stubbornness: A Lesson in Foolish Choices' — abstract head, empty "
-    "subtitle, names the moral, no character.\n"
-    "  BAD  'Why You Should Always Listen to Reason' — advice framing, no story.\n"
-    "  GOOD 'The Ass Who Chose the Cliff Over His Master' — concrete character, specific "
-    "unexpected act, ending withheld."
+    "WORKED EXAMPLES — these describe a DIFFERENT story (a farmer who keeps digging up the gold "
+    "he buried). They show the SHAPE only. Never reuse their wording, and never adapt them to "
+    "your script: write from scratch for the narration you were given.\n"
+    "  BAD  'The Cost of Greed: A Lesson in Buried Treasure' — abstract head, empty subtitle, "
+    "names the moral, no character.\n"
+    "  BAD  'Why You Should Never Bury Your Savings' — advice framing, no story.\n"
+    "  BAD  'The Farmer Who Buried His Gold and Lost It' — concrete, but the ending is right "
+    "there in the title. Nothing left to click for.\n"
+    "  GOOD 'The Farmer Who Dug Up His Gold Every Single Night' — concrete character, specific "
+    "odd repeated act, and you still cannot tell how it ends."
 )
 
 SPEAKER_GENDER_RULES = (

@@ -335,32 +335,70 @@ THUMBNAIL_CRAFT_RULES = (
     "thing rather than drawn arrows or circles.\n"
 )
 
-# Allowed values for the per-video thumbnail treatment (kept in sync with
-# thumbnail_planner._SHOT_TYPES / _TEXT_COLORS / _TEXT_ANCHORS).
 THUMBNAIL_TREATMENT_RULES = (
     "PER-VIDEO TREATMENT (this is what stops every thumbnail looking identical — CHOOSE, "
     "do not default):\n"
     "- shot_type — pick the one that best stages THIS story's peak beat, one of:\n"
     "  extreme_closeup      — face fills the frame, pure emotion, background reduced to colour\n"
     "  closeup_reaction     — head-and-shoulders reacting to something just off-frame\n"
-    "  two_shot_confrontation — two characters in opposition on the same ground plane\n"
+    "  two_shot_confrontation — two characters in opposition, framed CLOSE enough that the "
+    "focal face still reads at thumbnail size (use sparingly: two full-body figures make every "
+    "face too small)\n"
     "  wide_dramatic        — small figure dwarfed by the environment or the stakes\n"
     "  over_shoulder_reveal — camera behind one character looking at what they just found\n"
     "- emotion — the single dominant emotion on the focal character's face, named concretely "
     "('open-mouthed horror', 'smug narrowed-eye grin'). Not 'thoughtful', not 'emotional'.\n"
     "- curiosity_gap — one short sentence naming what the frame deliberately does NOT show.\n"
-    "- text_color — chosen to contrast the backdrop the letters actually sit on, one of: "
-    "yellow, white, crimson, cyan, navy, black.\n"
-    "  dark/night/interior backdrop -> yellow or white; bright sky/snow/pale backdrop -> navy, "
-    "black or crimson; warm sunset/fire backdrop -> white or cyan; green foliage -> yellow or "
-    "white.\n"
-    "- text_anchor — where the caption sits, one of: upper_left, upper_center, upper_right, "
-    "left_middle, lower_left. NEVER lower_right (duration timestamp) and never the bottom band.\n"
-    "- The Composition block MUST keep that anchor region visually clear (sky, wall, mist, "
-    "shadow, plain colour field) so the letters land on empty space, and MUST place the focal "
-    "face on a DIFFERENT third from the anchor.\n"
-    "- Vary the treatment to fit the story. Do not reach for the same shot_type, colour and "
-    "anchor every time — a channel of identical thumbnails is the failure mode being fixed.\n"
+    "- GUARANTEE THE FACE: the focal character's FACE MUST BE FULLY VISIBLE, large in frame, "
+    "unobstructed, turned toward camera, and carrying the chosen `emotion`. A thumbnail with no "
+    "readable face throws away the single strongest click driver there is. Never crop, turn "
+    "away, or hide the focal face, and never put lettering across it.\n"
+    "- Vary the treatment to fit the story. Reaching for the same shot_type and the same "
+    "typography every time is the failure mode being fixed.\n"
+)
+
+# The overlay text is rendered BY the image model as designed lettering, so the
+# planner art-directs it. Patterns distilled from high-CTR thumbnails on real
+# channels — see docs/thumbnail-research.md.
+THUMBNAIL_TYPOGRAPHY_RULES = (
+    "TYPOGRAPHY — YOU ART-DIRECT IT (write the `typography` field):\n"
+    "On a real high-performing thumbnail the words are GRAPHIC DESIGN welded into the "
+    "composition, not a caption dropped in a corner. Design it deliberately, and design it "
+    "DIFFERENTLY each video.\n"
+    "\n"
+    "Describe, concretely, in `typography`:\n"
+    "- PLACEMENT — where the lettering sits and how it relates to the art: hugging the bottom-"
+    "left over a dark area, banded across the top, split so one word sits either side of the "
+    "subject, tucked into negative space, overlapping the subject's shoulder or body (never the "
+    "face). Choose from the composition you just wrote, not from a fixed menu.\n"
+    "- SCALE — usually huge. Real thumbnails give short hooks a third to a half of the frame "
+    "width. State it ('letters roughly a third of the frame wide').\n"
+    "- COLOUR — pick for contrast against the exact backdrop the letters land on. TWO colours "
+    "is common and effective: one word white, the key word in red or gold. Say which word gets "
+    "which.\n"
+    "- WEIGHT + FACE — heavy condensed display sans, extra-bold poster type, chunky rounded "
+    "letters, or a chrome/3D/extruded treatment. Slab, brushed and hand-drawn all work when "
+    "they suit the story.\n"
+    "- FINISH — thick outline, hard drop shadow, subtle outer glow, slight rotation or arc, "
+    "gentle perspective. These are what make lettering look designed rather than pasted.\n"
+    "- OPTIONAL ACCENT — a small badge, tag, arrow or colour block can carry a second tiny "
+    "phrase or point at the withheld thing. Use at most one, and only when it earns its place.\n"
+    "\n"
+    "Rules that still bind:\n"
+    "- The lettering must NEVER cross the focal face, and nothing important goes in the "
+    "bottom-right corner (duration stamp) or the very bottom band (mobile title overlay).\n"
+    "- Legible at ~120px wide. That means big, high-contrast and few words.\n"
+    "- Spell overlay_text EXACTLY as given, once. No second copy of the words anywhere.\n"
+    "- Do not name real fonts or brands; describe the letterform instead.\n"
+    "\n"
+    "Worked examples of the LEVEL of direction wanted (write your own, fitted to your art):\n"
+    '  "Huge extra-bold condensed sans across the lower left, roughly half the frame wide, '
+    'stacked on two lines: \'TOO\' in white, \'LATE\' in hot crimson beneath it, both with a '
+    'thick black outline and a hard drop shadow, tilted about 5 degrees, sitting over the dark '
+    'foreground rock and clear of the figure."\n'
+    '  "Chunky rounded poster letters banded across the top third in warm gold with a deep '
+    'brown outline and soft outer glow, gently arced, the open sky behind them keeping the '
+    'letters clean while the character stays low-right."\n'
 )
 
 THUMBNAIL_PLANNING_RULES = (
@@ -373,13 +411,13 @@ THUMBNAIL_PLANNING_RULES = (
     '  "shot_type": "one of the allowed shot types",\n'
     '  "emotion": "the one dominant emotion on the focal face",\n'
     '  "curiosity_gap": "one sentence: what the frame withholds",\n'
-    '  "text_color": "one of the allowed colors",\n'
-    '  "text_anchor": "one of the allowed anchors",\n'
+    '  "typography": "how the lettering is designed and placed — see TYPOGRAPHY",\n'
     '  "characters": ["canonical names that appear in this thumbnail"],\n'
     '  "image_prompt": "full Z-Image 6-part positive prompt"\n'
     "}\n"
     f"{THUMBNAIL_CRAFT_RULES}"
     f"{THUMBNAIL_TREATMENT_RULES}"
+    f"{THUMBNAIL_TYPOGRAPHY_RULES}"
     "overlay_text rules (CRITICAL — must fit THIS video, and stay easy to spell):\n"
     "- 1–3 words. Thumbnails under 4 words click ~30% better; 2 words is the sweet spot and "
     "one strong word (STUNG!) is fine. 4 words ONLY if every word is tiny.\n"
@@ -399,7 +437,7 @@ THUMBNAIL_PLANNING_RULES = (
     "- Prefer SIMPLE words: each word ≤7 letters after stripping punctuation "
     "(BAD: ACTUALLY, OVERCONFIDENT, SURPRISINGLY).\n"
     "- Prefer ALL CAPS short phrases. Avoid apostrophes and rare spellings.\n"
-    "- This text will be rendered ON the thumbnail in bold, high-contrast lettering.\n"
+    "- This text is rendered ON the thumbnail as designed lettering — see TYPOGRAPHY below.\n"
     "character rules:\n"
     "- `characters` lists ONLY the cast that appears in THIS thumbnail (usually 1–2, and "
     "exactly 1 for extreme_closeup / closeup_reaction).\n"
@@ -410,15 +448,16 @@ THUMBNAIL_PLANNING_RULES = (
     "- Subject MUST use Character A/B labels + [tokens] from the provided character list. "
     "Never rewrite appearance (fur/clothes/colors) — only pose/expression/placement. Put the "
     "chosen `emotion` on the focal character's face here, in concrete facial terms.\n"
-    "- Composition must be horizontal 16:9 (1280×720), must state the chosen shot_type as real "
-    "camera language (framing + distance + angle), and must keep the `text_anchor` region a "
-    "clear empty field with no faces under the letters.\n"
+    "- Composition must be horizontal 16:9 (1280×720) and must state the chosen shot_type as "
+    "real camera language (framing + distance + angle). Place the subject so the lettering you "
+    "designed has somewhere to live — but never shrink, crop or remove the face to make room.\n"
     "- Style: paste the project style_prompt as-is — thumbnails must read as the SAME channel "
-    "as the video. Push contrast, saturation and rim light HARDER than an in-video still "
-    "without changing the art direction itself.\n"
-    "- In Constraints: exact cast count ('ONLY these N characters'), accurate anatomy, "
-    "16:9, and a typography lock that quotes overlay_text EXACTLY and says "
-    "'letter-perfect spelling, no misspellings, no extra/missing letters'.\n"
+    "as the video, then add explicit intensity: 'highly saturated colour', 'strong rim light', "
+    "'bold value contrast between subject and background'. A soft pastel low-contrast frame "
+    "disappears at thumbnail size; state the intensity words or the render will be muted.\n"
+    "- Add a final 'Typography:' block that reproduces your `typography` direction in full and "
+    "quotes overlay_text EXACTLY once, in double quotes.\n"
+    "- In Constraints: exact cast count ('ONLY these N characters'), accurate anatomy, 16:9.\n"
     "- Maximize contrast and clarity at small sizes — strong focal point, readable faces.\n"
     "Do NOT write negative_prompt — turbo backends use ConditioningZeroOut at render time.\n"
 )

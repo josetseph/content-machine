@@ -309,11 +309,16 @@ Each plan carries a **per-video treatment** — `shot_type`, `emotion`, `curiosi
 `text_color`, `text_anchor` — which the LLM picks to fit that story's peak beat, so
 consecutive videos don't produce near-identical thumbnails.
 
-The caption is **composited, not generated**: ComfyUI renders art with a clean text plate to
-`thumbnail_raw.png`, then the caption is drawn in a real font (Impact / Arial Black) to
-`thumbnail.png` — correct spelling by construction, with auto-fit sizing, balanced 2-line
-wrap and YouTube safe zones enforced. Set `thumbnail.text_mode: baked` to let the image model
-render lettering instead. The CTR research behind these rules is in
+The lettering is **designed by the planner and rendered by the image model** (`text_mode: baked`).
+A free-form `typography` field art-directs placement, scale, colour(s), letterform and finish, so
+thumbnails vary the way real high-CTR ones do — huge two-coloured hooks, angled, outlined, placed
+wherever the art leaves room. Validation rejects a thin typography brief, and the pipeline appends
+only a spelling lock. Spelling is probabilistic: retry with `generate-thumbnail --seed` if a render
+mangles the words.
+
+`thumbnail.text_mode: composite` switches to a Pillow compositing path instead — guaranteed
+spelling and auto-placement into the emptiest safe region, at the cost of every thumbnail sharing
+one font and flat colour. The CTR research behind all of this is in
 [docs/thumbnail-research.md](docs/thumbnail-research.md).
 
 **One render, both uses.** `thumbnail_raw.png` is rendered at `thumbnail.width/height`

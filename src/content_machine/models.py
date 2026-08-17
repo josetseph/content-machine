@@ -174,11 +174,15 @@ class ThumbnailPlan(BaseModel):
     # Why this overlay fits THIS script (planning aid; not rendered on the image).
     hook_reason: str = ""
     # Per-video treatment — what keeps thumbnails from all looking identical.
-    # Defaults keep plans written before this field was added loadable.
+    # Defaults keep plans written before these fields were added loadable.
     shot_type: str = ""
     emotion: str = ""
     curiosity_gap: str = ""
-    # Drive the typography lock; also the handoff point for a future Pillow
-    # compositing pass that would draw the caption in a real font.
+    # LLM-authored art direction for the lettering: placement, scale, colour(s),
+    # letterform, finish. The image model renders it as part of the composition,
+    # so this is where thumbnail-to-thumbnail variety actually comes from.
+    typography: str = ""
+    # Only used by the optional Pillow compositing path (thumbnail.text_mode:
+    # composite), which trades design freedom for guaranteed spelling.
     text_color: str = "yellow"
     text_anchor: str = "upper_left"

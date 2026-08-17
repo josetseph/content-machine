@@ -174,6 +174,47 @@ def save_within_budget(img: Image.Image, dest: Path, max_bytes: int | None) -> P
     return dest
 
 
+def region_busyness(img: Image.Image, frac: tuple[float, float, float, float]) -> float:
+    """How much detail sits in one candidate caption box. Lower is emptier.
+
+    Combines tonal spread with edge energy, so both a busy texture and a hard
+    silhouette (a face, a horizon) score high.
+    """
+    import numpy as np
+
+    w, h = img.size
+    x0, y0, x1, y1 = (
+        int(frac[0] * w), int(frac[1] * h), int(frac[2] * w), int(frac[3] * h)
+    )
+    crop = img.convert("L").crop((x0, y0, x1, y1))
+    a = np.asarray(crop, dtype=float)
+    if a.size == 0:
+        return float("inf")
+    gx = np.abs(np.diff(a, axis=1)).mean() if a.shape[1] > 1 else 0.0
+    gy = np.abs(np.diff(a, axis=0)).mean() if a.shape[0] > 1 else 0.0
+    return float(a.std() + 4.0 * (gx + gy))
+
+
+def pick_anchor(img: Image.Image, preferred: str | None = None) -> str:
+    """Choose the emptiest safe region for the caption.
+
+    The planner's ``text_anchor`` is only a hint. Asking the image model to
+    reserve a region tends to backfire — it satisfies "no face under the letters"
+    by removing the face from frame entirely, losing the strongest CTR element
+    there is. Choosing the anchor from the *rendered* image instead lets the
+    prompt demand a big visible face and still guarantees the text lands on
+    empty space.
+
+    The hint wins ties within 10%, so a deliberate choice is respected when the
+    image genuinely has room for it.
+    """
+    scores = {name: region_busyness(img, frac) for name, frac in _BOXES.items()}
+    best = min(scores, key=lambda k: scores[k])
+    if preferred in scores and scores[preferred] <= scores[best] * 1.10:
+        return preferred
+    return best
+
+
 def composite_overlay_text(
     image_path: Path,
     plan: ThumbnailPlan,
@@ -182,11 +223,13 @@ def composite_overlay_text(
     font_path: str | None = None,
     resize_to: tuple[int, int] | None = None,
     max_bytes: int | None = None,
+    auto_anchor: bool = True,
 ) -> Path:
     """Draw plan.overlay_text onto the rendered art and save.
 
-    Colour and placement come from the plan's per-video treatment, so the
-    caption differs between videos instead of always being yellow upper-left.
+    Colour comes from the plan's per-video treatment. Placement is measured from
+    the rendered image by default (see pick_anchor) with the plan's anchor as a
+    hint, so the caption never lands on the subject.
 
     The caption is drawn at the render's native size and only then downscaled to
     ``resize_to`` — text stays crisper than compositing at the smaller size.
@@ -198,7 +241,20 @@ def composite_overlay_text(
     dest = dest or image_path
     resolved_font = resolve_font_path(font_path)
     ink, outline = _INK.get(plan.text_color, _INK[_DEFAULT_COLOR])
-    frac = _BOXES.get(plan.text_anchor, _BOXES[_DEFAULT_ANCHOR])
+
+    with Image.open(image_path) as probe:
+        anchor = (
+            pick_anchor(probe.convert("RGB"), plan.text_anchor)
+            if auto_anchor
+            else plan.text_anchor
+        )
+    if anchor != plan.text_anchor:
+        print(
+            f"Caption anchor: {anchor} (planned {plan.text_anchor}; "
+            f"moved to the emptiest safe region)",
+            flush=True,
+        )
+    frac = _BOXES.get(anchor, _BOXES[_DEFAULT_ANCHOR])
 
     with Image.open(image_path) as src:
         img = src.convert("RGB")
@@ -217,9 +273,9 @@ def composite_overlay_text(
 
     # Centre the block inside its box; left-edge anchors stay flush left so the
     # caption reads as deliberately placed rather than floating.
-    if plan.text_anchor == "upper_center":
+    if anchor == "upper_center":
         start_x = x0 + (box_w - text_w) // 2
-    elif plan.text_anchor == "upper_right":
+    elif anchor == "upper_right":
         start_x = x1 - text_w
     else:
         start_x = x0

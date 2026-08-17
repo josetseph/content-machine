@@ -154,7 +154,7 @@ thumbnail:
   # composite = ComfyUI renders a clean text plate, caption is drawn afterwards in a
   # real font (correct spelling by construction; keeps thumbnail_raw.png).
   # baked     = ask the image model to render the lettering itself (spelling is a gamble).
-  text_mode: composite
+  text_mode: baked
   # Optional .ttf override. Unset → first available of Impact / Arial Black /
   # Arial Bold / DejaVu Sans Bold.
   font_path: null

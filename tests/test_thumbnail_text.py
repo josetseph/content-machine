@@ -222,3 +222,74 @@ def test_save_within_budget_warns_rather_than_failing_when_impossible(tmp_path: 
 
     assert dest.exists()
     assert "over the" in capsys.readouterr().out
+
+
+def _split_canvas(tmp_path: Path, busy_side: str) -> Path:
+    """Flat sky on one side, heavy detail on the other — like a real thumbnail."""
+    img = Image.new("RGB", (1280, 720), (150, 180, 215))
+    d = ImageDraw.Draw(img)
+    x0 = 640 if busy_side == "right" else 0
+    for i in range(0, 640, 7):          # high-frequency detail = a subject
+        d.line([(x0 + i, 60), (x0 + i + 4, 660)], fill=(40, 30, 20), width=3)
+    path = tmp_path / f"busy_{busy_side}.png"
+    img.save(path)
+    return path
+
+
+def test_pick_anchor_avoids_the_busy_side(tmp_path: Path):
+    from content_machine.thumbnail_text import pick_anchor
+
+    with Image.open(_split_canvas(tmp_path, "right")) as img:
+        assert pick_anchor(img.convert("RGB")) in {"upper_left", "left_middle", "lower_left"}
+    with Image.open(_split_canvas(tmp_path, "left")) as img:
+        assert pick_anchor(img.convert("RGB")) in {"upper_right", "upper_center"}
+
+
+def test_pick_anchor_moves_off_a_planned_anchor_that_covers_the_subject(tmp_path: Path):
+    """The exact failure seen in production: text planned upper_left, subject on
+    the left, caption landing on the face."""
+    from content_machine.thumbnail_text import pick_anchor
+
+    with Image.open(_split_canvas(tmp_path, "left")) as img:
+        assert pick_anchor(img.convert("RGB"), "upper_left") != "upper_left"
+
+
+def test_pick_anchor_respects_the_hint_on_a_flat_image(tmp_path: Path):
+    from content_machine.thumbnail_text import pick_anchor
+
+    flat = tmp_path / "flat.png"
+    Image.new("RGB", (1280, 720), (120, 140, 170)).save(flat)
+    with Image.open(flat) as img:
+        assert pick_anchor(img.convert("RGB"), "lower_left") == "lower_left"
+
+
+def test_composite_moves_the_caption_off_the_subject(tmp_path: Path):
+    """End to end: planned upper_left, subject on the left → ink lands right."""
+    render = _split_canvas(tmp_path, "left")
+    dest = tmp_path / "out.png"
+    composite_overlay_text(render, _plan(text_anchor="upper_left"), dest)
+
+    with Image.open(dest) as img:
+        px = img.load()
+        xs = [x for y in range(0, 720, 4) for x in range(0, 1280, 4)
+              if px[x, y] == (255, 214, 10)]
+    assert xs, "caption must be drawn"
+    xs.sort()
+    median_x = xs[len(xs) // 2]
+    assert median_x > 640, (
+        f"caption mass should sit right of centre, away from the left-hand "
+        f"subject (median x={median_x})"
+    )
+
+
+def test_auto_anchor_can_be_disabled(tmp_path: Path):
+    render = _split_canvas(tmp_path, "left")
+    dest = tmp_path / "out.png"
+    composite_overlay_text(
+        render, _plan(text_anchor="upper_left"), dest, auto_anchor=False
+    )
+    with Image.open(dest) as img:
+        px = img.load()
+        xs = [x for y in range(0, 720, 4) for x in range(0, 1280, 4)
+              if px[x, y] == (255, 214, 10)]
+    assert min(xs) < 300, "with auto-anchor off the plan's anchor is honoured"

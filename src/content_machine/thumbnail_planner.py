@@ -264,6 +264,7 @@ def _assemble_thumbnail(
     hook_reason = " ".join(str(raw.get("hook_reason", "")).split()).strip()
     image_prompt = " ".join(str(raw.get("image_prompt", "")).split()).strip()
     emotion = " ".join(str(raw.get("emotion", "")).split()).strip()
+    typography = " ".join(str(raw.get("typography", "")).split()).strip()
     curiosity_gap = " ".join(str(raw.get("curiosity_gap", "")).split()).strip()
     shot_type = _normalize_choice(raw.get("shot_type"))
     text_color = _normalize_choice(raw.get("text_color"))
@@ -287,6 +288,7 @@ def _assemble_thumbnail(
         text_anchor=text_anchor,
         shot_type=shot_type,
         render_text=render_text,
+        typography=typography,
     )
     try:
         seed = int(raw.get("seed", 0))
@@ -301,6 +303,7 @@ def _assemble_thumbnail(
         shot_type=shot_type,
         emotion=emotion,
         curiosity_gap=curiosity_gap,
+        typography=typography,
         text_color=text_color or _DEFAULT_TEXT_COLOR,
         text_anchor=text_anchor or _DEFAULT_TEXT_ANCHOR,
     )
@@ -316,22 +319,29 @@ def harden_thumbnail_positive(
     text_anchor: str = "",
     shot_type: str = "",
     render_text: bool = True,
+    typography: str = "",
 ) -> str:
-    """Bake the per-video treatment + reliable typography/cast locks into the positive.
+    """Add cast/style/spelling locks while PRESERVING the planner's typography.
 
-    Typography is deterministic (the LLM's own clause is stripped) but no longer fixed:
-    ink colour and caption placement come from the plan, so consecutive thumbnails differ.
+    The lettering is art direction, so a deterministic override would make every
+    thumbnail identical — which is the whole failure mode being fixed. The LLM's
+    own ``Typography:`` block is kept and only a spelling lock is appended.
 
-    ``render_text=False`` is compositing mode — the diffusion pass is asked for a clean
-    text plate instead of lettering, and ``thumbnail_text`` draws the caption afterwards.
+    ``render_text=False`` is the optional compositing path: the diffusion pass is
+    asked for a clean plate and ``thumbnail_text`` draws the caption in a real
+    font afterwards, trading design freedom for guaranteed spelling.
     """
     prompt = " ".join(image_prompt.split()).strip()
-    # Drop any LLM typography clause — we replace with a deterministic lock.
-    prompt = re.sub(
-        r"(?i)(?:6\.\s*)?Typography:\s*.*$",
-        "",
-        prompt,
-    ).strip().rstrip(".")
+    llm_typography = ""
+    match = re.search(r"(?i)(?:6\.\s*)?Typography:\s*(.*)$", prompt)
+    if match:
+        llm_typography = match.group(1).strip()
+        prompt = prompt[: match.start()].strip().rstrip(".")
+    # The validated `typography` field is the source of truth; the inline
+    # Typography: block in the image prompt is a fallback for when it is absent.
+    explicit = " ".join(str(typography).split()).strip()
+    if explicit:
+        llm_typography = explicit
 
     if style_prompt and style_prompt.lower() not in prompt.lower():
         if re.search(r"(?i)5\.\s*Style:", prompt):
@@ -376,20 +386,22 @@ def harden_thumbnail_positive(
         else:
             prompt = f"{prompt} 6. Constraints: {clause}."
 
-    ink, outline = _TEXT_COLORS.get(
-        _normalize_choice(text_color), _TEXT_COLORS[_DEFAULT_TEXT_COLOR]
-    )
-    region = _TEXT_ANCHORS.get(
-        _normalize_choice(text_anchor), _TEXT_ANCHORS[_DEFAULT_TEXT_ANCHOR]
-    )
     if render_text:
+        design = llm_typography or (
+            "huge bold high-contrast display lettering placed in clear negative space, "
+            "thick outline and hard drop shadow"
+        )
+        design = design.rstrip(".")
         typography = (
-            f"Typography: render the EXACT uppercase text \"{overlay_text}\" "
-            f"letter-perfect as a bold heavy high-contrast sans-serif in {ink} "
-            f"with a {outline}, set large across {region} with no face beneath the letters. "
-            f"No misspellings, no extra letters, no missing letters, no alternate wording."
+            f"Typography: {design}. "
+            f"The lettering reads EXACTLY \"{overlay_text}\" — letter-perfect spelling, "
+            f"once only, no misspellings, no extra or missing letters, no alternate wording, "
+            f"no second copy of the words, and no lettering across the face."
         )
     else:
+        region = _TEXT_ANCHORS.get(
+            _normalize_choice(text_anchor), _TEXT_ANCHORS[_DEFAULT_TEXT_ANCHOR]
+        )
         # Compositing mode: the caption is drawn afterwards in a real font, so the
         # model's only job is to leave a clean, uncluttered plate for it to land on.
         typography = (
@@ -483,7 +495,7 @@ def _validate_thumbnail(
             raise RuntimeError(
                 "image_prompt must quote overlay_text exactly for on-image typography."
             )
-        if "letter-perfect" not in plan.image_prompt.lower():
+        if "letter-perfect spelling" not in plan.image_prompt.lower():
             raise RuntimeError(
                 "image_prompt must include the pipeline typography lock (letter-perfect)."
             )
@@ -502,24 +514,37 @@ def _validate_thumbnail(
                 "when project characters exist."
             )
 
-    _validate_treatment(plan, bool(characters))
+    _validate_treatment(plan, bool(characters), render_text)
 
 
-def _validate_treatment(plan: ThumbnailPlan, has_characters: bool) -> None:
-    """Per-video treatment must be a real choice from the vocabulary, not a default."""
+def _validate_treatment(
+    plan: ThumbnailPlan, has_characters: bool, render_text: bool = True
+) -> None:
+    """Per-video treatment must be a real choice, not a default."""
     if plan.shot_type not in _SHOT_TYPES:
         raise RuntimeError(
             f"shot_type must be one of {sorted(_SHOT_TYPES)}, got {plan.shot_type!r}"
         )
-    if plan.text_color not in _TEXT_COLORS:
-        raise RuntimeError(
-            f"text_color must be one of {sorted(_TEXT_COLORS)}, got {plan.text_color!r}"
-        )
-    if plan.text_anchor not in _TEXT_ANCHORS:
-        raise RuntimeError(
-            f"text_anchor must be one of {sorted(_TEXT_ANCHORS)} "
-            f"(lower_right is reserved for the duration stamp), got {plan.text_anchor!r}"
-        )
+    if render_text:
+        # Typography is the art direction; a thin one means every thumbnail
+        # collapses back to the same generic lettering.
+        words = plan.typography.split()
+        if len(words) < 12:
+            raise RuntimeError(
+                "typography must actually art-direct the lettering — placement, scale, "
+                "colour(s), letterform and finish. "
+                f"Got {len(words)} words: {plan.typography!r}"
+            )
+    else:
+        if plan.text_color not in _TEXT_COLORS:
+            raise RuntimeError(
+                f"text_color must be one of {sorted(_TEXT_COLORS)}, got {plan.text_color!r}"
+            )
+        if plan.text_anchor not in _TEXT_ANCHORS:
+            raise RuntimeError(
+                f"text_anchor must be one of {sorted(_TEXT_ANCHORS)} "
+                f"(lower_right is reserved for the duration stamp), got {plan.text_anchor!r}"
+            )
     if len(plan.emotion.split()) < 2:
         raise RuntimeError(
             "emotion must name ONE concrete dominant expression in a short phrase "

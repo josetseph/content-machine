@@ -141,53 +141,63 @@ def test_validate_description_rejects_title_copy():
         )
 
 
-def test_harden_thumbnail_injects_typography_lock():
+def test_harden_thumbnail_preserves_the_planners_typography():
+    """The lettering is art direction — a fixed override is what made every
+    thumbnail identical, so the LLM's own design must survive."""
+    design = (
+        "Huge extra-bold condensed sans across the lower left, half the frame wide, "
+        "'HE' in white and 'SLEPT' in hot crimson, thick black outline, tilted five degrees"
+    )
     hardened = harden_thumbnail_positive(
         "1. Subject: Character A: [hare], sleeping. 2. Scene: forest. "
         "3. Composition: wide. 4. Lighting: sunset. 5. Style: cartoon. "
-        "6. Constraints: two characters. Typography: somehow wrong text.",
+        f"6. Constraints: two characters. Typography: {design}.",
         overlay_text="HE SLEPT!",
         style_prompt="Classic rubber hose.",
         cast_count=2,
     )
-    assert 'EXACT uppercase text "HE SLEPT!"' in hardened
-    assert "letter-perfect" in hardened
-    assert "H-E / S-L-E-P-T-!" not in hardened
-    assert "Spell each character exactly" not in hardened
+    assert "hot crimson" in hardened
+    assert "tilted five degrees" in hardened
+    assert 'reads EXACTLY "HE SLEPT!"' in hardened
+    assert "letter-perfect spelling" in hardened
+    assert "no lettering across the face" in hardened
     assert "ONLY these 2 characters" in hardened
-    assert "central 1100x620 safe area" in hardened
     assert hardened.lower().count("typography:") == 1
 
 
-def test_harden_thumbnail_uses_planned_treatment():
-    """Colour/placement come from the plan, so consecutive thumbnails differ."""
-    base = (
-        "1. Subject: Character A: [owl], staring. 2. Scene: snowfield. "
-        "3. Composition: shot. 4. Lighting: overcast. 5. Style: cartoon. "
-        "6. Constraints: one character."
+def test_typography_field_overrides_an_inline_prompt_block():
+    """The validated field is the source of truth; a lazy inline block loses."""
+    hardened = harden_thumbnail_positive(
+        "1. Subject: Character A: [owl]. Typography: small grey text.",
+        overlay_text="GONE",
+        typography="towering gold slab letters banded across the top",
     )
-    pale = harden_thumbnail_positive(
-        base,
-        overlay_text="TOO LATE",
-        text_color="navy",
-        text_anchor="lower_left",
-        shot_type="extreme_closeup",
-    )
-    assert "deep navy blue" in pale
-    assert "thick white outline" in pale
-    assert "lower-left" in pale
-    assert "face filling the frame" in pale
+    assert "towering gold slab letters" in hardened
+    assert "small grey text" not in hardened
 
-    dark = harden_thumbnail_positive(
-        base,
+
+def test_harden_thumbnail_uses_the_typography_argument_when_the_prompt_omits_it():
+    hardened = harden_thumbnail_positive(
+        "1. Subject: Character A: [owl], staring. 6. Constraints: one character.",
         overlay_text="TOO LATE",
-        text_color="yellow",
-        text_anchor="upper_right",
-        shot_type="wide_dramatic",
+        typography="towering gold slab letters banded across the top, deep brown outline",
     )
-    assert "bright golden yellow" in dark
-    assert "upper-right" in dark
-    assert dark != pale
+    assert "towering gold slab letters" in hardened
+    assert 'reads EXACTLY "TOO LATE"' in hardened
+
+
+def test_harden_thumbnail_designs_differ_between_videos():
+    base = "1. Subject: Character A: [owl]. 6. Constraints: one character."
+    a = harden_thumbnail_positive(
+        base, overlay_text="TOO LATE",
+        typography="navy slab lettering low-left with a thick white outline",
+    )
+    b = harden_thumbnail_positive(
+        base, overlay_text="TOO LATE",
+        typography="gold chrome letters arced across the top with a soft glow",
+    )
+    assert a != b
+    assert "navy slab" in a and "gold chrome" in b
 
 
 def test_harden_thumbnail_composite_mode_asks_for_a_clean_plate():
@@ -223,15 +233,14 @@ def test_validate_thumbnail_composite_mode_requires_clean_plate():
     _validate_thumbnail(ok, "A Totally Different Title", render_text=False)
 
 
-def test_harden_thumbnail_falls_back_on_unknown_treatment():
+def test_harden_thumbnail_falls_back_when_no_design_is_supplied():
+    """No typography at all still yields a usable, spelled-correctly lock."""
     hardened = harden_thumbnail_positive(
         "1. Subject: Character A: [owl]. 6. Constraints: one character.",
         overlay_text="GONE",
-        text_color="chartreuse",
-        text_anchor="lower_right",
     )
-    assert "bright golden yellow" in hardened
-    assert "upper-left" in hardened
+    assert "high-contrast display lettering" in hardened
+    assert 'reads EXACTLY "GONE"' in hardened
 
 
 def test_validate_thumbnail_rejects_long_overlay_words():
@@ -251,13 +260,15 @@ def _valid_plan(**overrides) -> ThumbnailPlan:
         image_prompt=(
             '1. Subject: Character A: Hare sleeping. 2. Scene: path. '
             '3. Composition: wide. 4. Lighting: sun. 5. Style: toon. '
-            '6. Constraints: cast. Typography: EXACT uppercase text "HE SLEPT HARD" letter-perfect.'
+            '6. Constraints: cast. Typography: giant crimson slab lettering lower-left. '
+            'The lettering reads EXACTLY "HE SLEPT HARD" — letter-perfect spelling, once only.'
         ),
         seed=1,
         hook_reason="Hare naps mid-race while Tortoise keeps walking.",
         shot_type="closeup_reaction",
         emotion="slack-jawed disbelief",
         curiosity_gap="The finish line result is kept out of frame.",
+        typography="Huge extra-bold condensed sans stacked two lines across the lower left, roughly half the frame wide, 'HE' in white and 'SLEPT' in hot crimson, thick black outline with a hard drop shadow, tilted five degrees over dark rock.",
         text_color="yellow",
         text_anchor="upper_left",
     )
@@ -288,11 +299,6 @@ def test_validate_thumbnail_rejects_unknown_treatment():
             _valid_plan(shot_type="dutch_angle"),
             "What Happens Beneath Your Feet",
         )
-    with pytest.raises(RuntimeError, match="text_anchor"):
-        _validate_thumbnail(
-            _valid_plan(text_anchor="lower_right"),
-            "What Happens Beneath Your Feet",
-        )
     with pytest.raises(RuntimeError, match="curiosity_gap"):
         _validate_thumbnail(
             _valid_plan(curiosity_gap="unclear"),
@@ -300,13 +306,37 @@ def test_validate_thumbnail_rejects_unknown_treatment():
         )
 
 
+def test_validate_thumbnail_requires_real_typography_direction():
+    """A thin typography field means every thumbnail collapses to the same look."""
+    with pytest.raises(RuntimeError, match="art-direct"):
+        _validate_thumbnail(
+            _valid_plan(typography="big yellow text"),
+            "What Happens Beneath Your Feet",
+        )
+
+
+def test_anchor_enums_only_bind_on_the_compositing_path():
+    plan = _valid_plan(
+        text_anchor="lower_right",
+        image_prompt=(
+            "1. Subject: Character A: Hare. 6. Constraints: cast. "
+            "Typography: leave the clear empty upper-left region as a clean "
+            "uncluttered plate."
+        ),
+    )
+    with pytest.raises(RuntimeError, match="text_anchor"):
+        _validate_thumbnail(plan, "A Totally Different Title", render_text=False)
+    # baked mode does not use anchors at all, so the same plan is fine there
+    _validate_thumbnail(_valid_plan(text_anchor="lower_right"), "A Totally Different Title")
+
+
 def test_validate_thumbnail_rejects_two_characters_in_closeup():
     plan = _valid_plan(
         shot_type="extreme_closeup",
         image_prompt=(
             '1. Subject: Character A: Hare sleeping. Character B: Tortoise walking. '
-            '6. Constraints: cast. '
-            'Typography: EXACT uppercase text "HE SLEPT HARD" letter-perfect.'
+            '6. Constraints: cast. Typography: crimson slab lettering. '
+            'The lettering reads EXACTLY "HE SLEPT HARD" — letter-perfect spelling.'
         ),
     )
     with pytest.raises(RuntimeError, match="single-character frame"):
@@ -356,6 +386,10 @@ def test_assemble_thumbnail_expands_tokens_and_hardens():
             "overlay_text": "HE SLEPT OFF!",
             "hook_reason": "Hare naps mid-race while Tortoise keeps going.",
             "shot_type": "Two Shot Confrontation",
+            "typography": (
+                "Towering crimson slab letters across the lower left, a third of the "
+                "frame wide, thick cream outline and a hard drop shadow, over dark grass"
+            ),
             "emotion": "smug narrowed-eye grin",
             "curiosity_gap": "Who actually crosses the line stays off-frame.",
             "text_color": "Crimson",
@@ -383,15 +417,15 @@ def test_assemble_thumbnail_expands_tokens_and_hardens():
         in plan.image_prompt
     )
     assert "[hare]" not in plan.image_prompt
-    assert "letter-perfect" in plan.image_prompt
-    assert 'EXACT uppercase text "HE SLEPT OFF!"' in plan.image_prompt
+    assert "letter-perfect spelling" in plan.image_prompt
+    assert 'reads EXACTLY "HE SLEPT OFF!"' in plan.image_prompt
+    assert "Towering crimson slab letters" in plan.image_prompt
     assert plan.hook_reason.startswith("Hare naps")
     # LLM spelling variants fold onto the vocabulary keys.
     assert plan.shot_type == "two_shot_confrontation"
     assert plan.text_color == "crimson"
     assert plan.text_anchor == "upper_right"
-    assert "deep crimson red" in plan.image_prompt
-    assert "upper-right" in plan.image_prompt
+    assert plan.typography.startswith("Towering crimson slab")
     _validate_thumbnail(plan, "Video Title Here", characters={"Hare": "x", "Tortoise": "y"})
 
 

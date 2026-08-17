@@ -13,9 +13,9 @@ Every thumbnail this pipeline produced looked the same, for two structural reaso
 2. The planning prompt gave no art direction beyond "scroll-stopping" + the project style, so
    the LLM defaulted to the same safe medium two-shot each time.
 
-The fix is to make the *treatment* a per-video decision the LLM must justify (shot type,
-emotion, text colour, text anchor), while the project `style_prompt` stays the single
-art-direction north star so thumbnails still read as the same channel.
+The fix is to make the *treatment* a per-video decision the LLM must justify — shot type,
+emotion, and a free-form `typography` design brief — while the project `style_prompt` stays the
+single art-direction north star so thumbnails still read as the same channel.
 
 ## Findings
 
@@ -96,8 +96,7 @@ The planner now picks and justifies each of these, so consecutive videos don't c
 | --- | --- |
 | `shot_type` | `extreme_closeup`, `closeup_reaction`, `two_shot_confrontation`, `wide_dramatic`, `over_shoulder_reveal` |
 | `emotion` | one dominant, unambiguous emotion, named concretely |
-| `text_color` | `yellow`, `white`, `crimson`, `cyan`, `navy`, `black` — chosen against the backdrop |
-| `text_anchor` | `upper_left`, `upper_center`, `upper_right`, `left_middle`, `lower_left` (never lower-right) |
+| `typography` | free-form design brief: placement, scale, colour(s), letterform, finish — no fixed menu, because a menu is what made them all look alike |
 | `curiosity_gap` | what is deliberately withheld from the frame |
 
 ## What must stay constant
@@ -105,10 +104,34 @@ The planner now picks and justifies each of these, so consecutive videos don't c
 - The project `style_prompt` is the only art direction — thumbnails are the same channel.
 - Character sheets are injected from `characters/*.yaml`; the planner only sets pose,
   expression and placement.
-- Letter-perfect spelling lock on the overlay text.
+- A spelling lock on the overlay text (probabilistic, not guaranteed).
 - Cast-count lock and anatomy constraints.
 
-## Caption rendering: composited, not generated
+## Caption rendering: designed by the model (reverted 2026-08-17)
+
+**Compositing was tried and abandoned.** Drawing the caption in Pillow guaranteed spelling but
+made every thumbnail look the same: one font, one flat colour, one of five boxes. Compared against
+real high-CTR thumbnails, that is the wrong trade — on those, the words are *graphic design welded
+into the composition*: huge, often two-coloured, angled, outlined, sometimes 3D or chrome, placed
+wherever the art leaves room, occasionally split either side of the subject.
+
+Worse, telling the image model to reserve a clear region backfired: it satisfied "no face beneath
+the letters" by **removing the face from the frame entirely**, losing the strongest CTR element
+there is.
+
+So the model renders the lettering, and the planner **art-directs** it via a free-form
+`typography` field — placement, scale, colour(s), letterform, finish — rather than choosing from
+fixed enums. Validation requires that field to be a real design brief (≥12 words), and
+`harden_thumbnail_positive` preserves it, appending only a spelling lock.
+
+Spelling is now probabilistic again. That is the accepted cost of dynamic design; retry with
+`generate-thumbnail --seed` when a render mangles the words.
+
+`thumbnail.text_mode: composite` still exists and keeps the Pillow path (plus its auto-anchor,
+which measures the rendered image and moves the caption to the emptiest safe region) for anyone
+who wants guaranteed spelling instead.
+
+## The old compositing path (kept, off by default)
 
 Image models spell probabilistically — a letter-perfect prompt lock reduces misspellings but
 never eliminates them. So the caption is **not** rendered by the diffusion pass:

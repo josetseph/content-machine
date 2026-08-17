@@ -300,7 +300,7 @@ content-machine plan-thumbnail "$PROJECT"     # needs title
 
 | File                                   | Contents                                                                         |
 | -------------------------------------- | -------------------------------------------------------------------------------- |
-| `title.txt` / `title.json`             | YouTube title                                                                    |
+| `title.txt` / `title.json`             | YouTube title — concrete character + specific act, outcome withheld ([rules](docs/title-research.md)) |
 | `description.txt` / `description.json` | Hook + body + CTA + **Chapters:** (LLM story beats, times from scenes) + hashtags |
 | `thumbnail_plan.json`                  | Overlay (1–3 short words tied to THIS script’s stakes) + per-video treatment + hardened Z-Image prompt |
 

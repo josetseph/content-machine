@@ -485,3 +485,59 @@ def test_rotation_is_not_dominated_by_the_upper_left():
     upper_left = [p for p in _PLACEMENT_ROTATION if p.startswith("upper-left")]
     assert len(upper_left) <= 1, "upper-left must not dominate the rotation"
     assert len(_PLACEMENT_ROTATION) >= 8
+
+
+# --- story-title rules (docs/title-research.md) ---
+
+def _reject(title: str, match: str) -> None:
+    with pytest.raises(RuntimeError, match=match):
+        _validate_title(VideoTitlePlan(title=title))
+
+
+def test_title_rejects_advice_framing():
+    """A fable labelled as advice pulls the wrong viewer and fights the thumbnail."""
+    _reject("Why You Should Never Speak Unless You Mean It", "advice framing")
+    _reject("Why You Shouldn't Give Advice You Can't Follow", "advice framing")
+    _reject("Never Trust a Hungry Wolf With Your Dinner", "advice framing")
+
+
+def test_title_rejects_abstract_noun_heads():
+    _reject("The Cost of Stubbornness in the Mountains", "abstract noun")
+    _reject("The Dangerous Price of Helping a Greedy Wolf", "abstract noun")
+    _reject("The Power of Patience on a Long Road", "abstract noun")
+
+
+def test_title_rejects_empty_colon_subtitles():
+    _reject("The Ass and the Cliff: A Lesson in Foolish Choices", "no new information")
+    _reject("The Fox and the Crow: A Tale of Two Liars", "no new information")
+
+
+def test_title_rejects_asserted_emotion():
+    _reject("The Shocking Truth About a Donkey on a Cliff", "asserts emotion")
+    _reject("An Amazing Story of a Spider and a Web", "asserts emotion")
+
+
+def test_title_rejects_naming_the_moral():
+    _reject("Stubbornness Took the Ass Over the Edge", "names the moral")
+    _reject("How Greed Emptied the Wolf's Belly", "names the moral")
+
+
+def test_title_still_enforces_length_bounds():
+    _reject("Ass", "too short")
+    _reject("The Ass " + "x" * 100, "100 characters")
+
+
+def test_title_accepts_a_concrete_unresolved_story_title():
+    for good in (
+        "The Ass Who Chose the Cliff Over His Master",
+        "The Spider Who Tried to Own All the World's Common Sense",
+        "A Crow Sang for His Supper and Lost It Mid-Note",
+    ):
+        _validate_title(VideoTitlePlan(title=good))
+
+
+def test_colon_is_allowed_when_the_subtitle_carries_information():
+    """The rule targets empty subtitles, not colons as punctuation."""
+    _validate_title(
+        VideoTitlePlan(title="The Ass and the Cliff: He Pulled Until the Rope Went Slack")
+    )

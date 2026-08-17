@@ -1,0 +1,30 @@
+{
+  "127": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "ace_1.5_vae.safetensors"
+    }
+  },
+  "216": {
+    "class_type": "LoadLatentUpload",
+    "inputs": {
+      "latent_file": "music_00001_.latent",
+      "path": ""
+    }
+  },
+  "11": {
+    "class_type": "VAEDecodeAudio",
+    "inputs": {
+      "samples": ["216", 0],
+      "vae": ["127", 0]
+    }
+  },
+  "151": {
+    "class_type": "SaveAudioAdvanced",
+    "inputs": {
+      "audio": ["11", 0],
+      "filename_prefix": "audio/music",
+      "format": "flac"
+    }
+  }
+}

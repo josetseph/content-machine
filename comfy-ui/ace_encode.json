@@ -1,0 +1,38 @@
+{
+  "149": {
+    "class_type": "DualCLIPLoader",
+    "inputs": {
+      "clip_name1": "qwen_0.6b_ace15.safetensors",
+      "clip_name2": "qwen_4b_ace15.safetensors",
+      "type": "ace",
+      "device": "default"
+    }
+  },
+  "20": {
+    "class_type": "TextEncodeAceStepAudio1.5",
+    "inputs": {
+      "clip": ["149", 0],
+      "tags": "",
+      "lyrics": "",
+      "seed": 0,
+      "bpm": 72,
+      "duration": 120.0,
+      "timesignature": "4",
+      "language": "en",
+      "keyscale": "D minor",
+      "generate_audio_codes": true,
+      "cfg_scale": 2.0,
+      "temperature": 0.85,
+      "top_p": 0.9,
+      "top_k": 0,
+      "min_p": 0.0
+    }
+  },
+  "211": {
+    "class_type": "SaveConditioning",
+    "inputs": {
+      "conditioning": ["20", 0],
+      "filename_prefix": "conditionings/music"
+    }
+  }
+}

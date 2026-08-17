@@ -1,0 +1,58 @@
+{
+  "157": {
+    "class_type": "UNETLoader",
+    "inputs": {
+      "unet_name": "acestep_v1.5_turbo.safetensors",
+      "weight_dtype": "default"
+    }
+  },
+  "2": {
+    "class_type": "ModelSamplingAuraFlow",
+    "inputs": {
+      "model": ["157", 0],
+      "shift": 3.0
+    }
+  },
+  "209": {
+    "class_type": "LoadConditioning",
+    "inputs": {
+      "conditioning_file": "music_00001_.conditioning",
+      "path": ""
+    }
+  },
+  "182": {
+    "class_type": "ConditioningZeroOut",
+    "inputs": {
+      "conditioning": ["209", 0]
+    }
+  },
+  "167": {
+    "class_type": "EmptyAceStep1.5LatentAudio",
+    "inputs": {
+      "seconds": 120.0,
+      "batch_size": 1
+    }
+  },
+  "17": {
+    "class_type": "KSampler",
+    "inputs": {
+      "seed": 0,
+      "steps": 8,
+      "cfg": 1.0,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 1.0,
+      "model": ["2", 0],
+      "positive": ["209", 0],
+      "negative": ["182", 0],
+      "latent_image": ["167", 0]
+    }
+  },
+  "205": {
+    "class_type": "SaveLatentAtomic",
+    "inputs": {
+      "samples": ["17", 0],
+      "filename_prefix": "latents/music"
+    }
+  }
+}

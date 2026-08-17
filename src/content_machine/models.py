@@ -131,6 +131,42 @@ class VideoDescriptionPlan(BaseModel):
     hashtags: list[str] = Field(default_factory=list)
 
 
+class MusicCue(BaseModel):
+    """One scored segment of the narration, or the end-card outro."""
+
+    index: int
+    start: float
+    end: float
+    # ACE-Step caption (`tags`). Must describe continuously dense but unobtrusive
+    # music — "ambient"/"sparse" make the planner schedule literal silence.
+    caption: str
+    lyrics: str = "[Instrumental]"
+    seed: int = 0
+    # Why this cue fits this stretch of story (planning aid; never rendered).
+    mood_reason: str = ""
+
+    @property
+    def duration(self) -> float:
+        return max(0.0, self.end - self.start)
+
+
+class MusicPlan(BaseModel):
+    """Scored cues for one video.
+
+    ``bpm`` and ``keyscale`` are deliberately per-video rather than per-cue: cues
+    are crossfaded into each other, and shared key/tempo is what makes those
+    joins seamless without beat-matching.
+    """
+
+    bpm: int = 80
+    keyscale: str = "D minor"
+    cues: list[MusicCue] = Field(default_factory=list)
+    outro: MusicCue | None = None
+
+    def all_cues(self) -> list[MusicCue]:
+        return [*self.cues, *([self.outro] if self.outro else [])]
+
+
 class ThumbnailPlan(BaseModel):
     overlay_text: str
     image_prompt: str

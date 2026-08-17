@@ -126,10 +126,11 @@ content-machine fetch-wattpad "$PROJECT" 'https://www.wattpad.com/632967598-…'
 | --------------------- | ------------------------------------------------------------------------------------ |
 | `initialize-project`  | `plan-style`                                                                         |
 | *(separate)*          | `plan-characters`, then `generate-voice` (auto `plan-dialogue` + pool cast + multi-voice clone), then `align` |
-| `prepare-project`     | `plan-characters` (skip-if-exists), `plan-scenes`, `plan-title`, `plan-description`, `plan-thumbnail` |
+| `prepare-project`     | `plan-characters` (skip-if-exists), `plan-scenes`, `plan-title`, `plan-description`, `plan-thumbnail`, `plan-music` |
 | `generate-all-images` | scene stills + thumbnail (CLIP → diffusion → VAE; resume via disk artifacts)         |
 | `assemble`            | rebuild video from current manifests/images; captions.srt/.ass + ASS burn-in by default |
 | `generate-captions`   | write soft captions.srt + captions.ass from aligned_timing.json                      |
+| `generate-music`      | ACE-Step cues via ComfyUI, then mix `soundtrack.flac` (ducked under narration)       |
 | `upload`              | public YouTube upload (video + title/description/thumbnail)                          |
 | `cleanup-project`     | remove generated files; keep script / style                                          |
 
@@ -505,8 +506,11 @@ projects/my-video/
   title.txt / title.json
   description.txt / description.json
   thumbnail_plan.json
-  thumbnail_raw.png         # 1920x1080 clean plate — also the video intro frame
+  thumbnail_raw.png         # 1920x1080 clean plate — also the end-card still
   thumbnail.png             # 1280x720 + composited caption — this is what uploads
+  music_plan.json           # scored cues: shared bpm/keyscale + per-cue captions
+  music/cue_NNN.flac        # rendered cues (+ outro)
+  soundtrack.flac           # narration + ducked music + outro tail — what assembles
   youtube_upload.json       # after upload: video_id + URL
   logs/
     pipeline.jsonl
@@ -551,3 +555,31 @@ content-machine benchmark projects/sample-benchmark/ --scenes 3 --images-only --
 content-machine benchmark projects/sample-benchmark/ --scenes 3 --assemble-only
 ```
 
+
+### Music — `plan-music` / `generate-music`
+
+Scored background music via **ACE-Step 1.5** (Apache-2.0, ~3.7× realtime). Cues change at story
+beats the way a film score does, and an outro plays over the end card.
+
+```bash
+content-machine plan-music "$PROJECT"       # needs plan-scenes
+content-machine generate-music "$PROJECT"   # renders cues + mixes soundtrack.flac
+content-machine mix-soundtrack "$PROJECT" --force   # re-mix without re-rendering
+```
+
+`plan-music` picks **one bpm and one keyscale for the whole video** — cues are crossfaded into
+each other, and shared key/tempo is what makes those joins seamless. Cue count scales with
+narration length (~1 per 150 s, snapped to scene boundaries, clamped to 60–180 s).
+
+It reads `story_bible.json` + scene timings rather than the raw script, so the payload is a fixed
+size at any story length — one LLM call regardless of how long the fable is.
+
+`generate-music` batches every cue through the three ACE phases (encode → sample → decode) so a
+batch pays each model load **once**; between encode and sample it repairs out-of-range LM codes
+and reports a pad-ratio sparsity preview. Rendered cues land in `music/`, then narration and music
+are mixed into `soundtrack.flac` with `sidechaincompress` ducking (bed at `music.bed_gain_db`,
+default −20 dB). `assemble` picks that file up automatically and holds `thumbnail_raw.png` over
+the outro; with no music present it assembles from raw narration exactly as before.
+
+Prompting rules and the measurements behind them: [docs/acestep-prompting.md](docs/acestep-prompting.md).
+Plan and open questions: [docs/music-plan.md](docs/music-plan.md).

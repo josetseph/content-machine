@@ -22,6 +22,8 @@ from content_machine.prompt_builder import (
 )
 from content_machine.scene_planner import plan_scenes
 from content_machine.description_planner import plan_description
+from content_machine.music_client import music_enabled
+from content_machine.music_planner import plan_music
 from content_machine.thumbnail_planner import plan_thumbnail
 from content_machine.title_planner import plan_title
 from content_machine.transcribe import find_audio, split_sentences, transcribe_audio
@@ -312,9 +314,22 @@ def prepare_project(
         plan_description(project_dir, force=force, unload_after=False)
         print("--- plan-thumbnail ---", flush=True)
         plan_thumbnail(project_dir, force=force, unload_after=False)
+        if music_enabled():
+            print("--- plan-music ---", flush=True)
+            plan_music(project_dir, force=force, unload_after=False)
     finally:
         unload_llm_models()
     print("=== prepare-project complete ===", flush=True)
+
+
+def generate_music_for_project(project_dir: Path, force: bool = False) -> Path:
+    """Render scored cues, then mix narration + ducked music into soundtrack.flac."""
+    from content_machine.music_client import generate_music
+    from content_machine.music_mixer import build_soundtrack
+
+    cues = generate_music(project_dir, force=force)
+    current_reporter().log(f"  {len(cues)} cues rendered")
+    return build_soundtrack(project_dir, force=force)
 
 
 def generate_all_images(
@@ -404,6 +419,9 @@ def run_pipeline(
         project_dir, force=force, max_scenes=max_scenes, characters_fresh=True
     )
     generate_all_images(project_dir, force=force, motion_mode=motion_mode)
+    if music_enabled():
+        print("--- generate-music ---", flush=True)
+        generate_music_for_project(project_dir, force=force)
     print("--- assemble ---", flush=True)
     video_path = assemble_video(
         project_dir,

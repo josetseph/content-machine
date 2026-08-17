@@ -44,6 +44,7 @@ def test_prepare_project_batches_llm_stages(tmp_path: Path) -> None:
         patch("content_machine.pipeline.plan_title") as title,
         patch("content_machine.pipeline.plan_description") as desc,
         patch("content_machine.pipeline.plan_thumbnail") as thumb,
+        patch("content_machine.pipeline.plan_music") as music,
         patch("content_machine.pipeline.unload_llm_models") as unload,
     ):
         prepare_project(tmp_path, force=False, max_scenes=7)
@@ -55,6 +56,8 @@ def test_prepare_project_batches_llm_stages(tmp_path: Path) -> None:
     title.assert_called_once_with(tmp_path, force=False, unload_after=False)
     desc.assert_called_once_with(tmp_path, force=False, unload_after=False)
     thumb.assert_called_once_with(tmp_path, force=False, unload_after=False)
+    # Music planning shares the warm LLM with the other publish-pack stages.
+    music.assert_called_once_with(tmp_path, force=False, unload_after=False)
     unload.assert_called_once_with()
 
 
@@ -142,6 +145,10 @@ def test_run_pipeline_uses_batched_helpers(tmp_path: Path) -> None:
         patch("content_machine.pipeline.default_motion_mode", return_value="scene"),
         patch("content_machine.pipeline.initialize_project", side_effect=track("init")),
         patch(
+            "content_machine.pipeline.generate_music_for_project",
+            side_effect=track("music"),
+        ),
+        patch(
             "content_machine.pipeline.plan_characters_from_script",
             side_effect=track("chars"),
         ),
@@ -160,6 +167,8 @@ def test_run_pipeline_uses_batched_helpers(tmp_path: Path) -> None:
         out = run_pipeline(tmp_path, force=True, max_scenes=3)
 
     assert out == video
+    # Music renders after images (ComfyUI is already warm) and before assemble,
+    # which needs soundtrack.flac to exist.
     assert order == [
         "init",
         "chars",
@@ -167,6 +176,7 @@ def test_run_pipeline_uses_batched_helpers(tmp_path: Path) -> None:
         "align",
         "prepare",
         "images",
+        "music",
         "assemble",
     ]
 

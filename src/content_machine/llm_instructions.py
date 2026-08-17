@@ -422,3 +422,52 @@ THUMBNAIL_PLANNING_RULES = (
     "- Maximize contrast and clarity at small sizes — strong focal point, readable faces.\n"
     "Do NOT write negative_prompt — turbo backends use ConditioningZeroOut at render time.\n"
 )
+
+
+# ACE-Step 1.5 caption rules. Sources and measurements: docs/acestep-prompting.md.
+MUSIC_PLANNING_RULES = (
+    "You are a film composer scoring a narrated story. Plan the instrumental cues that play "
+    "UNDER the narration, plus one outro cue for the end card.\n"
+    "Return JSON only:\n"
+    "{\n"
+    '  "bpm": 80,\n'
+    '  "keyscale": "D minor",\n'
+    '  "cues": [{"index": 0, "caption": "...", "mood_reason": "..."}],\n'
+    '  "outro": {"caption": "...", "mood_reason": "..."}\n'
+    "}\n"
+    "\n"
+    "BPM + KEYSCALE ARE SHARED BY EVERY CUE (critical):\n"
+    "- Choose ONE bpm (60–110 for narration underscore) and ONE keyscale for the whole video.\n"
+    "- Every cue is crossfaded into the next. Shared key and tempo is what makes those joins "
+    "seamless. Do NOT vary them per cue.\n"
+    "- keyscale format: '<root> <major|minor>', e.g. 'D minor', 'F major'.\n"
+    "\n"
+    "CAPTION RULES (measured — these are not stylistic preferences):\n"
+    "- Write music that is CONTINUOUSLY DENSE but unobtrusive. Assert ongoing motion: "
+    "'continuous', 'throughout', 'unbroken', 'steady'.\n"
+    "- NEVER write 'ambient', 'sparse', 'minimal', 'static', 'silence', 'space between notes', "
+    "or anything implying rests. Those make the model schedule literal silence and the cue "
+    "arrives full of holes.\n"
+    "- Name a rhythmic foundation explicitly (soft brushed drums, gentle percussion, upright "
+    "bass) — constant motion is what keeps a bed continuous under speech.\n"
+    "- Get softness from TIMBRE and PRODUCTION, not from sparseness: warm, mellow, dusty, "
+    "soft-focus, lo-fi, tape saturation, 'open uncluttered midrange'.\n"
+    "- Combine at least four dimensions: genre, mood, instruments, timbre texture, production "
+    "style, tempo feel.\n"
+    "- Specific beats vague: 'warm Rhodes electric piano' outperforms 'keyboard'.\n"
+    "- NEVER write conflicting descriptors ('calm yet energetic', 'static but evolving'). The "
+    "model fuses conflicts badly. If a cue must change character, express it as a sequence "
+    "('opens with X, moves into Y'), not a blend.\n"
+    "- Vary cues by INSTRUMENTATION, DENSITY and MOOD only — never by key or tempo.\n"
+    "- No vocals anywhere. These play under a narrator.\n"
+    "- 40–80 words per caption.\n"
+    "\n"
+    "SCORING THE STORY:\n"
+    "- Each cue covers a stretch of narration given in `segments`. Match its emotional weight: "
+    "a discovery cue and a consequence cue should differ audibly.\n"
+    "- Keep every cue recognisably the same soundtrack — one palette, varied. A listener should "
+    "hear one score, not a shuffled playlist.\n"
+    "- mood_reason: one short sentence citing what happens in that segment.\n"
+    "- The outro plays over the end card after narration ends. It may resolve and settle, and is "
+    "the one cue allowed to feel conclusive.\n"
+)

@@ -38,8 +38,9 @@ def assemble_video(
     scenes = SceneManifest.model_validate_json(
         (project_dir / "scene_manifest.json").read_text()
     )
-    audio = _find_audio(project_dir)
+    audio = _soundtrack_or_narration(project_dir)
     audio_duration = get_audio_duration(audio)
+    end_card, end_card_seconds = _end_card_for(project_dir, audio)
     cfg = load_config()["video"]
     fps = cfg.get("fps", 24)
     width, height = _parse_resolution(cfg.get("resolution", "1920x1080"))
@@ -104,6 +105,8 @@ def assemble_video(
             fps,
             motion_mode,
             audio_duration,
+            end_card=end_card,
+            end_card_seconds=end_card_seconds,
         )
 
     concat_list = clips_dir / "concat_list.txt"
@@ -273,11 +276,22 @@ def _assemble_absolute_timeline(
     fps: int,
     motion_mode: str,
     audio_duration: float,
+    end_card: Path | None = None,
+    end_card_seconds: float = 0.0,
 ) -> list[Path]:
-    """Hold each still on the audio wall-clock from its cut-in until the next cut."""
+    """Hold each still on the audio wall-clock from its cut-in until the next cut.
+
+    ``end_card`` holds a final still (the captionless thumbnail plate) over the
+    outro music, which plays after the last narrated word.
+    """
     entries = sorted(manifest.images, key=lambda e: e.start)
     if not entries:
         raise RuntimeError("Image manifest has no entries")
+
+    # Scenes own the narration; the end card owns the tail after it.
+    narration_end = float(audio_duration)
+    if end_card is not None and end_card_seconds > 0:
+        narration_end = max(0.1, float(audio_duration) - float(end_card_seconds))
 
     cut_ins: list[float] = []
     for i, entry in enumerate(entries):
@@ -289,13 +303,13 @@ def _assemble_absolute_timeline(
     windows: list[tuple[float, float, object]] = []
     for i, entry in enumerate(entries):
         start = cut_ins[i]
-        end = cut_ins[i + 1] if i + 1 < len(cut_ins) else float(audio_duration)
+        end = cut_ins[i + 1] if i + 1 < len(cut_ins) else narration_end
         if end <= start:
             end = start + 0.1
         windows.append((start, end, entry))
     if windows:
         s, _, entry = windows[-1]
-        windows[-1] = (s, max(s + 0.1, float(audio_duration)), entry)
+        windows[-1] = (s, max(s + 0.1, narration_end), entry)
 
     segment_files: list[Path] = []
     total = len(windows)
@@ -319,6 +333,19 @@ def _assemble_absolute_timeline(
         )
         segment_files.append(
             _hold_image(img, frames, width, height, fps, clips_dir, i)
+        )
+
+    if end_card is not None and end_card_seconds > 0:
+        if not end_card.exists():
+            raise FileNotFoundError(
+                f"Missing end card {end_card}. Run generate-thumbnail first."
+            )
+        frames = max(1, round(float(audio_duration) * fps) - round(narration_end * fps))
+        current_reporter().log(
+            f"  End card: {end_card.name} for {end_card_seconds:.0f}s over the outro"
+        )
+        segment_files.append(
+            _hold_image(end_card, frames, width, height, fps, clips_dir, len(windows))
         )
     return segment_files
 
@@ -379,6 +406,47 @@ def _find_audio(project_dir: Path) -> Path:
         if path.exists():
             return path
     raise FileNotFoundError(f"No audio file in {project_dir}")
+
+
+def _end_card_for(project_dir: Path, audio: Path) -> tuple[Path | None, float]:
+    """Thumbnail plate + outro length, when a scored soundtrack is in play.
+
+    Returns ``(None, 0.0)`` for projects with no music so nothing changes.
+    """
+    from content_machine.music_mixer import outro_seconds, soundtrack_path
+    from content_machine.music_planner import load_music_plan
+    from content_machine.thumbnail_generator import thumbnail_render_path
+
+    if audio != soundtrack_path(project_dir):
+        return None, 0.0
+    try:
+        tail = outro_seconds(load_music_plan(project_dir))
+    except (FileNotFoundError, ValueError):
+        return None, 0.0
+    if tail <= 0:
+        return None, 0.0
+    plate = thumbnail_render_path(project_dir)
+    if not plate.exists():
+        current_reporter().log(
+            f"  No {plate.name} for the end card — holding the last scene instead."
+        )
+        return None, 0.0
+    return plate, tail
+
+
+def _soundtrack_or_narration(project_dir: Path) -> Path:
+    """Prefer the scored soundtrack (narration + ducked music + outro tail).
+
+    Falls back to raw narration when music is disabled or not built, so the
+    assembler works unchanged on projects with no music.
+    """
+    from content_machine.music_mixer import soundtrack_path
+
+    mixed = soundtrack_path(project_dir)
+    if mixed.exists():
+        current_reporter().log(f"Using scored soundtrack: {mixed.name}")
+        return mixed
+    return _find_audio(project_dir)
 
 
 def _parse_resolution(res: str) -> tuple[int, int]:

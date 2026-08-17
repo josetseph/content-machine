@@ -30,6 +30,9 @@ from content_machine.project_log import (
 )
 from content_machine.project_cleanup import cleanup_project
 from content_machine.style_planner import plan_style_from_brief
+from content_machine.music_client import generate_music
+from content_machine.music_mixer import build_soundtrack
+from content_machine.music_planner import plan_music
 from content_machine.thumbnail_generator import generate_thumbnail
 from content_machine.thumbnail_planner import plan_thumbnail
 from content_machine.title_planner import plan_title
@@ -470,6 +473,51 @@ def generate_thumbnail_cmd(
     path = generate_thumbnail(project_dir, force=force, seed=seed)
     log_artifact(path)
     click.echo(f"Wrote {path}")
+
+
+@main.command("plan-music")
+@click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option("--force", is_flag=True, help="Replan cues even if music_plan.json exists")
+@_with_project_log("plan-music")
+def plan_music_cmd(project_dir: Path, force: bool) -> None:
+    """LLM pass: scored music cues (run plan-scenes first)."""
+    plan = plan_music(project_dir, force=force)
+    log_artifact(
+        project_dir / "music_plan.json",
+        note=f"{len(plan.cues)} cues @ {plan.bpm}bpm {plan.keyscale}",
+    )
+    click.echo(
+        f"{len(plan.cues)} cues + outro @ {plan.bpm} bpm {plan.keyscale} "
+        f"-> {project_dir / 'music_plan.json'}"
+    )
+
+
+@main.command("generate-music")
+@click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option("--force", is_flag=True, help="Re-render cues that already exist")
+@click.option("--no-mix", is_flag=True, help="Render cues but skip building soundtrack.flac")
+@_with_project_log("generate-music")
+def generate_music_cmd(project_dir: Path, force: bool, no_mix: bool) -> None:
+    """Render music cues via ComfyUI, then mix the ducked soundtrack."""
+    paths = generate_music(project_dir, force=force)
+    for path in paths:
+        log_artifact(path)
+    click.echo(f"Rendered {len(paths)} cues into {project_dir / 'music'}")
+    if not no_mix:
+        mixed = build_soundtrack(project_dir, force=force)
+        log_artifact(mixed)
+        click.echo(f"Wrote {mixed}")
+
+
+@main.command("mix-soundtrack")
+@click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option("--force", is_flag=True, help="Rebuild soundtrack.flac even if it exists")
+@_with_project_log("mix-soundtrack")
+def mix_soundtrack_cmd(project_dir: Path, force: bool) -> None:
+    """Re-mix narration + ducked music without re-rendering cues."""
+    mixed = build_soundtrack(project_dir, force=force)
+    log_artifact(mixed)
+    click.echo(f"Wrote {mixed}")
 
 
 @main.command()

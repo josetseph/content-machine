@@ -62,3 +62,46 @@ def test_caption_burn_vf_uses_filename_option(monkeypatch, tmp_path: Path):
 def test_ffmpeg_has_filter_smoke():
     # Whatever filters this environment has — call must not raise.
     assert isinstance(_ffmpeg_has_filter("scale"), bool)
+
+
+def test_end_card_is_absent_without_a_scored_soundtrack(tmp_path):
+    """Projects with no music assemble exactly as before."""
+    from content_machine.video_assembler import _end_card_for
+
+    narration = tmp_path / "audio.mp3"
+    narration.write_bytes(b"x")
+    assert _end_card_for(tmp_path, narration) == (None, 0.0)
+
+
+def test_end_card_falls_back_when_the_plate_is_missing(tmp_path):
+    from content_machine.models import MusicCue, MusicPlan
+    from content_machine.music_mixer import soundtrack_path
+    from content_machine.video_assembler import _end_card_for
+
+    (tmp_path / "music_plan.json").write_text(
+        MusicPlan(
+            cues=[MusicCue(index=0, start=0, end=60, caption="x")],
+            outro=MusicCue(index=1, start=60, end=72, caption="x"),
+        ).model_dump_json()
+    )
+    card, seconds = _end_card_for(tmp_path, soundtrack_path(tmp_path))
+    assert (card, seconds) == (None, 0.0), "no thumbnail_raw.png → hold the last scene"
+
+
+def test_end_card_uses_the_thumbnail_plate_and_outro_length(tmp_path):
+    from content_machine.models import MusicCue, MusicPlan
+    from content_machine.music_mixer import soundtrack_path
+    from content_machine.video_assembler import _end_card_for
+
+    (tmp_path / "music_plan.json").write_text(
+        MusicPlan(
+            cues=[MusicCue(index=0, start=0, end=60, caption="x")],
+            outro=MusicCue(index=1, start=60, end=72, caption="x"),
+        ).model_dump_json()
+    )
+    plate = tmp_path / "thumbnail_raw.png"
+    plate.write_bytes(b"png")
+
+    card, seconds = _end_card_for(tmp_path, soundtrack_path(tmp_path))
+    assert card == plate
+    assert seconds == 12.0

@@ -128,6 +128,20 @@ llm:
   model: google/gemma-4-12b-qat
   timeout_sec: null
 
+# Scored background music via ACE-Step 1.5 (ComfyUI). See docs/music-plan.md.
+music:
+  enabled: true
+  encode_workflow: comfy-ui/ace_encode.json
+  sample_workflow: comfy-ui/ace_sample.json
+  decode_workflow: comfy-ui/ace_decode.json
+  # 35847 is the model's "nothing happening" code. A high ratio means the planner
+  # scheduled silence and the cue will arrive short and gappy — warn above this.
+  pad_ratio_max: 0.15
+  # Music level under narration. Sidechain ducking pushes it further down while
+  # the narrator speaks and lets it swell back in the gaps.
+  bed_gain_db: -20
+  duck: true
+
 thumbnail:
   # Render size — matches video.resolution so thumbnail_raw.png doubles as the
   # opening frame of the video intro (one render, both uses).

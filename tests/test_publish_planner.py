@@ -423,8 +423,10 @@ def test_assemble_thumbnail_expands_tokens_and_hardens():
     assert plan.hook_reason.startswith("Hare naps")
     # LLM spelling variants fold onto the vocabulary keys.
     assert plan.shot_type == "two_shot_confrontation"
-    assert plan.text_color == "crimson"
-    assert plan.text_anchor == "upper_right"
+    # Baked mode leaves the compositing-only fields unset, so the plan cannot
+    # imply a fixed colour/corner that nothing reads.
+    assert plan.text_color is None
+    assert plan.text_anchor is None
     assert plan.typography.startswith("Towering crimson slab")
     _validate_thumbnail(plan, "Video Title Here", characters={"Hare": "x", "Tortoise": "y"})
 
@@ -450,3 +452,36 @@ def test_build_thumbnail_job_uses_thumbnail_dimensions(monkeypatch):
     assert job.height == 720
     assert job.filename == "thumbnail"
     assert job.prompt == plan.image_prompt
+
+
+def test_placement_suggestion_rotates_between_projects():
+    """LLMs default thumbnail text to the upper left; rotating the suggestion per
+    project is what stops a channel of identical captions."""
+    from pathlib import Path
+
+    from content_machine.thumbnail_planner import (
+        _PLACEMENT_ROTATION,
+        placement_suggestion,
+    )
+
+    picks = {placement_suggestion(Path(f"projects/fable-{i:03d}")) for i in range(40)}
+    assert len(picks) >= 6, f"rotation is too sticky: {picks}"
+    assert picks <= set(_PLACEMENT_ROTATION)
+
+
+def test_placement_suggestion_is_stable_for_one_project():
+    from pathlib import Path
+
+    from content_machine.thumbnail_planner import placement_suggestion
+
+    a = placement_suggestion(Path("projects/current"))
+    b = placement_suggestion(Path("some/other/root/projects/current"))
+    assert a == b, "same project name must replan to the same placement"
+
+
+def test_rotation_is_not_dominated_by_the_upper_left():
+    from content_machine.thumbnail_planner import _PLACEMENT_ROTATION
+
+    upper_left = [p for p in _PLACEMENT_ROTATION if p.startswith("upper-left")]
+    assert len(upper_left) <= 1, "upper-left must not dominate the rotation"
+    assert len(_PLACEMENT_ROTATION) >= 8

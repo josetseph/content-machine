@@ -73,6 +73,29 @@ _TEXT_ANCHORS: dict[str, str] = {
 _DEFAULT_TEXT_COLOR = "yellow"
 _DEFAULT_TEXT_ANCHOR = "upper_left"
 
+# LLMs default "thumbnail text" to the upper-left corner every single time, which
+# is exactly the monotony being fixed. Rotating a starting suggestion per project
+# guarantees consecutive videos differ; the planner may still override it when the
+# composition genuinely demands something else.
+_PLACEMENT_ROTATION: tuple[str, ...] = (
+    "lower-left third, sitting on the darker foreground",
+    "banded across the top, close to full frame width",
+    "lower-centre, large, overlapping the subject's chest or body (never the face)",
+    "right-hand third, stacked vertically down the side",
+    "upper-right corner, angled",
+    "split across the subject — one word left of them, the next word right",
+    "diagonally across the lower half, following a line in the art",
+    "upper-left, but oversized so it dominates the top half",
+    "hugging the left edge, rotated near-vertical",
+    "lower-left and lower-centre on two offset lines, staggered",
+)
+
+
+def placement_suggestion(project_dir: Path) -> str:
+    """Rotate placement per project so the channel never looks templated."""
+    digest = hashlib.sha256(str(Path(project_dir).name).encode()).hexdigest()
+    return _PLACEMENT_ROTATION[int(digest[:8], 16) % len(_PLACEMENT_ROTATION)]
+
 # Non-negotiable layout lock: YouTube crops/overlays the edges of every thumbnail.
 _SAFE_ZONE_LOCK = (
     "keep every important element inside the central 1100x620 safe area, "
@@ -155,18 +178,22 @@ def plan_thumbnail(
             "overlay_word_max_letters": _MAX_OVERLAY_WORD_LEN,
             "overlay_word_max_count": _MAX_OVERLAY_WORDS,
             "allowed_shot_types": sorted(_SHOT_TYPES),
-            "allowed_text_colors": sorted(_TEXT_COLORS),
-            "allowed_text_anchors": sorted(_TEXT_ANCHORS),
             "note": (
                 "overlay_text MUST fit THIS script's unique stakes/moral/twist — "
                 "not a reusable stock hook from another fable. "
                 "Include hook_reason citing a concrete beat. "
                 "Prefer a punchy ALL-CAPS hook (1–3 words) with short common words. "
-                "Choose shot_type / emotion / text_color / text_anchor to fit THIS story's "
-                "peak beat — these are what make each thumbnail different, so do not reach "
-                "for the same combination every video. text_color must contrast the backdrop "
-                "the letters sit on. Subject must use Character A/B + [tokens]. "
+                "Choose shot_type / emotion / typography to fit THIS story's peak beat — "
+                "these are what make each thumbnail different, so do not reach for the same "
+                "combination every video. Subject must use Character A/B + [tokens]. "
                 "Pipeline will inject typography, safe-zone locks and character sheets."
+            ),
+            "placement_suggestion": placement_suggestion(project_dir),
+            "placement_note": (
+                "Start from placement_suggestion for the lettering. It rotates per video "
+                "specifically to stop every thumbnail putting text in the upper left. "
+                "Override it only when the composition you wrote genuinely cannot take it, "
+                "and if you do, put the text somewhere OTHER than the upper left."
             ),
             "caption_rendering": (
                 "The image model renders the caption; the pipeline injects a "
@@ -237,11 +264,9 @@ def plan_thumbnail(
         out.write_text(plan.model_dump_json(indent=2))
         print(f"Wrote thumbnail plan → {out}", flush=True)
         print(f"Overlay: {plan.overlay_text!r}", flush=True)
-        print(
-            f"Treatment: {plan.shot_type} / {plan.emotion} / "
-            f"{plan.text_color} text @ {plan.text_anchor}",
-            flush=True,
-        )
+        print(f"Treatment: {plan.shot_type} / {plan.emotion}", flush=True)
+        if plan.typography:
+            print(f"Typography: {plan.typography}", flush=True)
         if plan.hook_reason:
             print(f"Hook reason: {plan.hook_reason}", flush=True)
         if plan.curiosity_gap:
@@ -304,8 +329,10 @@ def _assemble_thumbnail(
         emotion=emotion,
         curiosity_gap=curiosity_gap,
         typography=typography,
-        text_color=text_color or _DEFAULT_TEXT_COLOR,
-        text_anchor=text_anchor or _DEFAULT_TEXT_ANCHOR,
+        # Left as None in baked mode: nothing reads them there, and writing them
+        # made the plan look like it was still pinning one colour and corner.
+        text_color=(text_color or _DEFAULT_TEXT_COLOR) if not render_text else None,
+        text_anchor=(text_anchor or _DEFAULT_TEXT_ANCHOR) if not render_text else None,
     )
 
 

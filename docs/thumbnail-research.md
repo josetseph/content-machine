@@ -97,6 +97,7 @@ The planner now picks and justifies each of these, so consecutive videos don't c
 | `shot_type` | `extreme_closeup`, `closeup_reaction`, `two_shot_confrontation`, `wide_dramatic`, `over_shoulder_reveal` |
 | `emotion` | one dominant, unambiguous emotion, named concretely |
 | `typography` | free-form design brief: placement, scale, colour(s), letterform, finish — no fixed menu, because a menu is what made them all look alike |
+| placement | seeded per project from a 10-entry rotation, because "free choice" still lands on upper-left every time |
 | `curiosity_gap` | what is deliberately withheld from the frame |
 
 ## What must stay constant
@@ -123,6 +124,14 @@ So the model renders the lettering, and the planner **art-directs** it via a fre
 `typography` field — placement, scale, colour(s), letterform, finish — rather than choosing from
 fixed enums. Validation requires that field to be a real design brief (≥12 words), and
 `harden_thumbnail_positive` preserves it, appending only a spelling lock.
+
+**Freedom alone was not enough.** The first baked render still put the text in the upper left —
+planners have a strong positional prior for "thumbnail text", and every thumbnail on the old
+channel shows the same habit. So `placement_suggestion` rotates a starting placement per project
+(hashed from the project name: stable on replan, varied across videos) and the prompt says plainly
+why. The planner may override it, but only away from the upper left.
+
+Same lesson as elsewhere in this pipeline: don't ask the model to be varied, vary the input.
 
 Spelling is now probabilistic again. That is the accepted cost of dynamic design; retry with
 `generate-thumbnail --seed` when a render mangles the words.

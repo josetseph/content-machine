@@ -182,7 +182,8 @@ class ThumbnailPlan(BaseModel):
     # letterform, finish. The image model renders it as part of the composition,
     # so this is where thumbnail-to-thumbnail variety actually comes from.
     typography: str = ""
-    # Only used by the optional Pillow compositing path (thumbnail.text_mode:
-    # composite), which trades design freedom for guaranteed spelling.
-    text_color: str = "yellow"
-    text_anchor: str = "upper_left"
+    # Only set on the optional Pillow compositing path (thumbnail.text_mode:
+    # composite). Left unset in baked mode so the plan does not imply a fixed
+    # colour/corner that nothing is actually using.
+    text_color: str | None = None
+    text_anchor: str | None = None

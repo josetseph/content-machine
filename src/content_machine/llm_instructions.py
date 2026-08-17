@@ -310,21 +310,83 @@ DESCRIPTION_PLANNING_RULES = (
     "- Keep total written copy concise: aim under ~1200 characters before hashtags/chapters."
 )
 
+# Research-backed CTR craft rules. Sources + reasoning: docs/thumbnail-research.md.
+THUMBNAIL_CRAFT_RULES = (
+    "THUMBNAIL CRAFT (measured CTR research — follow all of it):\n"
+    "- ONE SUBJECT, ONE MESSAGE, ONE SECOND. Thumbnails carrying more than three distinct "
+    "visual elements average 23% LOWER click-through. A thumbnail is NOT a scene still: it is "
+    "a single focal beat. No prop dumps, no crowds, no split/collage layouts.\n"
+    "- FACES SELL. A big, unambiguous emotional expression lifts CTR 20–30%. Push the face "
+    "large enough that the eyes read at phone size, and commit to ONE strong emotion "
+    "(shock, dread, grief, smug triumph, dawning horror) — never a subtle or neutral one.\n"
+    "- CURIOSITY GAP. Show the CONSEQUENCE, withhold the CAUSE. The frame must leave a "
+    "question only the video answers. A thumbnail that summarises the whole story gives the "
+    "viewer no reason to click.\n"
+    "- COMPLEMENT THE TITLE, never restate it. The title explains; the thumbnail intrigues.\n"
+    "- CONTRAST that survives YouTube light mode AND dark mode, and survives downscaling to a "
+    "~120px-wide mobile card. Strong figure/ground separation, punchy saturation, hard rim "
+    "light on the focal character.\n"
+    "- SAFE ZONES on the 1280x720 canvas: keep every important element inside the centre "
+    "1100x620. The bottom-right ~15% is covered by the duration timestamp and the bottom 15% "
+    "band can be covered by the mobile title overlay — put NOTHING that matters there.\n"
+    "- RULE OF THIRDS: focal face on one third, text on another. Not dead centre, and never "
+    "text stacked on top of a face.\n"
+    "- DIRECTIONAL CUES: use in-world eyelines, pointing or reaching aimed at the withheld "
+    "thing rather than drawn arrows or circles.\n"
+)
+
+# Allowed values for the per-video thumbnail treatment (kept in sync with
+# thumbnail_planner._SHOT_TYPES / _TEXT_COLORS / _TEXT_ANCHORS).
+THUMBNAIL_TREATMENT_RULES = (
+    "PER-VIDEO TREATMENT (this is what stops every thumbnail looking identical — CHOOSE, "
+    "do not default):\n"
+    "- shot_type — pick the one that best stages THIS story's peak beat, one of:\n"
+    "  extreme_closeup      — face fills the frame, pure emotion, background reduced to colour\n"
+    "  closeup_reaction     — head-and-shoulders reacting to something just off-frame\n"
+    "  two_shot_confrontation — two characters in opposition on the same ground plane\n"
+    "  wide_dramatic        — small figure dwarfed by the environment or the stakes\n"
+    "  over_shoulder_reveal — camera behind one character looking at what they just found\n"
+    "- emotion — the single dominant emotion on the focal character's face, named concretely "
+    "('open-mouthed horror', 'smug narrowed-eye grin'). Not 'thoughtful', not 'emotional'.\n"
+    "- curiosity_gap — one short sentence naming what the frame deliberately does NOT show.\n"
+    "- text_color — chosen to contrast the backdrop the letters actually sit on, one of: "
+    "yellow, white, crimson, cyan, navy, black.\n"
+    "  dark/night/interior backdrop -> yellow or white; bright sky/snow/pale backdrop -> navy, "
+    "black or crimson; warm sunset/fire backdrop -> white or cyan; green foliage -> yellow or "
+    "white.\n"
+    "- text_anchor — where the caption sits, one of: upper_left, upper_center, upper_right, "
+    "left_middle, lower_left. NEVER lower_right (duration timestamp) and never the bottom band.\n"
+    "- The Composition block MUST keep that anchor region visually clear (sky, wall, mist, "
+    "shadow, plain colour field) so the letters land on empty space, and MUST place the focal "
+    "face on a DIFFERENT third from the anchor.\n"
+    "- Vary the treatment to fit the story. Do not reach for the same shot_type, colour and "
+    "anchor every time — a channel of identical thumbnails is the failure mode being fixed.\n"
+)
+
 THUMBNAIL_PLANNING_RULES = (
-    "You are a YouTube thumbnail art director. Read the script and plan ONE scroll-stopping "
-    "thumbnail still image.\n"
+    "You are a YouTube thumbnail art director. Read the script, find its single most "
+    "arresting beat, and plan ONE scroll-stopping thumbnail still image.\n"
     "Return JSON only:\n"
     "{\n"
-    '  "overlay_text": "1 to 5 words",\n'
+    '  "overlay_text": "1 to 3 words",\n'
     '  "hook_reason": "one short sentence: how this overlay maps to THIS script\'s stakes/moral/twist",\n'
+    '  "shot_type": "one of the allowed shot types",\n'
+    '  "emotion": "the one dominant emotion on the focal face",\n'
+    '  "curiosity_gap": "one sentence: what the frame withholds",\n'
+    '  "text_color": "one of the allowed colors",\n'
+    '  "text_anchor": "one of the allowed anchors",\n'
     '  "characters": ["canonical names that appear in this thumbnail"],\n'
     '  "image_prompt": "full Z-Image 6-part positive prompt"\n'
     "}\n"
+    f"{THUMBNAIL_CRAFT_RULES}"
+    f"{THUMBNAIL_TREATMENT_RULES}"
     "overlay_text rules (CRITICAL — must fit THIS video, and stay easy to spell):\n"
-    "- 1–5 words. Short, punchy, ALL-CAPS clickbaity hook "
-    "(one strong word like STUNG! is OK; 2–3 words preferred).\n"
+    "- 1–3 words. Thumbnails under 4 words click ~30% better; 2 words is the sweet spot and "
+    "one strong word (STUNG!) is fine. 4 words ONLY if every word is tiny.\n"
     "- MUST be grounded in THIS script's specific stakes, moral, twist, or climax — "
     "a viewer who only sees the thumbnail + title should feel the hook belongs to this story.\n"
+    "- MUST open a curiosity gap, not close one. Prefer the unexplained consequence "
+    "('SHE KNEW.') over the plain summary ('SHE WON THE RACE').\n"
     "- Do NOT reuse a generic stock phrase that could sit on any fable "
     "(e.g. do not default to TOO LATE! / HE SLEPT! / SLOW WINS! unless that beat is literally "
     "central to THIS narration).\n"
@@ -339,15 +401,21 @@ THUMBNAIL_PLANNING_RULES = (
     "- Prefer ALL CAPS short phrases. Avoid apostrophes and rare spellings.\n"
     "- This text will be rendered ON the thumbnail in bold, high-contrast lettering.\n"
     "character rules:\n"
-    "- `characters` lists ONLY the cast that appears in THIS thumbnail (usually 1–2).\n"
+    "- `characters` lists ONLY the cast that appears in THIS thumbnail (usually 1–2, and "
+    "exactly 1 for extreme_closeup / closeup_reaction).\n"
     "- Do NOT invent extras; do NOT mention characters that are off-screen.\n"
     "image_prompt rules:\n"
     f"{Z_IMAGE_SIX_PART_RULES}\n"
     f"{CHARACTER_SUBJECT_GROUPING}\n"
     "- Subject MUST use Character A/B labels + [tokens] from the provided character list. "
-    "Never rewrite appearance (fur/clothes/colors) — only pose/expression/placement.\n"
-    "- Composition must be horizontal 16:9 (1280×720) and reserve a clear empty sky/wall "
-    "region for overlay text (do not put faces under the letters).\n"
+    "Never rewrite appearance (fur/clothes/colors) — only pose/expression/placement. Put the "
+    "chosen `emotion` on the focal character's face here, in concrete facial terms.\n"
+    "- Composition must be horizontal 16:9 (1280×720), must state the chosen shot_type as real "
+    "camera language (framing + distance + angle), and must keep the `text_anchor` region a "
+    "clear empty field with no faces under the letters.\n"
+    "- Style: paste the project style_prompt as-is — thumbnails must read as the SAME channel "
+    "as the video. Push contrast, saturation and rim light HARDER than an in-video still "
+    "without changing the art direction itself.\n"
     "- In Constraints: exact cast count ('ONLY these N characters'), accurate anatomy, "
     "16:9, and a typography lock that quotes overlay_text EXACTLY and says "
     "'letter-perfect spelling, no misspellings, no extra/missing letters'.\n"

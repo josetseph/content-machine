@@ -1,7 +1,7 @@
 from pathlib import Path
 from unittest.mock import patch
 
-from content_machine.models import ImageJob
+from content_machine.models import ImageJob, ThumbnailPlan
 from content_machine.pipeline import (
     generate_all_images,
     initialize_project,
@@ -64,14 +64,23 @@ def test_generate_all_images_batches_scenes_and_thumbnail(tmp_path: Path) -> Non
     (tmp_path / "scene_manifest.json").write_text(
         '{"scenes": [], "characters": {}, "style": "x"}'
     )
-    (tmp_path / "thumbnail_plan.json").write_text("{}")
+    (tmp_path / "thumbnail_plan.json").write_text(
+        ThumbnailPlan(
+            overlay_text="HE SLEPT",
+            image_prompt="thumb",
+            seed=2,
+            text_color="yellow",
+            text_anchor="upper_left",
+        ).model_dump_json()
+    )
 
     scene_job = ImageJob(scene_id=0, prompt="scene", seed=1, filename="scene_000")
     thumb_job = ImageJob(scene_id=0, prompt="thumb", seed=2, filename="thumbnail")
     scene_path = images_dir / "scene_000.png"
     thumb_path = tmp_path / "thumbnail.png"
+    thumb_render = tmp_path / "thumbnail_raw.png"
     scene_path.write_bytes(b"s")
-    thumb_path.write_bytes(b"t")
+    thumb_render.write_bytes(b"t")
 
     with (
         patch("content_machine.pipeline.build_image_jobs", return_value=[scene_job]),
@@ -83,6 +92,11 @@ def test_generate_all_images_batches_scenes_and_thumbnail(tmp_path: Path) -> Non
             "content_machine.thumbnail_generator.thumbnail_image_path",
             return_value=thumb_path,
         ),
+        patch(
+            "content_machine.thumbnail_generator.thumbnail_render_path",
+            return_value=thumb_render,
+        ),
+        patch("content_machine.thumbnail_generator.apply_overlay_text") as overlay,
         patch("content_machine.pipeline.resolve_image_backend", return_value="zimage"),
         patch("content_machine.pipeline.default_motion_mode", return_value="scene"),
         patch("content_machine.pipeline.get_image_client") as get_client,
@@ -91,14 +105,18 @@ def test_generate_all_images_batches_scenes_and_thumbnail(tmp_path: Path) -> Non
     ):
         client = get_client.return_value
         client.health_check.return_value = True
-        client.generate_images_batch.return_value = [scene_path, thumb_path]
+        client.generate_images_batch.return_value = [scene_path, thumb_render]
+        overlay.return_value = thumb_path
 
         got_scenes, got_thumb = generate_all_images(tmp_path, force=True)
 
     args, kwargs = client.generate_images_batch.call_args
     assert list(args[0]) == [scene_job, thumb_job]
-    assert kwargs["dest_overrides"] == {"thumbnail": thumb_path}
+    # ComfyUI renders to the raw plate; the caption is composited on afterwards.
+    assert kwargs["dest_overrides"] == {"thumbnail": thumb_render}
     assert kwargs["force"] is True
+    overlay.assert_called_once()
+    assert overlay.call_args[0][2] == thumb_render
     write_manifest.assert_called_once()
     assert got_scenes == [scene_path]
     assert got_thumb == thumb_path

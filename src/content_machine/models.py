@@ -137,3 +137,12 @@ class ThumbnailPlan(BaseModel):
     seed: int = 0
     # Why this overlay fits THIS script (planning aid; not rendered on the image).
     hook_reason: str = ""
+    # Per-video treatment — what keeps thumbnails from all looking identical.
+    # Defaults keep plans written before this field was added loadable.
+    shot_type: str = ""
+    emotion: str = ""
+    curiosity_gap: str = ""
+    # Drive the typography lock; also the handoff point for a future Pillow
+    # compositing pass that would draw the caption in a real font.
+    text_color: str = "yellow"
+    text_anchor: str = "upper_left"

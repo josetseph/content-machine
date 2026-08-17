@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 from content_machine.characters import character_token, load_character_prompt_map
+from content_machine.config import load_config
 from content_machine.llm_client import LLMClient
 from content_machine.llm_instructions import (
     DEFINITIVE_VISUAL_RULES,
@@ -23,6 +24,79 @@ THUMBNAIL_PLAN_PATH = "thumbnail_plan.json"
 
 # Hard limit baked into planning + validation — long words are almost always misspelled by T2I.
 _MAX_OVERLAY_WORD_LEN = 7
+
+# Thumbnails under 4 words measure ~30% higher CTR; the prompt asks for 1–3 and
+# validation rejects anything past 4. See docs/thumbnail-research.md.
+_MAX_OVERLAY_WORDS = 4
+
+# Per-video treatment vocabularies. Keep in sync with THUMBNAIL_TREATMENT_RULES.
+_SHOT_TYPES: dict[str, str] = {
+    "extreme_closeup": (
+        "extreme close-up, the focal character's face filling the frame, background "
+        "reduced to a soft colour field"
+    ),
+    "closeup_reaction": (
+        "tight head-and-shoulders close-up reacting to something just off-frame"
+    ),
+    "two_shot_confrontation": (
+        "wide two-shot, both characters on the same ground plane facing off at eye level"
+    ),
+    "wide_dramatic": (
+        "wide establishing shot with the focal character small against a dominating "
+        "environment"
+    ),
+    "over_shoulder_reveal": (
+        "over-the-shoulder shot from behind the focal character looking at the discovery"
+    ),
+}
+
+# color -> (ink description, outline description). Outline is what keeps the caption
+# legible in both YouTube light and dark mode.
+_TEXT_COLORS: dict[str, tuple[str, str]] = {
+    "yellow": ("bright golden yellow", "thick black outline"),
+    "white": ("pure white", "thick black outline"),
+    "crimson": ("deep crimson red", "thick white outline"),
+    "cyan": ("electric cyan", "thick black outline"),
+    "navy": ("deep navy blue", "thick white outline"),
+    "black": ("solid black", "thick white outline"),
+}
+
+# lower_right is deliberately absent — YouTube stamps the duration there.
+_TEXT_ANCHORS: dict[str, str] = {
+    "upper_left": "the clear empty upper-left region",
+    "upper_center": "the clear empty upper-center band",
+    "upper_right": "the clear empty upper-right region",
+    "left_middle": "the clear empty left-middle band",
+    "lower_left": "the clear empty lower-left region, held above the bottom edge",
+}
+
+_DEFAULT_TEXT_COLOR = "yellow"
+_DEFAULT_TEXT_ANCHOR = "upper_left"
+
+# Non-negotiable layout lock: YouTube crops/overlays the edges of every thumbnail.
+_SAFE_ZONE_LOCK = (
+    "keep every important element inside the central 1100x620 safe area, "
+    "bottom-right corner left empty for the duration stamp, "
+    "nothing important in the bottom 15% band"
+)
+
+
+def _normalize_choice(value: object) -> str:
+    """Fold LLM spelling variants ('Extreme Close-Up') onto vocabulary keys."""
+    text = re.sub(r"[\s\-]+", "_", str(value or "").strip().lower())
+    return re.sub(r"[^a-z0-9_]", "", text)
+
+
+def renders_text_in_image() -> bool:
+    """True when the diffusion pass draws the caption itself.
+
+    Default is ``composite``: the model reserves a clean plate and
+    ``thumbnail_text`` draws the caption in a real font, which is the only way to
+    guarantee correct spelling. Set ``thumbnail.text_mode: baked`` to go back to
+    asking the image model for lettering.
+    """
+    cfg = load_config().get("thumbnail") or {}
+    return str(cfg.get("text_mode", "composite")).strip().lower() == "baked"
 
 
 def thumbnail_plan_path(project_dir: Path) -> Path:
@@ -60,7 +134,12 @@ def plan_thumbnail(
         title_plan = load_title_plan(project_dir)
         style = load_project_style(project_dir)
         characters = load_character_prompt_map(project_dir)
-        print("Planning thumbnail (LLM)...", flush=True)
+        render_text = renders_text_in_image()
+        print(
+            "Planning thumbnail (LLM, "
+            f"{'baked' if render_text else 'composited'} caption)...",
+            flush=True,
+        )
         LLMClient().require_configured_model()
 
         system = (
@@ -74,13 +153,29 @@ def plan_thumbnail(
             "style_prompt": style_prompt,
             "director_defaults": style.get("director_defaults", ""),
             "overlay_word_max_letters": _MAX_OVERLAY_WORD_LEN,
+            "overlay_word_max_count": _MAX_OVERLAY_WORDS,
+            "allowed_shot_types": sorted(_SHOT_TYPES),
+            "allowed_text_colors": sorted(_TEXT_COLORS),
+            "allowed_text_anchors": sorted(_TEXT_ANCHORS),
             "note": (
                 "overlay_text MUST fit THIS script's unique stakes/moral/twist — "
                 "not a reusable stock hook from another fable. "
                 "Include hook_reason citing a concrete beat. "
-                "Prefer a punchy ALL-CAPS hook (1–5 words) with short common words. "
-                "Subject must use Character A/B + [tokens]. "
-                "Pipeline will inject letter-perfect typography and character sheets."
+                "Prefer a punchy ALL-CAPS hook (1–3 words) with short common words. "
+                "Choose shot_type / emotion / text_color / text_anchor to fit THIS story's "
+                "peak beat — these are what make each thumbnail different, so do not reach "
+                "for the same combination every video. text_color must contrast the backdrop "
+                "the letters sit on. Subject must use Character A/B + [tokens]. "
+                "Pipeline will inject typography, safe-zone locks and character sheets."
+            ),
+            "caption_rendering": (
+                "The image model renders the caption; the pipeline injects a "
+                "letter-perfect spelling lock."
+                if render_text
+                else "The caption is drawn AFTER rendering in a real font, so the image "
+                "itself must contain NO text at all. Compose so the chosen text_anchor "
+                "region is simple, low-detail background with nothing important in it — "
+                "that is where the caption will be placed."
             ),
         }
         if characters:
@@ -119,8 +214,11 @@ def plan_thumbnail(
                     title_plan.title,
                     characters,
                     style_prompt=style_prompt,
+                    render_text=render_text,
                 )
-                _validate_thumbnail(plan, title_plan.title, characters)
+                _validate_thumbnail(
+                    plan, title_plan.title, characters, render_text=render_text
+                )
                 break
             except (RuntimeError, ValueError, TypeError) as exc:
                 last_error = exc
@@ -139,8 +237,15 @@ def plan_thumbnail(
         out.write_text(plan.model_dump_json(indent=2))
         print(f"Wrote thumbnail plan → {out}", flush=True)
         print(f"Overlay: {plan.overlay_text!r}", flush=True)
+        print(
+            f"Treatment: {plan.shot_type} / {plan.emotion} / "
+            f"{plan.text_color} text @ {plan.text_anchor}",
+            flush=True,
+        )
         if plan.hook_reason:
             print(f"Hook reason: {plan.hook_reason}", flush=True)
+        if plan.curiosity_gap:
+            print(f"Withholds: {plan.curiosity_gap}", flush=True)
         return plan
     finally:
         if unload_after:
@@ -153,10 +258,16 @@ def _assemble_thumbnail(
     characters: dict[str, str] | None = None,
     *,
     style_prompt: str = "",
+    render_text: bool = True,
 ) -> ThumbnailPlan:
     overlay = " ".join(str(raw.get("overlay_text", "")).split()).strip()
     hook_reason = " ".join(str(raw.get("hook_reason", "")).split()).strip()
     image_prompt = " ".join(str(raw.get("image_prompt", "")).split()).strip()
+    emotion = " ".join(str(raw.get("emotion", "")).split()).strip()
+    curiosity_gap = " ".join(str(raw.get("curiosity_gap", "")).split()).strip()
+    shot_type = _normalize_choice(raw.get("shot_type"))
+    text_color = _normalize_choice(raw.get("text_color"))
+    text_anchor = _normalize_choice(raw.get("text_anchor"))
     characters = characters or {}
 
     if characters:
@@ -172,6 +283,10 @@ def _assemble_thumbnail(
         overlay_text=overlay,
         style_prompt=style_prompt,
         cast_count=_cast_count(raw, characters),
+        text_color=text_color,
+        text_anchor=text_anchor,
+        shot_type=shot_type,
+        render_text=render_text,
     )
     try:
         seed = int(raw.get("seed", 0))
@@ -183,6 +298,11 @@ def _assemble_thumbnail(
         image_prompt=image_prompt,
         seed=seed,
         hook_reason=hook_reason,
+        shot_type=shot_type,
+        emotion=emotion,
+        curiosity_gap=curiosity_gap,
+        text_color=text_color or _DEFAULT_TEXT_COLOR,
+        text_anchor=text_anchor or _DEFAULT_TEXT_ANCHOR,
     )
 
 
@@ -192,8 +312,19 @@ def harden_thumbnail_positive(
     overlay_text: str,
     style_prompt: str = "",
     cast_count: int | None = None,
+    text_color: str = "",
+    text_anchor: str = "",
+    shot_type: str = "",
+    render_text: bool = True,
 ) -> str:
-    """Bake reliable typography + cast locks into every thumbnail positive."""
+    """Bake the per-video treatment + reliable typography/cast locks into the positive.
+
+    Typography is deterministic (the LLM's own clause is stripped) but no longer fixed:
+    ink colour and caption placement come from the plan, so consecutive thumbnails differ.
+
+    ``render_text=False`` is compositing mode — the diffusion pass is asked for a clean
+    text plate instead of lettering, and ``thumbnail_text`` draws the caption afterwards.
+    """
     prompt = " ".join(image_prompt.split()).strip()
     # Drop any LLM typography clause — we replace with a deterministic lock.
     prompt = re.sub(
@@ -213,28 +344,60 @@ def harden_thumbnail_positive(
         else:
             prompt = f"{prompt} 5. Style: {style_prompt}."
 
-    if cast_count is not None and cast_count > 0:
-        cast_lock = (
-            f"ONLY these {cast_count} characters on screen, no extra characters, "
-            "accurate anatomy, no extra limbs"
-        )
-        if cast_lock.lower() not in prompt.lower():
-            if re.search(r"(?i)6\.\s*Constraints:", prompt):
-                prompt = re.sub(
-                    r"(?i)(6\.\s*Constraints:\s*)",
-                    rf"\1{cast_lock}. ",
-                    prompt,
-                    count=1,
-                )
-            else:
-                prompt = f"{prompt} 6. Constraints: {cast_lock}."
+    shot_clause = _SHOT_TYPES.get(_normalize_choice(shot_type), "")
+    if shot_clause and shot_clause.lower() not in prompt.lower():
+        if re.search(r"(?i)3\.\s*Composition:", prompt):
+            prompt = re.sub(
+                r"(?i)(3\.\s*Composition:\s*)",
+                rf"\1{shot_clause}, ",
+                prompt,
+                count=1,
+            )
+        else:
+            prompt = f"{prompt} 3. Composition: {shot_clause}, 16:9."
 
-    typography = (
-        f"Typography: render the EXACT uppercase text \"{overlay_text}\" "
-        f"letter-perfect as bold high-contrast yellow sans-serif with thick black outline "
-        f"in the clear upper-left sky area. "
-        f"No misspellings, no extra letters, no missing letters, no alternate wording."
+    constraints = [_SAFE_ZONE_LOCK]
+    if cast_count is not None and cast_count > 0:
+        constraints.insert(
+            0,
+            f"ONLY these {cast_count} characters on screen, no extra characters, "
+            "accurate anatomy, no extra limbs",
+        )
+    for clause in constraints:
+        if clause.lower() in prompt.lower():
+            continue
+        if re.search(r"(?i)6\.\s*Constraints:", prompt):
+            prompt = re.sub(
+                r"(?i)(6\.\s*Constraints:\s*)",
+                rf"\1{clause}. ",
+                prompt,
+                count=1,
+            )
+        else:
+            prompt = f"{prompt} 6. Constraints: {clause}."
+
+    ink, outline = _TEXT_COLORS.get(
+        _normalize_choice(text_color), _TEXT_COLORS[_DEFAULT_TEXT_COLOR]
     )
+    region = _TEXT_ANCHORS.get(
+        _normalize_choice(text_anchor), _TEXT_ANCHORS[_DEFAULT_TEXT_ANCHOR]
+    )
+    if render_text:
+        typography = (
+            f"Typography: render the EXACT uppercase text \"{overlay_text}\" "
+            f"letter-perfect as a bold heavy high-contrast sans-serif in {ink} "
+            f"with a {outline}, set large across {region} with no face beneath the letters. "
+            f"No misspellings, no extra letters, no missing letters, no alternate wording."
+        )
+    else:
+        # Compositing mode: the caption is drawn afterwards in a real font, so the
+        # model's only job is to leave a clean, uncluttered plate for it to land on.
+        typography = (
+            f"Typography: leave {region} as a clean uncluttered plate of simple "
+            f"low-detail background — open sky, plain wall, soft mist or flat shadow — "
+            f"with no faces, no busy detail and no lettering anywhere in the frame. "
+            f"The image contains no words, no letters and no signage."
+        )
     prompt = f"{prompt.rstrip('.')} {typography}"
     return " ".join(prompt.split()).strip()
 
@@ -254,6 +417,11 @@ def _cast_count(raw: dict, characters: dict[str, str]) -> int | None:
     return len(names) if names else None
 
 
+def _cast_names(image_prompt: str) -> list[str]:
+    """Character A/B/C labels actually staged in the Subject block."""
+    return re.findall(r"(?i)\bCharacter\s+([A-Z])\s*:", image_prompt)
+
+
 def _stable_seed(script: str, title: str, overlay: str) -> int:
     digest = hashlib.sha256(f"{script}|{title}|{overlay}".encode()).hexdigest()
     return int(digest[:8], 16) % (2**31 - 1)
@@ -263,14 +431,17 @@ def _validate_thumbnail(
     plan: ThumbnailPlan,
     video_title: str,
     characters: dict[str, str] | None = None,
+    *,
+    render_text: bool = True,
 ) -> None:
     if not plan.image_prompt:
         raise RuntimeError("LLM thumbnail planning returned empty image_prompt.")
 
     words = plan.overlay_text.split()
-    if len(words) < 1 or len(words) > 5:
+    if len(words) < 1 or len(words) > _MAX_OVERLAY_WORDS:
         raise RuntimeError(
-            f"overlay_text must be 1–5 words, got {len(words)}: {plan.overlay_text!r}"
+            f"overlay_text must be 1–3 words (4 only if all are tiny), got "
+            f"{len(words)}: {plan.overlay_text!r}"
         )
     if not plan.overlay_text.strip():
         raise RuntimeError("overlay_text is empty.")
@@ -307,13 +478,20 @@ def _validate_thumbnail(
             f"instead. title={video_title!r} overlay={plan.overlay_text!r}"
         )
 
-    if plan.overlay_text.lower() not in plan.image_prompt.lower():
+    if render_text:
+        if plan.overlay_text.lower() not in plan.image_prompt.lower():
+            raise RuntimeError(
+                "image_prompt must quote overlay_text exactly for on-image typography."
+            )
+        if "letter-perfect" not in plan.image_prompt.lower():
+            raise RuntimeError(
+                "image_prompt must include the pipeline typography lock (letter-perfect)."
+            )
+    elif "clean uncluttered plate" not in plan.image_prompt.lower():
+        # Compositing mode: the render must reserve space rather than spell the hook.
         raise RuntimeError(
-            "image_prompt must quote overlay_text exactly for on-image typography."
-        )
-    if "letter-perfect" not in plan.image_prompt.lower():
-        raise RuntimeError(
-            "image_prompt must include the pipeline typography lock (letter-perfect)."
+            "image_prompt must include the pipeline clean-plate lock when the caption "
+            "is composited after rendering."
         )
 
     if characters:
@@ -323,6 +501,45 @@ def _validate_thumbnail(
                 "Thumbnail image_prompt must use Character A/B subject grouping "
                 "when project characters exist."
             )
+
+    _validate_treatment(plan, bool(characters))
+
+
+def _validate_treatment(plan: ThumbnailPlan, has_characters: bool) -> None:
+    """Per-video treatment must be a real choice from the vocabulary, not a default."""
+    if plan.shot_type not in _SHOT_TYPES:
+        raise RuntimeError(
+            f"shot_type must be one of {sorted(_SHOT_TYPES)}, got {plan.shot_type!r}"
+        )
+    if plan.text_color not in _TEXT_COLORS:
+        raise RuntimeError(
+            f"text_color must be one of {sorted(_TEXT_COLORS)}, got {plan.text_color!r}"
+        )
+    if plan.text_anchor not in _TEXT_ANCHORS:
+        raise RuntimeError(
+            f"text_anchor must be one of {sorted(_TEXT_ANCHORS)} "
+            f"(lower_right is reserved for the duration stamp), got {plan.text_anchor!r}"
+        )
+    if len(plan.emotion.split()) < 2:
+        raise RuntimeError(
+            "emotion must name ONE concrete dominant expression in a short phrase "
+            f"(e.g. 'open-mouthed horror'). Got: {plan.emotion!r}"
+        )
+    if len(plan.curiosity_gap.split()) < 4:
+        raise RuntimeError(
+            "curiosity_gap must state in a short sentence what the frame withholds. "
+            f"Got: {plan.curiosity_gap!r}"
+        )
+    # A face-filling frame with two staged characters is not the shot that was chosen.
+    if (
+        has_characters
+        and plan.shot_type in ("extreme_closeup", "closeup_reaction")
+        and len(_cast_names(plan.image_prompt)) > 1
+    ):
+        raise RuntimeError(
+            f"shot_type {plan.shot_type!r} is a single-character frame, but the "
+            "image_prompt stages more than one Character block."
+        )
 
 
 def _normalize_hook(text: str) -> str:

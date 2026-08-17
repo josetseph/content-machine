@@ -19,6 +19,7 @@ dependencies = [
     "llama-cpp-python>=0.3.0",
     "websocket-client>=1.8",
     "rich>=13",
+    "pillow>=10.0",
 ]
 
 [project.optional-dependencies]

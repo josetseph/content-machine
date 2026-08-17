@@ -129,8 +129,21 @@ llm:
   timeout_sec: null
 
 thumbnail:
-  width: 1280
-  height: 720
+  # Render size — matches video.resolution so thumbnail_raw.png doubles as the
+  # opening frame of the video intro (one render, both uses).
+  width: 1920
+  height: 1080
+  # Upload artifact is downscaled to this; YouTube caps custom thumbnails at 2 MB.
+  upload_width: 1280
+  upload_height: 720
+  max_upload_bytes: 2097152
+  # composite = ComfyUI renders a clean text plate, caption is drawn afterwards in a
+  # real font (correct spelling by construction; keeps thumbnail_raw.png).
+  # baked     = ask the image model to render the lettering itself (spelling is a gamble).
+  text_mode: composite
+  # Optional .ttf override. Unset → first available of Impact / Arial Black /
+  # Arial Bold / DejaVu Sans Bold.
+  font_path: null
 
 # YouTube upload (`content-machine upload`). OAuth only — API keys cannot upload.
 # Put Desktop client JSON at secrets/client_secret.json; token is created on first login.

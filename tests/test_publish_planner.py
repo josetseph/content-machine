@@ -155,7 +155,83 @@ def test_harden_thumbnail_injects_typography_lock():
     assert "H-E / S-L-E-P-T-!" not in hardened
     assert "Spell each character exactly" not in hardened
     assert "ONLY these 2 characters" in hardened
+    assert "central 1100x620 safe area" in hardened
     assert hardened.lower().count("typography:") == 1
+
+
+def test_harden_thumbnail_uses_planned_treatment():
+    """Colour/placement come from the plan, so consecutive thumbnails differ."""
+    base = (
+        "1. Subject: Character A: [owl], staring. 2. Scene: snowfield. "
+        "3. Composition: shot. 4. Lighting: overcast. 5. Style: cartoon. "
+        "6. Constraints: one character."
+    )
+    pale = harden_thumbnail_positive(
+        base,
+        overlay_text="TOO LATE",
+        text_color="navy",
+        text_anchor="lower_left",
+        shot_type="extreme_closeup",
+    )
+    assert "deep navy blue" in pale
+    assert "thick white outline" in pale
+    assert "lower-left" in pale
+    assert "face filling the frame" in pale
+
+    dark = harden_thumbnail_positive(
+        base,
+        overlay_text="TOO LATE",
+        text_color="yellow",
+        text_anchor="upper_right",
+        shot_type="wide_dramatic",
+    )
+    assert "bright golden yellow" in dark
+    assert "upper-right" in dark
+    assert dark != pale
+
+
+def test_harden_thumbnail_composite_mode_asks_for_a_clean_plate():
+    """With compositing the model must reserve space, not spell the hook."""
+    hardened = harden_thumbnail_positive(
+        "1. Subject: Character A: [owl], staring. 6. Constraints: one character.",
+        overlay_text="TOO LATE",
+        text_color="white",
+        text_anchor="upper_center",
+        render_text=False,
+    )
+    assert "clean uncluttered plate" in hardened
+    assert "upper-center" in hardened
+    assert "no words, no letters" in hardened
+    assert "TOO LATE" not in hardened
+    assert "letter-perfect" not in hardened
+
+
+def test_validate_thumbnail_composite_mode_requires_clean_plate():
+    plan = _valid_plan(
+        image_prompt="1. Subject: Character A: Hare sleeping. 6. Constraints: cast."
+    )
+    with pytest.raises(RuntimeError, match="clean-plate lock"):
+        _validate_thumbnail(plan, "A Totally Different Title", render_text=False)
+
+    ok = _valid_plan(
+        image_prompt=(
+            "1. Subject: Character A: Hare sleeping. 6. Constraints: cast. "
+            "Typography: leave the clear empty upper-left region as a clean "
+            "uncluttered plate."
+        )
+    )
+    _validate_thumbnail(ok, "A Totally Different Title", render_text=False)
+
+
+def test_harden_thumbnail_falls_back_on_unknown_treatment():
+    hardened = harden_thumbnail_positive(
+        "1. Subject: Character A: [owl]. 6. Constraints: one character.",
+        overlay_text="GONE",
+        text_color="chartreuse",
+        text_anchor="lower_right",
+    )
+    assert "bright golden yellow" in hardened
+    assert "upper-left" in hardened
 
 
 def test_validate_thumbnail_rejects_long_overlay_words():
@@ -169,8 +245,8 @@ def test_validate_thumbnail_rejects_long_overlay_words():
         _validate_thumbnail(plan, "The Mistake That Cost the Hare Everything")
 
 
-def test_validate_thumbnail_overlay_word_count():
-    plan = ThumbnailPlan(
+def _valid_plan(**overrides) -> ThumbnailPlan:
+    base = dict(
         overlay_text="HE SLEPT HARD",
         image_prompt=(
             '1. Subject: Character A: Hare sleeping. 2. Scene: path. '
@@ -179,12 +255,66 @@ def test_validate_thumbnail_overlay_word_count():
         ),
         seed=1,
         hook_reason="Hare naps mid-race while Tortoise keeps walking.",
+        shot_type="closeup_reaction",
+        emotion="slack-jawed disbelief",
+        curiosity_gap="The finish line result is kept out of frame.",
+        text_color="yellow",
+        text_anchor="upper_left",
     )
+    base.update(overrides)
+    return ThumbnailPlan(**base)
+
+
+def test_validate_thumbnail_overlay_word_count():
     _validate_thumbnail(
-        plan,
+        _valid_plan(),
         "What Happens Beneath Your Feet",
         characters={"Hare": "white fur"},
     )
+
+
+def test_validate_thumbnail_rejects_five_word_overlay():
+    plan = _valid_plan(
+        overlay_text="HE SLEPT AND THEN LOST",
+        image_prompt='Typography: EXACT "HE SLEPT AND THEN LOST" letter-perfect.',
+    )
+    with pytest.raises(RuntimeError, match="1–3 words"):
+        _validate_thumbnail(plan, "A Totally Different Title")
+
+
+def test_validate_thumbnail_rejects_unknown_treatment():
+    with pytest.raises(RuntimeError, match="shot_type"):
+        _validate_thumbnail(
+            _valid_plan(shot_type="dutch_angle"),
+            "What Happens Beneath Your Feet",
+        )
+    with pytest.raises(RuntimeError, match="text_anchor"):
+        _validate_thumbnail(
+            _valid_plan(text_anchor="lower_right"),
+            "What Happens Beneath Your Feet",
+        )
+    with pytest.raises(RuntimeError, match="curiosity_gap"):
+        _validate_thumbnail(
+            _valid_plan(curiosity_gap="unclear"),
+            "What Happens Beneath Your Feet",
+        )
+
+
+def test_validate_thumbnail_rejects_two_characters_in_closeup():
+    plan = _valid_plan(
+        shot_type="extreme_closeup",
+        image_prompt=(
+            '1. Subject: Character A: Hare sleeping. Character B: Tortoise walking. '
+            '6. Constraints: cast. '
+            'Typography: EXACT uppercase text "HE SLEPT HARD" letter-perfect.'
+        ),
+    )
+    with pytest.raises(RuntimeError, match="single-character frame"):
+        _validate_thumbnail(
+            plan,
+            "What Happens Beneath Your Feet",
+            characters={"Hare": "white fur", "Tortoise": "olive shell"},
+        )
 
 
 def test_validate_thumbnail_rejects_missing_hook_reason():
@@ -225,6 +355,11 @@ def test_assemble_thumbnail_expands_tokens_and_hardens():
         {
             "overlay_text": "HE SLEPT OFF!",
             "hook_reason": "Hare naps mid-race while Tortoise keeps going.",
+            "shot_type": "Two Shot Confrontation",
+            "emotion": "smug narrowed-eye grin",
+            "curiosity_gap": "Who actually crosses the line stays off-frame.",
+            "text_color": "Crimson",
+            "text_anchor": "Upper Right",
             "characters": ["Hare", "Tortoise"],
             "image_prompt": (
                 "1. Subject: Character A: [hare], sleeping on the grass. "
@@ -251,6 +386,12 @@ def test_assemble_thumbnail_expands_tokens_and_hardens():
     assert "letter-perfect" in plan.image_prompt
     assert 'EXACT uppercase text "HE SLEPT OFF!"' in plan.image_prompt
     assert plan.hook_reason.startswith("Hare naps")
+    # LLM spelling variants fold onto the vocabulary keys.
+    assert plan.shot_type == "two_shot_confrontation"
+    assert plan.text_color == "crimson"
+    assert plan.text_anchor == "upper_right"
+    assert "deep crimson red" in plan.image_prompt
+    assert "upper-right" in plan.image_prompt
     _validate_thumbnail(plan, "Video Title Here", characters={"Hare": "x", "Tortoise": "y"})
 
 

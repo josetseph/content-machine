@@ -324,10 +324,15 @@ def generate_all_images(
 ) -> tuple[list[Path], Path]:
     """Generate scene stills + thumbnail via CLIP → diffusion → VAE phases."""
     from content_machine.thumbnail_generator import (
+        apply_overlay_text,
         build_thumbnail_job,
         thumbnail_image_path,
+        thumbnail_render_path,
     )
-    from content_machine.thumbnail_planner import thumbnail_plan_path
+    from content_machine.thumbnail_planner import (
+        load_thumbnail_plan,
+        thumbnail_plan_path,
+    )
 
     motion_mode = motion_mode or default_motion_mode()
     backend_name = resolve_image_backend()
@@ -340,6 +345,7 @@ def generate_all_images(
     thumb_job = build_thumbnail_job(project_dir)
     jobs = [*scene_jobs, thumb_job]
     thumb_dest = thumbnail_image_path(project_dir)
+    thumb_render = thumbnail_render_path(project_dir)
 
     client = get_image_client()
     if not client.health_check():
@@ -358,9 +364,11 @@ def generate_all_images(
         images_dir,
         force=force,
         project_dir=project_dir,
-        dest_overrides={"thumbnail": thumb_dest},
+        dest_overrides={"thumbnail": thumb_render},
     )
     scene_paths = paths[:-1]
+    # Caption goes on after the render so it is spelled by a font, not the model.
+    apply_overlay_text(project_dir, load_thumbnail_plan(project_dir), paths[-1])
     write_image_manifest(project_dir, motion_mode, scene_jobs, scene_paths)
     print(
         f"=== generate-all-images complete "

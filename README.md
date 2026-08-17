@@ -298,10 +298,29 @@ content-machine plan-thumbnail "$PROJECT"     # needs title
 | -------------------------------------- | -------------------------------------------------------------------------------- |
 | `title.txt` / `title.json`             | YouTube title                                                                    |
 | `description.txt` / `description.json` | Hook + body + CTA + **Chapters:** (LLM story beats, times from scenes) + hashtags |
-| `thumbnail_plan.json`                  | Overlay (2–5 short words tied to THIS script’s stakes) + hardened Z-Image prompt |
+| `thumbnail_plan.json`                  | Overlay (1–3 short words tied to THIS script’s stakes) + per-video treatment + hardened Z-Image prompt |
 
 
-Thumbnail planning auto-injects letter-perfect typography (exact overlay words) and Character A/B sheet expansion so spelling/cast locks apply on every future `plan-thumbnail`.
+Thumbnail planning auto-injects safe-zone locks, clean-plate typography direction and
+Character A/B sheet expansion so cast/layout locks apply on every future `plan-thumbnail`.
+
+Each plan carries a **per-video treatment** — `shot_type`, `emotion`, `curiosity_gap`,
+`text_color`, `text_anchor` — which the LLM picks to fit that story's peak beat, so
+consecutive videos don't produce near-identical thumbnails.
+
+The caption is **composited, not generated**: ComfyUI renders art with a clean text plate to
+`thumbnail_raw.png`, then the caption is drawn in a real font (Impact / Arial Black) to
+`thumbnail.png` — correct spelling by construction, with auto-fit sizing, balanced 2-line
+wrap and YouTube safe zones enforced. Set `thumbnail.text_mode: baked` to let the image model
+render lettering instead. The CTR research behind these rules is in
+[docs/thumbnail-research.md](docs/thumbnail-research.md).
+
+**One render, both uses.** `thumbnail_raw.png` is rendered at `thumbnail.width/height`
+(1920×1080, matching `video.resolution`) so the same clean plate doubles as the opening frame of
+the video intro — the exact image the viewer clicked, minus the caption. The caption is
+composited at full size and only then downscaled to `upload_width/height` (1280×720) for
+`thumbnail.png`; the palette is quantised automatically if a render would exceed YouTube's 2 MB
+thumbnail cap.
 
 ### Images — `generate-images` / `generate-thumbnail`
 
@@ -309,7 +328,7 @@ Scene stills (+ thumbnail for `generate-all-images` / `run`) run as **three Comf
 
 1. **CLIP** — encode → harvest into `{project}/comfy/conditionings/{name}.conditioning`
 2. **Diffusion** — load project conditioning → sample → harvest into `{project}/comfy/latents/{name}.latent`
-3. **VAE** — load project latent → PNG → copy into `{project}/images/` (or `thumbnail.png`)
+3. **VAE** — load project latent → PNG → copy into `{project}/images/` (or `thumbnail_raw.png`)
 
 Comfy scratch is also namespaced under `output/cm/{project-slug}/…` so concurrent projects do not collide. Resume checks the **project** files (not the shared Comfy output): PNG done → skip; latent present → skip CLIP+diffusion; conditioning present → skip CLIP. Turbo backends use `ConditioningZeroOut` instead of CLIP negatives.
 
@@ -320,7 +339,9 @@ content-machine generate-thumbnail "$PROJECT"
 # or both: content-machine generate-all-images "$PROJECT"
 ```
 
-`thumbnail.png` is 1280×720 (`--seed` to retry).
+The diffusion output lands in `thumbnail_raw.png` at 1920×1080 (also the video intro frame); the
+captioned upload artifact `thumbnail.png` is 1280×720 (`--seed` to retry). Delete only
+`thumbnail.png` to redraw the caption without paying for another render.
 
 ### Assemble — `assemble`
 
@@ -484,7 +505,8 @@ projects/my-video/
   title.txt / title.json
   description.txt / description.json
   thumbnail_plan.json
-  thumbnail.png
+  thumbnail_raw.png         # 1920x1080 clean plate — also the video intro frame
+  thumbnail.png             # 1280x720 + composited caption — this is what uploads
   youtube_upload.json       # after upload: video_id + URL
   logs/
     pipeline.jsonl

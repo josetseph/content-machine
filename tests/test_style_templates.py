@@ -106,3 +106,34 @@ def test_missing_brief_and_no_template_mentions_both_routes(tmp_path, monkeypatc
         read_style_brief(tmp_path)
     msg = str(exc.value)
     assert "style_brief.txt" in msg and "list-styles" in msg
+
+
+def test_every_template_names_its_physical_medium():
+    """A video model renders 3D CGI unless told what the picture IS. Measured:
+    naming the genre ('cel-shaded anime art') did not steer it; naming the medium
+    ('2D hand-drawn cel animation') did."""
+    for t in list_templates():
+        assert t.medium, f"{t.slug} has no medium"
+        assert len(t.medium.split()) >= 4, f"{t.slug} medium is too thin: {t.medium!r}"
+
+
+def test_the_medium_matches_the_family_rather_than_a_blanket_2d_clause():
+    """The four photoreal templates are the ones rated best for motion — telling
+    them they are hand-drawn would be exactly wrong, which is why the anchor is
+    per-style and not one clause in code."""
+    by_slug = {t.slug: t for t in list_templates()}
+    for slug in ("cinematic-35mm", "neo-noir", "documentary-archival", "analogue-horror"):
+        medium = by_slug[slug].medium.lower()
+        assert "live-action" in medium or "video" in medium, slug
+        assert "hand-drawn" not in medium and "2d" not in medium, slug
+    assert "hand-drawn" in by_slug["anime-cel"].medium.lower()
+    assert "plasticine" in by_slug["clay-render"].medium.lower()
+    assert "paper" in by_slug["papercut-diorama"].medium.lower()
+
+
+def test_a_template_without_a_medium_is_rejected(tmp_path, monkeypatch):
+    bad = tmp_path / "broken.md"
+    bad.write_text("---\nlabel: Broken\nfamily: other\nmotion: good\n---\nA brief body long enough to pass.\n")
+    monkeypatch.setattr(style_templates, "templates_dir", lambda: tmp_path)
+    with pytest.raises(RuntimeError, match="no medium"):
+        load_template("broken")

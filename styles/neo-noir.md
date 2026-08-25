@@ -1,6 +1,7 @@
 ---
 label: Neo-noir
 family: photoreal
+medium: live-action film photography, anamorphic 35mm negative, real practical light on wet streets
 motion: good
 reference: wet streets, sodium and neon, hard shadows
 ---

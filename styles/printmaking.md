@@ -1,6 +1,7 @@
 ---
 label: Woodcut / riso / screenprint
 family: illustrative
+medium: hand-pulled print, carved woodblock and risograph ink pressed into rough paper
 motion: poor
 reference: woodcut, risograph, screenprint texture
 ---

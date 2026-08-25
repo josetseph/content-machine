@@ -609,20 +609,62 @@ def list_motion_cmd(project_dir: Path) -> None:
     click.echo(motion_render_estimate(plan))
 
 
+@main.command("show-shot")
+@click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.argument("scene_id", type=int)
+@_profile_option
+def show_shot_cmd(project_dir: Path, scene_id: int, profile: str | None) -> None:
+    """Print the exact prompt one beat will be rendered from, without rendering.
+
+    Read-only, so it binds the profile itself rather than opening a log session
+    the way the rendering commands do — the framing clause depends on it.
+    """
+    bind_project_profile(project_dir, profile)
+    from content_machine.characters import load_character_prompt_map
+    from content_machine.motion_planner import load_motion_plan, motion_source
+    from content_machine.project_style import load_project_style
+    from content_machine.prompt_builder import build_shot_prompt, shot_negative
+    from content_machine.video_client import _cfg
+
+    beat = load_motion_plan(project_dir).by_scene().get(scene_id)
+    if beat is None:
+        raise click.ClickException(f"No beat for scene {scene_id} in motion_plan.json.")
+    if motion_source() == "text":
+        click.echo(
+            build_shot_prompt(
+                beat,
+                style=load_project_style(project_dir),
+                characters=load_character_prompt_map(project_dir),
+            )
+        )
+        click.echo("\n--- NEGATIVE ---")
+        click.echo(shot_negative(beat, str(_cfg().get("negative_prompt", ""))))
+    else:
+        click.echo(beat.prompt)
+
+
 @main.command("generate-clips")
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
 @_profile_option
 @click.option(
     "--force",
     is_flag=True,
-    help="Re-render clips that already exist (an 11-hour phase is not cheap to repeat)",
+    help="Re-render clips that already exist (a multi-hour phase is not cheap to repeat)",
+)
+@click.option(
+    "--preview",
+    is_flag=True,
+    help=(
+        "Render a spread sample of beats (video.motion.preview_beats) so you can "
+        "check style and staging before committing to the full run"
+    ),
 )
 @_with_project_log("generate-clips")
-def generate_clips_cmd(project_dir: Path, force: bool) -> None:
-    """Render every planned beat as an LTX image-to-video clip."""
+def generate_clips_cmd(project_dir: Path, force: bool, preview: bool) -> None:
+    """Render planned beats as LTX clips (from stills, or from text alone)."""
     from content_machine.video_client import generate_clips
 
-    paths = generate_clips(project_dir, force=force)
+    paths = generate_clips(project_dir, force=force, preview=preview)
     for path in paths:
         if path.exists():
             log_artifact(path)

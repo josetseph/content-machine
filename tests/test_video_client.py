@@ -12,6 +12,7 @@ from content_machine.video_client import (
     _DECODE_SHARED,
     _PhaseArtifacts,
     _SAMPLE_BRANCH,
+    _SAMPLE_BRANCH_T2V,
     _SAMPLE_SHARED,
     _TEXT_BRANCH,
     _TEXT_SHARED,
@@ -23,6 +24,15 @@ from content_machine.video_client import (
 )
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / "comfy-ui"
+
+@pytest.fixture(autouse=True)
+def _image_source():
+    """These exercise the image-to-video path; never inherit the config default."""
+    with patch("content_machine.video_client.motion_source", return_value="image"), patch(
+        "content_machine.motion_planner.motion_source", return_value="image"
+    ):
+        yield
+
 
 PHASES = {
     "text": (_TEXT_BRANCH, _TEXT_SHARED),
@@ -267,3 +277,57 @@ def test_a_changed_prompt_re_encodes_only_that_clip(tmp_path: Path):
         n for n in client.batches[0].values() if n["class_type"] == "CLIPTextEncode"
     ]
     assert len(encodes) == 1, "only the edited prompt is re-encoded"
+
+
+# --- text-to-video source ---------------------------------------------------
+
+
+def test_the_t2v_graph_has_no_start_frame_chain():
+    """LTXVImgToVideoInplace is what makes a clip image-to-video; a text run must
+    not carry it, or a start frame it does not have would be conditioned on."""
+    wf = json.loads((WORKFLOWS / "ltx_sample_t2v.json").read_text())
+    kinds = {n["class_type"] for n in wf.values()}
+    assert "LTXVImgToVideoInplace" not in kinds
+    assert "LoadImage" not in kinds
+    assert "LTXVPreprocess" not in kinds
+    # the empty latent feeds the AV concat directly, and both passes survive
+    assert wf["377"]["inputs"]["video_latent"] == ["356", 0]
+    assert wf["340"]["inputs"]["video_latent"] == ["348", 0]
+    assert sum(1 for n in wf.values() if n["class_type"] == "SamplerCustomAdvanced") == 2
+    assert any(n["class_type"] == "LTXVLatentUpsampler" for n in wf.values())
+
+
+def test_both_graphs_agree_on_the_nodes_they_share():
+    """The two sources differ only by the start-frame chain — anything else
+    drifting apart would mean two pipelines to keep in step."""
+    i2v = json.loads((WORKFLOWS / "ltx_sample.json").read_text())
+    t2v = json.loads((WORKFLOWS / "ltx_sample_t2v.json").read_text())
+    dropped = {"395", "351", "350", "357", "349"}
+    assert set(i2v) - set(t2v) == dropped
+    for nid in set(t2v) - {"377", "340"}:
+        assert t2v[nid] == i2v[nid], f"node {nid} drifted between the two graphs"
+
+
+def test_the_t2v_branch_set_matches_the_graph():
+    wf = json.loads((WORKFLOWS / "ltx_sample_t2v.json").read_text())
+    assert set(wf) == _SAMPLE_BRANCH_T2V | _SAMPLE_SHARED
+
+
+def test_signature_distinguishes_the_two_sources(tmp_path: Path):
+    """Otherwise a switch of source would reuse the other source's latents."""
+    still = tmp_path / "scene_0003.png"
+    still.write_bytes(b"x" * 100)
+    beat = _beat()
+    image = clip_signature(beat, still, width=1280, height=704, source="image")
+    text = clip_signature(beat, None, width=1280, height=704,
+                          prompt="a whole shot document", source="text")
+    assert image != text
+
+
+def test_signature_follows_the_shot_document_not_the_beat(tmp_path: Path):
+    """Under text the rendered prompt is assembled, so an edit to it must
+    invalidate the latent even though the beat's own fields look unchanged."""
+    beat = _beat()
+    a = clip_signature(beat, None, width=1280, height=704, prompt="doc one", source="text")
+    b = clip_signature(beat, None, width=1280, height=704, prompt="doc two", source="text")
+    assert a != b

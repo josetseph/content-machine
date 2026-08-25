@@ -13,6 +13,7 @@ from content_machine.characters import (
 )
 from content_machine.models import (
     ImageJob,
+    MotionBeat,
     ImageManifest,
     ImageManifestEntry,
     Scene,
@@ -314,3 +315,114 @@ def update_image_manifest_entry(
             break
     out = project_dir / "image_manifests" / f"{motion_mode}.json"
     out.write_text(manifest.model_dump_json(indent=2))
+
+
+# --- text-to-video shot documents -------------------------------------------
+#
+# With no start frame the prompt owns the whole shot. Most of the document is
+# derivable rather than authored — medium and style from style.yaml, appearance
+# from the character sheets, the locks fixed, the timing computed from the clip's
+# own frame count — so the LLM only decides blocking, action and audio. A model
+# asked for four hundred words of prose returns four hundred unvalidatable
+# words; asked for six fields it returns something that can be rejected before
+# it costs half an hour of sampling.
+
+_FORMAT_LOCK = (
+    "Single continuous take, one camera position, no cuts and no shot changes."
+)
+_FIRST_FRAME_LOCK = (
+    "The first visible frame already contains every figure below in its position. "
+    "The spatial relationship is readable immediately in frame one."
+)
+_PHYSICS_LOCK = (
+    "Real weight and momentum: bodies settle, cloth and feathers lag behind the "
+    "movement that drives them, contact with the ground holds."
+)
+_EYES_SAFETY = (
+    "Eyes stay engaged in what the figure is doing, with a natural blink now and then."
+)
+
+
+def style_medium(style: dict[str, Any]) -> str:
+    """What the picture physically is — required by the text-to-video flow.
+
+    A video model renders 3D CGI unless told otherwise, and naming the genre
+    ("cel-shaded anime art") does not tell it. Measured: supplying this is what
+    recovered the drawn look.
+    """
+    medium = " ".join(str(style.get("medium") or "").split()).strip()
+    if not medium:
+        raise RuntimeError(
+            "style.yaml has no `medium`. Text-to-video needs to be told what the "
+            "picture physically is (e.g. '2D hand-drawn cel animation') or it "
+            "renders 3D CGI. Re-run: content-machine plan-style <project> --force"
+        )
+    return medium
+
+
+def build_shot_prompt(
+    beat: "MotionBeat",
+    *,
+    style: dict[str, Any],
+    characters: dict[str, str],
+    fps: int = 24,
+) -> str:
+    """Assemble one text-to-video shot document from a planned beat.
+
+    Built at render time rather than stored, so a change to the locks applies to
+    plans already on disk — the same property ``MotionBeat.prompt`` has.
+    """
+    medium = style_medium(style)
+    style_prompt = " ".join(str(style.get("style_prompt") or "").split()).strip()
+
+    blocks: list[str] = []
+    # Medium leads. Measured: with the style declared last it was ignored, and a
+    # short caption with the style in the middle was ignored too.
+    style_line = ". ".join(x.rstrip(". ") for x in (medium, style_prompt) if x)
+    blocks.append(f"STYLE\n{style_line}.")
+
+    if beat.blocking:
+        # Only the characters actually staged in this shot, at full descriptive
+        # weight — there is no reference image to carry appearance, which
+        # inverts the usual advice to keep prose off a referenced character.
+        who: list[str] = []
+        for fig in beat.blocking:
+            sheet = sanitize_visual_text(str(characters.get(fig.character, "")).strip())
+            label = fig.character or "the figure"
+            who.append(f"{fig.handle} — {label}: {sheet}" if sheet else f"{fig.handle} — {label}")
+        blocks.append("CHARACTERS\n" + "\n".join(who))
+
+        blocks.append(f"FIRST FRAME\n{_FIRST_FRAME_LOCK}")
+        blocks.append("BLOCKING\n" + "\n".join(f.line() for f in beat.blocking))
+
+    blocks.append(f"FORMAT\n{_FORMAT_LOCK}")
+
+    framing = framing_clause()
+    camera = ". ".join(x.rstrip(". ") for x in (beat.shot, beat.camera) if x)
+    camera = f"{camera}." if camera else ""
+    if camera or framing:
+        blocks.append("CAMERA\n" + " ".join(x for x in (camera, framing) if x))
+
+    action = " ".join(x for x in (beat.subject_motion, beat.hold) if x).strip()
+    blocks.append(f"ACTION 0:00–{beat.seconds:.2f}\n{action} {_PHYSICS_LOCK} {_EYES_SAFETY}")
+
+    if beat.lighting:
+        blocks.append(f"LIGHTING\n{beat.lighting}")
+
+    audio = ", ".join(x for x in (beat.ambience, beat.effects) if x)
+    blocks.append(f"AUDIO\n{audio}, no music." if audio else "AUDIO\nNo music.")
+
+    del fps  # timing is expressed in seconds; frame count lives in the workflow
+    return "\n\n".join(blocks)
+
+
+def shot_negative(beat: "MotionBeat", base: str) -> str:
+    """Per-shot negative: the base plus a duplicate guard for each figure staged.
+
+    Measured as no lever on style — a swapped negative changed nothing — so this
+    exists to stop a second copy of a character appearing, not to steer the look.
+    """
+    names = [f.character for f in beat.blocking if f.character]
+    guards = [f"second {n.lower().removeprefix('the ').strip()}" for n in names]
+    parts = [base.strip(), *guards, "duplicate character", "split screen"]
+    return ", ".join(p for p in parts if p)

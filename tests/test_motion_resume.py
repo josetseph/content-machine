@@ -22,6 +22,15 @@ from content_machine.video_client import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _image_source():
+    """These exercise the image-to-video path; never inherit the config default."""
+    with patch("content_machine.video_client.motion_source", return_value="image"), patch(
+        "content_machine.motion_planner.motion_source", return_value="image"
+    ):
+        yield
+
+
 def _plan(n: int = 3) -> MotionPlan:
     return MotionPlan(
         beats=[
@@ -279,3 +288,58 @@ def test_latents_are_kept_in_the_project_not_only_in_comfy_scratch(tmp_path: Pat
     for name in ("vlat_0000.latent", "alat_0000.latent", "cond_0000.conditioning"):
         assert (store / name).is_file(), f"{name} was not harvested"
         assert (store / f"{name}.meta").is_file(), f"{name} was not stamped"
+
+
+# --- preview gate -----------------------------------------------------------
+
+
+def test_preview_spreads_across_the_video_rather_than_taking_the_first_n():
+    """Consecutive beats share a location and cast, so the first three would
+    answer the same question three times."""
+    from content_machine.video_client import preview_beats
+
+    plan = _plan(15)
+    assert [b.scene_id for b in preview_beats(plan, 3)] == [0, 7, 14]
+    assert [b.scene_id for b in preview_beats(plan, 1)] == [0]
+
+
+def test_preview_never_asks_for_more_beats_than_exist():
+    from content_machine.video_client import preview_beats
+
+    plan = _plan(2)
+    assert len(preview_beats(plan, 5)) == 2
+    assert len(preview_beats(plan, 0)) == 1
+
+
+def test_preview_renders_only_the_sample(tmp_path: Path):
+    """The whole point: a preview of every beat costs 85% of the run."""
+    from content_machine.video_client import generate_clips
+
+    plan = _plan(5)
+    project = _project(tmp_path, plan)
+    root = tmp_path / "comfyout"
+    calls: list[str] = []
+    fake = _FakeComfy(root, calls)
+    with patch("content_machine.video_client.ComfyClient", return_value=fake), patch(
+        "content_machine.video_client._cfg",
+        return_value={"preview_beats": 2, "negative_prompt": "x", "resume": True},
+    ):
+        generate_clips(project, plan=plan, preview=True)
+
+    decodes = [
+        n for n in fake.batches["motion-decode"].values()
+        if n["class_type"] == "SaveVideo"
+    ]
+    assert len(decodes) == 2, "preview should render the sample, not the whole plan"
+
+
+def test_a_plan_made_for_stills_is_refused_by_the_text_source(tmp_path: Path):
+    """Beats planned against a start frame carry no blocking; rendering them as
+    text would produce a prompt that places nobody."""
+    from content_machine.video_client import generate_clips
+
+    plan = _plan(2)  # no blocking — planned under source=image
+    project = _project(tmp_path, plan)
+    with patch("content_machine.video_client.motion_source", return_value="text"):
+        with pytest.raises(RuntimeError, match="plan-motion"):
+            generate_clips(project, plan=plan)

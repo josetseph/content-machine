@@ -28,13 +28,20 @@ def read_style_brief(project_dir: Path, template: str | None = None) -> str:
     interchangeable with hand-writing ``style_brief.txt`` — both land in the same
     LLM expansion below.
     """
+    return _resolve_brief(project_dir, template)[0]
+
+
+def _resolve_brief(
+    project_dir: Path, template: str | None = None
+) -> tuple[str, str]:
+    """(brief, medium). ``medium`` is empty when no template was used."""
     slug = (template or "").strip()
     if not slug:
         slug = str((load_config().get("style") or {}).get("template") or "").strip()
     if slug:
         tpl = load_template(slug)
         print(f"Style template: {tpl.slug} ({tpl.label}, motion:{tpl.motion})", flush=True)
-        return tpl.brief
+        return tpl.brief, tpl.medium
 
     path = style_brief_path(project_dir)
     if not path.exists():
@@ -47,7 +54,8 @@ def read_style_brief(project_dir: Path, template: str | None = None) -> str:
     text = path.read_text().strip()
     if not text:
         raise RuntimeError(f"{path} is empty. Add your desired visual style direction.")
-    return text
+    # A hand-written brief carries no medium; the LLM infers one below.
+    return text, ""
 
 
 def plan_style_from_brief(
@@ -64,7 +72,10 @@ def plan_style_from_brief(
         return load_project_style(project_dir)
 
     try:
-        brief_text = (brief or read_style_brief(project_dir, template=template)).strip()
+        brief_text, medium = _resolve_brief(project_dir, template)
+        if brief:
+            brief_text, medium = brief, ""
+        brief_text = brief_text.strip()
         print("Planning project style from brief (LLM)...", flush=True)
         LLMClient().require_configured_model()
 
@@ -85,6 +96,14 @@ def plan_style_from_brief(
             '    "example": "one DETAILED original sample character for THIS style only"\n'
             "  }\n"
             "}\n"
+            "medium rules:\n"
+            "- Name the physical thing the picture IS — the material and how it was made "
+            "— not its genre or mood. A video model renders 3D CGI unless told otherwise, "
+            "and a genre name does not tell it.\n"
+            "- One short phrase. Examples of the right shape: '2D hand-drawn cel animation, "
+            "painted by hand and photographed on film'; 'live-action 35mm motion picture "
+            "negative with real photochemical grain'; 'stop-motion plasticine puppets shot "
+            "frame by frame'.\n"
             "style_prompt rules:\n"
             "- Compact: one main art direction, one color-grade phrase, one texture target.\n"
             "- Do NOT dump lighting setups, camera plans, or long essays — those belong in "
@@ -112,6 +131,9 @@ def plan_style_from_brief(
         user = json.dumps({"style_brief": brief_text}, indent=2)
         data = LLMClient().complete_json(system, user)
         style = _assemble_style(data, brief_text)
+        # A template's medium is authoritative — it was written for that look.
+        if medium:
+            style["medium"] = medium
         _validate_style(style)
         save_project_style(project_dir, style)
         print(f"Wrote style → {out}", flush=True)
@@ -130,6 +152,9 @@ def _assemble_style(raw: dict, brief: str) -> dict[str, Any]:
     style: dict[str, Any] = {
         "name": name,
         "style_prompt": sanitize_visual_text(" ".join(str(raw.get("style_prompt", "")).split()).strip()),
+        # What the picture physically is. Read by the text-to-video flow, which
+        # otherwise renders 3D CGI whatever the style says.
+        "medium": sanitize_visual_text(" ".join(str(raw.get("medium", "")).split()).strip()),
         "director_defaults": sanitize_visual_text(str(raw.get("director_defaults", "")).strip()),
         "character_planning": {
             "guide": str(cp.get("guide", "")).strip(),

@@ -1,6 +1,7 @@
 ---
 label: Blueprint schematic
 family: graphic
+medium: a technical draughtsman's blueprint, white line drawn on cyanotype paper
 motion: poor
 reference: technical drawing on dark ground
 ---

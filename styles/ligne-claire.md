@@ -1,6 +1,7 @@
 ---
 label: Ligne claire
 family: illustrative
+medium: hand-drawn clear-line comic art, uniform pen linework and flat printed colour on paper
 motion: poor
 reference: clean uniform linework, flat colour
 ---

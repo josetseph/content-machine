@@ -1,6 +1,7 @@
 ---
 label: Painterly digital
 family: stylised
+medium: a digitally painted illustration, visible brush strokes worked over a canvas
 motion: poor
 reference: visible brushwork, gouache or oil
 ---

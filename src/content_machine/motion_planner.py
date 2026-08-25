@@ -32,8 +32,16 @@ from typing import Any
 from content_machine.config import load_config
 from content_machine.cue_timing import motion_frame_count
 from content_machine.llm_client import LLMClient
-from content_machine.llm_instructions import MOTION_PLANNING_RULES
-from content_machine.models import MotionBeat, MotionPlan, Scene, SceneManifest
+from content_machine.llm_instructions import MOTION_BLOCKING_RULES, MOTION_PLANNING_RULES
+from content_machine.models import (
+    DEPTH_PLANES,
+    SCREEN_POSITIONS,
+    FigureBlocking,
+    MotionBeat,
+    MotionPlan,
+    Scene,
+    SceneManifest,
+)
 from content_machine.progress import current_reporter
 from content_machine.project_style import load_project_style
 
@@ -76,6 +84,16 @@ def load_motion_plan(project_dir: Path) -> MotionPlan:
 
 def motion_cfg() -> dict[str, Any]:
     return (load_config().get("video") or {}).get("motion") or {}
+
+
+def motion_source() -> str:
+    """``image`` (a still is the first frame) or ``text`` (the prompt is everything)."""
+    source = str(motion_cfg().get("source", "image")).strip().lower()
+    if source not in ("image", "text"):
+        raise RuntimeError(
+            f"video.motion.source must be 'image' or 'text', got {source!r}."
+        )
+    return source
 
 
 def clip_frames_for(seconds: float) -> tuple[int, float]:
@@ -128,7 +146,12 @@ def plan_motion(
     try:
         client = LLMClient()
         client.require_configured_model()
-        system = f"{MOTION_PLANNING_RULES} {_JSON_ONLY}"
+        source = motion_source()
+        system = MOTION_PLANNING_RULES
+        if source == "text":
+            system = f"{system}\n{MOTION_BLOCKING_RULES}"
+        system = f"{system} {_JSON_ONLY}"
+        reporter.log(f"  motion source: {source}")
 
         for i in range(len(beats), len(scenes)):
             scene = scenes[i]
@@ -140,6 +163,7 @@ def plan_motion(
             beat = _plan_one_beat(
                 client,
                 system,
+                source=source,
                 scene=scene,
                 index=i,
                 total=len(scenes),
@@ -168,6 +192,7 @@ def _plan_one_beat(
     client: LLMClient,
     system: str,
     *,
+    source: str,
     scene: Scene,
     index: int,
     total: int,
@@ -197,6 +222,12 @@ def _plan_one_beat(
         },
         "style_prompt": style_prompt,
     }
+    if source == "text":
+        payload["stage_these_characters"] = list(scene.characters)
+        payload["note_no_start_image"] = (
+            "There is no start image. Every character listed above must appear in "
+            "`blocking`, and the first frame must already contain all of them."
+        )
 
     last_error: Exception | None = None
     base_temp = client.temperature
@@ -216,7 +247,7 @@ def _plan_one_beat(
                 frames=frames,
                 project_dir=project_dir,
             )
-            validate_beat(beat)
+            validate_beat(beat, source=source)
             break
         except (RuntimeError, ValueError, TypeError) as exc:
             last_error = exc
@@ -257,10 +288,43 @@ def _assemble_beat(
         effects=_clean(detail.get("effects")),
         motion_reason=_clean(detail.get("motion_reason")),
         seed=_stable_seed(project_dir, scene.id),
+        blocking=_parse_blocking(detail.get("blocking")),
+        shot=_clean(detail.get("shot")),
+        lighting=_clean(detail.get("lighting")),
     )
 
 
-def validate_beat(beat: MotionBeat) -> None:
+def _parse_blocking(raw: Any) -> list[FigureBlocking]:
+    if not isinstance(raw, list):
+        return []
+    figures: list[FigureBlocking] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        handle = _clean(item.get("handle")).upper()[:1]
+        position = _clean(item.get("position")).lower()
+        if not handle or not position:
+            continue
+        figures.append(
+            FigureBlocking(
+                handle=handle,
+                character=_clean(item.get("character")),
+                position=position,
+                depth=_clean(item.get("depth")).lower() or "midground",
+                facing=_clean(item.get("facing")),
+                gaze=_clean(item.get("gaze")),
+                anchor=_clean(item.get("anchor")),
+            )
+        )
+    return figures
+
+
+# A proximity word cannot place a figure. Higgsfield's rule, and the reason
+# their staging survives where a plain caption's does not.
+_WEAK_SPATIAL = ("near ", "nearby", "beside", "around ", "somewhere", "in the area", "close to")
+
+
+def validate_beat(beat: MotionBeat, *, source: str = "image") -> None:
     """Reject the failure modes that cost a 40-minute render to discover."""
     if len(beat.subject_motion.split()) < 6:
         raise RuntimeError(
@@ -306,6 +370,75 @@ def validate_beat(beat: MotionBeat) -> None:
             f"Negation {hits} in the picture description — there is no negative prompt "
             "here, so naming what to avoid makes it likelier. Say what happens instead."
         )
+
+    if source == "text":
+        _validate_blocking(beat)
+
+
+def _validate_blocking(beat: MotionBeat) -> None:
+    """Checks that only apply when the prompt owns the whole shot.
+
+    Blocking is only worth having if it can be checked — that is the entire
+    argument for a closed vocabulary over free prose.
+    """
+    if not beat.blocking:
+        raise RuntimeError(
+            "blocking is required with no start image: nothing places the figures "
+            "in frame unless you do."
+        )
+    handles = [f.handle for f in beat.blocking]
+    if len(set(handles)) != len(handles):
+        raise RuntimeError(f"Duplicate blocking handles {handles}; use A, B, C once each.")
+    expected = [chr(ord("A") + i) for i in range(len(handles))]
+    if handles != expected:
+        raise RuntimeError(f"Blocking handles must be {expected} in order, got {handles}.")
+
+    for fig in beat.blocking:
+        if fig.position not in SCREEN_POSITIONS:
+            raise RuntimeError(
+                f"{fig.handle}: position {fig.position!r} is not one of "
+                f"{', '.join(SCREEN_POSITIONS)}."
+            )
+        if fig.depth not in DEPTH_PLANES:
+            raise RuntimeError(
+                f"{fig.handle}: depth {fig.depth!r} is not one of {', '.join(DEPTH_PLANES)}."
+            )
+        if not fig.facing:
+            raise RuntimeError(
+                f"{fig.handle}: facing is required — body direction and gaze are "
+                "separate axes and a video model guesses both without it."
+            )
+        weak = [w.strip() for w in _WEAK_SPATIAL if w in f" {fig.anchor.lower()} "]
+        if weak:
+            raise RuntimeError(
+                f"{fig.handle}: anchor uses {weak}, which cannot place a figure. "
+                "Pin it to something physical ('one hand on the rope', "
+                "'both feet on the soil')."
+            )
+
+    # Every letter used in the action must be defined, or it names nothing.
+    import re
+
+    used = set(re.findall(r"\b([A-C])\b", f"{beat.subject_motion} {beat.hold}"))
+    # The ACTION specifically must bind to a handle — that is where a video model
+    # decides who moves, and where the wrong character gets the wrong action.
+    acting = set(re.findall(r"\b([A-C])\b", beat.subject_motion))
+    unknown = sorted(used - beat.handles())
+    if unknown:
+        raise RuntimeError(
+            f"The action refers to {unknown}, which {'is' if len(unknown) == 1 else 'are'} "
+            "not in blocking. Every handle must be bound to a figure."
+        )
+    if not acting:
+        raise RuntimeError(
+            "subject_motion names no handle. Refer to figures by their letter "
+            "('A turns toward B') — a letter is bound to a position the model can see, "
+            "a name is not."
+        )
+    if not beat.shot:
+        raise RuntimeError("shot is required with no start image (size and camera height).")
+    if not beat.lighting:
+        raise RuntimeError("lighting is required with no start image (direction and quality).")
 
 
 def _clean(value: Any) -> str:

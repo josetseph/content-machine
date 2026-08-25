@@ -160,6 +160,79 @@ resume is per *artifact*, not per run:
 decode-phase crash would have re-sampled every clip — seven hours thrown away to redo a
 ninety-minute phase. Protect the expensive phase directly, not by proxy.
 
+## Text-to-video: the prompt as the whole shot
+
+`video.motion.source` selects where a clip starts from:
+
+| | `image` | `text` |
+| --- | --- | --- |
+| first frame | that beat's still | nothing — the prompt describes it |
+| scene stills | required (10.5 min each) | skipped entirely |
+| who is where | the still decided | `blocking` on the beat |
+| style | carried by the still's pixels | `style.yaml`'s `medium`, or it renders 3D CGI |
+| cost, 44 s video | 11.7 h | **8.3 h** |
+
+Measured head to head at 49 frames: image-first **24.5 min/clip** (n=5), text-only **22.5** (n=4).
+The "21% slower" figure from the earlier evaluation does not reproduce at our clip lengths —
+plausibly because image-first pays for two VAE encodes of the start frame that text-only skips. Read
+it as *no penalty*, not as a reliable win; the saving is the stills stage, near enough whole.
+
+The graph is the same sampler with the start-frame chain removed: drop `LoadImage`,
+`ResizeImageMaskNode`, `LTXVPreprocess` and both `LTXVImgToVideoInplace` nodes, then wire the empty
+latent and the upsampler output straight into the AV concat. `test_video_client.py` asserts the two
+graphs agree node-for-node on everything else, so they cannot drift into two pipelines.
+
+### Style must name the medium, not the genre
+
+**The single most expensive finding here.** All four clips of the first text-only test rendered as
+3D CGI, ignoring a `style.yaml` that asked for "vibrant cel-shaded anime art" — including a 65-word
+caption with the style sitting prominently in it. Three arms at a fixed seed found the cause:
+
+| arm | change | result |
+| --- | --- | --- |
+| 1 | negative prompt swapped, prompt byte-identical | **still 3D** |
+| 2 | style declared first, medium-anchored | **2D cel recovered** |
+| 3 | as arm 2 but a 94-word caption | 2D, staging degraded |
+
+The negative was not the cause. What fixed it was saying what the picture physically **is** — "2D
+hand-drawn cel animation, painted by hand and photographed on film" — because a genre name never
+tells a video model the image is drawn. Every template in `styles/` therefore carries a `medium:`
+field, and it has to be per-style: the four `photoreal` templates are the ones rated `motion: good`,
+and a blanket "2D hand-drawn" clause would wreck exactly those.
+
+Arm 3 also settles the prompt-length question: the short caption held the style but lost the
+staging, so the long blocked document earns its length.
+
+### Blocking is what stops the character swaps
+
+With no still, the prompt places the figures. Each beat carries a `blocking` list — handle,
+character, screen position, depth plane, body facing, gaze, physical anchor — and the action refers
+to figures by **handle**, never by name alone. A letter is bound to a position the model can see; a
+name is bound to nothing.
+
+Positions and depths come from a closed vocabulary and are validated, because blocking is only worth
+having if it can be checked. Proximity words (`near`, `beside`, `around`) are rejected outright:
+they cannot place a figure. Adapted from Higgsfield's staging method — their map-image layer needs
+multi-reference and does not transfer, but the text discipline underneath it does.
+
+The negative prompt is a **duplicate guard, not a style lever**: arm 1 measured it as having no
+visible effect on the look, so it names a second copy of each staged character and leaves the style
+to the medium.
+
+### What text-to-video costs you
+
+No cheap review gate. With stills you could look at fifteen pictures and re-roll a bad one for ten
+minutes before committing seven hours. Here the first thing you see costs half an hour, so
+`generate-clips --preview` renders a **spread sample** of beats (`video.motion.preview_beats`,
+default 3) — spread rather than the first N, because consecutive beats share a location and cast and
+would answer the same question three times. Previewing *every* beat costs 85% of the run and is not
+a gate.
+
+Coarse identity holds across independent clips — same silhouette, palette and proportions. The
+**fine identity anchor does not**: the stork's heart-shaped throat patch appeared in one clip, on the
+flank rather than the throat, and was absent from another. Good enough for one stork; an open
+question for two similar characters. The fix is image references, which this hardware cannot run.
+
 ## Audio
 
 LTX samples foley jointly with the picture, so it lands sub-frame accurate — better placement than
@@ -223,7 +296,7 @@ and clean linework give diffusion nothing to hide warping behind. All four `phot
 | | Why |
 | --- | --- |
 | multi-shot clips | need 385–961 frames; 193 already fails. Not viable locally at any speed. |
-| text-to-video | 21% slower measured, and discards character sheets, `style.yaml` and every approved composition |
+| ~~text-to-video~~ | **Built.** The 21% did not reproduce, and the comparison ignored the stills stage it deletes — see above. Character sheets are text and carry over; what is genuinely lost is the pixel-exact identity and the cheap review gate. |
 | SFX library | LTX's own audio is sub-frame synced and free |
 | mid-graph unloading | tested: 49.5 min either way. Batching pays; unloading does not. |
 | watermark override | at 121 frames the cap never binds. A fast failure beats a silent 3× slowdown inside an 11-hour phase. |

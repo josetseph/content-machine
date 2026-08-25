@@ -1,6 +1,7 @@
 ---
 label: Clay render
 family: stylised
+medium: stop-motion animation with hand-sculpted plasticine puppets, photographed frame by frame
 motion: fair
 reference: soft-body toy aesthetic
 ---

@@ -57,6 +57,10 @@ _SAMPLE_BRANCH = {
     "339", "388", "344", "367", "348", "349", "340", "338", "391", "368",
     "369", "205", "206",
 }
+# Text-to-video drops the start-frame chain (load / resize / preprocess) and both
+# LTXVImgToVideoInplace nodes; the empty latent feeds the AV concat directly.
+_T2V_ONLY_DROPPED = {"395", "351", "350", "357", "349"}
+_SAMPLE_BRANCH_T2V = _SAMPLE_BRANCH - _T2V_ONLY_DROPPED
 _DECODE_BRANCH = {"216", "217", "374", "358", "370", "75"}
 
 _TEXT_SHARED = {"149"}
@@ -139,8 +143,16 @@ def _cfg() -> dict[str, Any]:
     return (load_config().get("video") or {}).get("motion") or {}
 
 
+def motion_source() -> str:
+    from content_machine.motion_planner import motion_source as _source
+
+    return _source()
+
+
 def _workflow(name: str) -> dict[str, Any]:
     cfg = _cfg()
+    if name == "sample" and motion_source() == "text":
+        name = "sample_t2v"
     raw = cfg.get(f"{name}_workflow") or f"comfy-ui/ltx_{name}.json"
     path = resolve_path(str(raw))
     if not Path(path).exists():
@@ -251,18 +263,40 @@ class _PhaseArtifacts:
         return len(self._seen), len(self.progress_stems), latest
 
 
-def clip_signature(beat: MotionBeat, still: Path, *, width: int, height: int) -> str:
-    """Everything that would change the clip. A mismatch forces a re-render."""
+def clip_signature(
+    beat: MotionBeat,
+    still: Path | None,
+    *,
+    width: int,
+    height: int,
+    prompt: str | None = None,
+    source: str = "image",
+) -> str:
+    """Everything that would change the clip. A mismatch forces a re-render.
+
+    ``prompt`` is passed in rather than read off the beat because the two sources
+    build different text from the same beat — signing the wrong one would let a
+    changed shot document reuse a stale latent.
+    """
     cfg = _cfg()
     payload = {
-        "prompt": beat.prompt,
+        "source": source,
+        "prompt": prompt if prompt is not None else beat.prompt,
         "frames": beat.frames,
         "seed": beat.seed,
         "size": f"{width}x{height}",
-        "strength": float(cfg.get("strength", 0.7)),
         "negative": str(cfg.get("negative_prompt", "")),
-        "still": f"{still.name}:{still.stat().st_size}" if still.exists() else "missing",
     }
+    if source == "text":
+        # No start frame, and strength only applies to one.
+        payload["still"] = "none"
+    else:
+        payload["strength"] = float(cfg.get("strength", 0.7))
+        payload["still"] = (
+            f"{still.name}:{still.stat().st_size}"
+            if still is not None and still.exists()
+            else "missing"
+        )
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True).encode()
     ).hexdigest()[:32]
@@ -276,10 +310,27 @@ def _clip_is_current(project_dir: Path, beat: MotionBeat, signature: str) -> boo
     return meta.read_text().strip() == signature
 
 
+def preview_beats(plan: MotionPlan, count: int) -> list[MotionBeat]:
+    """A spread sample of beats, for looking before committing to a night.
+
+    Spread rather than the first N: consecutive beats share a location and cast,
+    so they would answer the same question three times. The point is to see the
+    style, a crowd and a different set of characters.
+    """
+    beats = plan.beats
+    n = max(1, min(int(count), len(beats)))
+    if n == len(beats):
+        return list(beats)
+    step = (len(beats) - 1) / (n - 1) if n > 1 else 0
+    picked = sorted({int(round(i * step)) for i in range(n)})
+    return [beats[i] for i in picked]
+
+
 def generate_clips(
     project_dir: Path,
     plan: MotionPlan | None = None,
     force: bool = False,
+    preview: bool = False,
 ) -> list[Path]:
     """Render every beat in ``plan`` to ``{project}/motion/clip_NNNN.mp4``."""
     from content_machine.motion_planner import load_motion_plan
@@ -294,23 +345,51 @@ def generate_clips(
 
     profile = active_profile()
     reporter = current_reporter()
+    if preview:
+        sample = preview_beats(plan, int(_cfg().get("preview_beats", 3)))
+        reporter.log(
+            f"  Preview: {len(sample)} of {len(plan.beats)} beats "
+            f"(scenes {', '.join(str(b.scene_id) for b in sample)}) — "
+            "look at these before committing to the full run."
+        )
+        plan = plan.model_copy(update={"beats": sample})
     images = images_dir_for(project_dir)
     motion_dir(project_dir).mkdir(parents=True, exist_ok=True)
 
-    stills: dict[int, Path] = {}
-    for beat in plan.beats:
-        still = resolve_image_png(images, scene_image_basename(beat.scene_id))
-        if not still.exists():
-            raise FileNotFoundError(
-                f"Missing start frame {still} for scene {beat.scene_id}. "
-                "Run generate-images before generate-clips — every clip starts "
-                "from its scene still."
+    source = motion_source()
+    if source == "text":
+        # A plan made under source=image carries no blocking, and rendering it as
+        # text would quietly produce a prompt with no staging in it at all.
+        unblocked = [b.scene_id for b in plan.beats if not b.blocking]
+        if unblocked:
+            raise RuntimeError(
+                f"{len(unblocked)} beat(s) have no blocking (scenes "
+                f"{', '.join(str(i) for i in unblocked[:5])}"
+                f"{'…' if len(unblocked) > 5 else ''}). With no start image the "
+                "prompt has to place the figures itself. Re-plan with the current "
+                f"source: content-machine plan-motion {project_dir} --force"
             )
-        stills[beat.scene_id] = still
+
+    stills: dict[int, Path] = {}
+    if source != "text":
+        for beat in plan.beats:
+            still = resolve_image_png(images, scene_image_basename(beat.scene_id))
+            if not still.exists():
+                raise FileNotFoundError(
+                    f"Missing start frame {still} for scene {beat.scene_id}. "
+                    "Run generate-images before generate-clips — every clip starts "
+                    "from its scene still."
+                )
+            stills[beat.scene_id] = still
 
     signatures = {
         b.scene_id: clip_signature(
-            b, stills[b.scene_id], width=profile.motion_width, height=profile.motion_height
+            b,
+            stills.get(b.scene_id),
+            width=profile.motion_width,
+            height=profile.motion_height,
+            prompt=_positive(b, project_dir),
+            source=source,
         )
         for b in plan.beats
     }
@@ -339,7 +418,8 @@ def generate_clips(
     reporter.log(
         f"  {len(pending)} clips, {seconds:.0f}s of video @ "
         f"{profile.motion_width}x{profile.motion_height} "
-        f"(profile {profile.name}); roughly {len(pending) * 39.3 / 60:.1f} h"
+        f"(profile {profile.name}, source {source}); "
+        f"roughly {len(pending) * 39.3 / 60:.1f} h"
     )
 
     lats = _resolve_latents(
@@ -358,6 +438,23 @@ def generate_clips(
     return [clip_path(project_dir, b.scene_id) for b in plan.beats]
 
 
+def _positive(beat: MotionBeat, project_dir: Path) -> str:
+    """The prompt for one clip: a motion note for image-to-video, a whole shot
+    document for text-to-video, where nothing exists until it is described."""
+    if motion_source() != "text":
+        return beat.prompt
+
+    from content_machine.characters import load_character_prompt_map
+    from content_machine.prompt_builder import build_shot_prompt
+    from content_machine.project_style import load_project_style
+
+    return build_shot_prompt(
+        beat,
+        style=load_project_style(project_dir),
+        characters=load_character_prompt_map(project_dir),
+    )
+
+
 def _resolve_conditionings(
     client: ComfyClient,
     beats: list[MotionBeat],
@@ -371,17 +468,34 @@ def _resolve_conditionings(
     Gemma is 14.6 GB, and that is model time not spent N times.
     """
     store = motion_scratch_dir(project_dir)
-    negative = str(_cfg().get("negative_prompt", "")).strip()
+    base_negative = str(_cfg().get("negative_prompt", "")).strip()
+    source = motion_source()
 
-    wanted: list[tuple[int, str, str]] = [
-        (b.scene_id, f"cond_{b.scene_id:04d}", b.prompt) for b in beats
-    ]
-    # -1 is the shared negative.
-    wanted.append((-1, "cond_negative", negative))
+    wanted: list[tuple[int, str, str]] = []
+    for beat in beats:
+        wanted.append((beat.scene_id, f"cond_{beat.scene_id:04d}", _positive(beat, project_dir)))
+        if source == "text":
+            # Per-shot negative: a duplicate guard naming the figures staged here.
+            # Measured as no lever on style, so it guards the cast, not the look.
+            from content_machine.prompt_builder import shot_negative
+
+            wanted.append(
+                (
+                    -1000 - beat.scene_id,
+                    f"neg_{beat.scene_id:04d}",
+                    shot_negative(beat, base_negative),
+                )
+            )
+    if source != "text":
+        # One negative for the whole batch: it never varies per clip, and encoding
+        # it once is 14.6 GB of model time not spent N times.
+        wanted.append((-1, "cond_negative", base_negative))
 
     resolved: dict[int, Path] = {}
     todo: list[tuple[int, str, str, str, Path]] = []
     for key, stem, text in wanted:
+        if not text.strip():
+            raise RuntimeError(f"Empty prompt for {stem!r} — refusing to encode it.")
         signature = _text_signature(text)
         dest = store / f"{stem}.conditioning"
         if _stored_is_current(dest, signature):
@@ -462,6 +576,8 @@ def _resolve_latents(
     conds = _resolve_conditionings(client, todo, slug, scratch, project_dir)
 
     cfg = _cfg()
+    source = motion_source()
+    branch_ids = _SAMPLE_BRANCH_T2V if source == "text" else _SAMPLE_BRANCH
     wf = _workflow("sample")
     batch = _shared(wf, _SAMPLE_SHARED, "sample")
     fps = int((load_config().get("video") or {}).get("fps", 24))
@@ -474,18 +590,24 @@ def _resolve_latents(
     # stays on the 32-pixel latent grid.
     half_w, half_h = profile.motion_width // 2, profile.motion_height // 2
 
-    input_root = _stage_start_frames(client, slug, todo, stills)
+    # Nothing to stage when the prompt is the only input.
+    input_root = (
+        _stage_start_frames(client, slug, todo, stills) if source != "text" else ""
+    )
 
     for i, beat in enumerate(todo):
-        b = _branch(wf, _SAMPLE_BRANCH, i)
+        b = _branch(wf, branch_ids, i)
         b[f"209_{i}"]["inputs"]["path"] = str(conds[beat.scene_id])
-        b[f"210_{i}"]["inputs"]["path"] = str(conds[-1])
+        b[f"210_{i}"]["inputs"]["path"] = str(
+            conds[-1000 - beat.scene_id] if source == "text" else conds[-1]
+        )
         b[f"365_{i}"]["inputs"]["frame_rate"] = float(fps)
-        b[f"395_{i}"]["inputs"]["image"] = f"{input_root}/{_still_name(beat)}"
-        b[f"351_{i}"]["inputs"]["resize_type.longer_size"] = longer_side
-        b[f"350_{i}"]["inputs"]["img_compression"] = compression
+        if source != "text":
+            b[f"395_{i}"]["inputs"]["image"] = f"{input_root}/{_still_name(beat)}"
+            b[f"351_{i}"]["inputs"]["resize_type.longer_size"] = longer_side
+            b[f"350_{i}"]["inputs"]["img_compression"] = compression
+            b[f"357_{i}"]["inputs"]["strength"] = strength
         b[f"356_{i}"]["inputs"].update(width=half_w, height=half_h, length=beat.frames)
-        b[f"357_{i}"]["inputs"]["strength"] = strength
         b[f"366_{i}"]["inputs"].update(frames_number=beat.frames, frame_rate=fps)
         b[f"339_{i}"]["inputs"]["noise_seed"] = clamp_comfy_seed(beat.seed)
         # Pass 2 refines pass 1 — a second independent seed would fight it.

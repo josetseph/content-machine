@@ -1,6 +1,7 @@
 ---
 label: Collage editorial
 family: graphic
+medium: physical paper collage, cut and torn magazine stock assembled by hand
 motion: poor
 reference: cut paper, torn edges, mixed media
 ---

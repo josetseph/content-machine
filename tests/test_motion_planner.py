@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from content_machine.cue_timing import motion_frame_count
-from content_machine.models import MotionBeat, MotionPlan, Scene
+from content_machine.models import FigureBlocking, MotionBeat, MotionPlan, Scene
 from content_machine.motion_planner import (
     _load_partial,
     _save_partial,
@@ -148,3 +148,108 @@ def test_partial_resume_drops_a_checkpoint_from_an_older_scene_plan(tmp_path: Pa
 def test_partial_resume_survives_a_corrupt_checkpoint(tmp_path: Path):
     (tmp_path / "motion_plan.partial.json").write_text("{ not json")
     assert _load_partial(tmp_path, [_scene(0, 0.0)]) == []
+
+
+# --- text-to-video blocking ------------------------------------------------
+
+
+def _text_beat(**overrides) -> MotionBeat:
+    base = dict(
+        shot="wide two-shot, eye level",
+        lighting="low sun from the upper right, long shadows",
+        subject_motion="A turns his head toward B and blinks once slowly.",
+        hold="A and B stay in their positions throughout.",
+        blocking=[
+            FigureBlocking(
+                handle="A", character="The Stork", position="screen-left",
+                facing="screen-right", gaze="on B", anchor="both feet on the soil",
+            ),
+            FigureBlocking(
+                handle="B", character="The Cranes", position="screen-right",
+                facing="toward A", gaze="raised toward A",
+            ),
+        ],
+    )
+    base.update(overrides)
+    return _beat(**base)
+
+
+def test_a_blocked_beat_passes():
+    validate_beat(_text_beat(), source="text")
+
+
+def test_image_beats_are_not_asked_for_blocking():
+    """The still already answers where everyone is."""
+    validate_beat(_beat(), source="image")
+
+
+def test_text_beats_must_be_blocked():
+    with pytest.raises(RuntimeError, match="blocking is required"):
+        validate_beat(_beat(), source="text")
+
+
+@pytest.mark.parametrize(
+    "figure,match",
+    [
+        ({"position": "over on the left"}, "not one of"),
+        ({"depth": "way back"}, "not one of"),
+        ({"facing": ""}, "facing is required"),
+        ({"anchor": "standing near the fence"}, "cannot place"),
+    ],
+)
+def test_blocking_uses_a_closed_vocabulary(figure, match):
+    """Blocking is only worth having if it can be checked, and 'somewhere on the
+    left' is exactly the weak phrasing the technique exists to remove."""
+    base = dict(handle="A", character="X", position="screen-left", facing="screen-right")
+    base.update(figure)
+    with pytest.raises(RuntimeError, match=match):
+        validate_beat(
+            _text_beat(blocking=[FigureBlocking(**base)],
+                       subject_motion="A turns his head a few degrees and blinks."),
+            source="text",
+        )
+
+
+def test_handles_must_be_a_b_c_in_order():
+    figs = [FigureBlocking(handle="B", character="X", position="screen-left", facing="right")]
+    with pytest.raises(RuntimeError, match="must be"):
+        validate_beat(
+            _text_beat(blocking=figs, subject_motion="B turns its head and blinks once."),
+            source="text",
+        )
+
+
+def test_the_action_must_bind_to_a_handle():
+    """A name is not bound to anything the model can see; a letter is. This is
+    the fix for the wrong character performing the action."""
+    with pytest.raises(RuntimeError, match="names no handle"):
+        validate_beat(
+            _text_beat(subject_motion="The stork turns his head toward the cranes."),
+            source="text",
+        )
+
+
+def test_an_unbound_handle_is_rejected():
+    with pytest.raises(RuntimeError, match=r"\['C'\]"):
+        validate_beat(
+            _text_beat(subject_motion="A turns toward C and blinks once slowly."),
+            source="text",
+        )
+
+
+def test_a_handle_in_hold_alone_does_not_satisfy_the_action():
+    """It is the action that decides who moves, so that is what must bind."""
+    with pytest.raises(RuntimeError, match="names no handle"):
+        validate_beat(
+            _text_beat(
+                subject_motion="The stork lifts his head and settles again slowly.",
+                hold="A and B stay in position.",
+            ),
+            source="text",
+        )
+
+
+@pytest.mark.parametrize("field", ["shot", "lighting"])
+def test_shot_and_lighting_are_required_without_a_still(field):
+    with pytest.raises(RuntimeError, match=f"{field} is required"):
+        validate_beat(_text_beat(**{field: ""}), source="text")

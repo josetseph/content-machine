@@ -15,10 +15,16 @@ File format is YAML frontmatter followed by the brief body::
     ---
     Neo-noir cinematography: night exteriors on wet asphalt ...
 
-``motion`` records how the style survives LTX image-to-video, since diffusion
-motion boils flat colour fields and clean linework but hides inside grain and
-texture. It is advisory metadata for picking a style — nothing reads it at
-render time.
+``motion`` records how the style survives LTX motion, since diffusion boils flat
+colour fields and clean linework but hides inside grain and texture. It is
+advisory metadata for picking a style — nothing reads it at render time.
+
+``medium`` is the opposite: it IS read at render time, by the text-to-video
+flow. It names what the picture physically is — hand-drawn cel, plasticine
+puppets, 35mm negative — because a video model renders 3D CGI unless told
+otherwise, and naming the genre ("cel-shaded anime art") does not tell it. This
+was measured: adding the medium is what recovered the drawn look, and it has to
+be per-style, since "2D hand-drawn" would wreck the photoreal templates.
 """
 
 from __future__ import annotations
@@ -40,6 +46,8 @@ class StyleTemplate:
     label: str
     family: str
     motion: str
+    # What the picture physically is — read by the text-to-video flow.
+    medium: str
     reference: str
     brief: str
     path: Path
@@ -67,11 +75,19 @@ def _parse(path: Path) -> StyleTemplate:
         raise RuntimeError(
             f"{path} has motion={motion!r}; expected one of {', '.join(MOTION_LEVELS)}."
         )
+    medium = " ".join(str(meta.get("medium", "")).split()).strip()
+    if not medium:
+        raise RuntimeError(
+            f"{path} has no medium:. Name what the picture physically is "
+            "(e.g. '2D hand-drawn cel animation' / 'live-action 35mm negative') — "
+            "text-to-video renders 3D CGI without it."
+        )
     return StyleTemplate(
         slug=path.stem,
         label=str(meta.get("label", path.stem)).strip(),
         family=str(meta.get("family", "other")).strip(),
         motion=motion,
+        medium=medium,
         reference=str(meta.get("reference", "")).strip(),
         brief=brief,
         path=path,

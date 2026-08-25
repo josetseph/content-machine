@@ -1,6 +1,7 @@
 ---
 label: Flat vector explainer
 family: graphic
+medium: flat vector illustration, geometric shapes with no rendering and no texture
 motion: poor
 reference: Kurzgesagt-style locked palette
 ---

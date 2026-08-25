@@ -1,0 +1,358 @@
+{
+  "405": {
+    "inputs": {
+      "unet_name": "LTX-2.5-Distilled-Q4_K_M.gguf"
+    },
+    "class_type": "UnetLoaderGGUF",
+    "_meta": {
+      "title": "Unet Loader (GGUF)"
+    }
+  },
+  "371": {
+    "inputs": {
+      "model_name": "ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors"
+    },
+    "class_type": "LatentUpscaleModelLoader",
+    "_meta": {
+      "title": "Load Latent Upscale Model"
+    }
+  },
+  "385": {
+    "inputs": {
+      "vae_name": "ltx-2.5-video-vae-bf16.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load Video VAE"
+    }
+  },
+  "386": {
+    "inputs": {
+      "vae_name": "ltx-2.5-audio-vae-bf16.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load Audio VAE"
+    }
+  },
+  "352": {
+    "inputs": {
+      "sampler_name": "euler_ancestral"
+    },
+    "class_type": "KSamplerSelect",
+    "_meta": {
+      "title": "KSamplerSelect (pass 1)"
+    }
+  },
+  "341": {
+    "inputs": {
+      "sampler_name": "euler_ancestral"
+    },
+    "class_type": "KSamplerSelect",
+    "_meta": {
+      "title": "KSamplerSelect (pass 2)"
+    }
+  },
+  "397": {
+    "inputs": {
+      "sigmas": "1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0"
+    },
+    "class_type": "ManualSigmas",
+    "_meta": {
+      "title": "ManualSigmas (pass 1)"
+    }
+  },
+  "396": {
+    "inputs": {
+      "sigmas": "0.85, 0.7250, 0.4219, 0.0"
+    },
+    "class_type": "ManualSigmas",
+    "_meta": {
+      "title": "ManualSigmas (pass 2)"
+    }
+  },
+  "209": {
+    "inputs": {
+      "conditioning_file": "placeholder.conditioning",
+      "path": ""
+    },
+    "class_type": "LoadConditioning",
+    "_meta": {
+      "title": "Load Conditioning (positive)"
+    }
+  },
+  "210": {
+    "inputs": {
+      "conditioning_file": "placeholder.conditioning",
+      "path": ""
+    },
+    "class_type": "LoadConditioning",
+    "_meta": {
+      "title": "Load Conditioning (negative)"
+    }
+  },
+  "365": {
+    "inputs": {
+      "positive": [
+        "209",
+        0
+      ],
+      "negative": [
+        "210",
+        0
+      ],
+      "frame_rate": 24.0
+    },
+    "class_type": "LTXVConditioning",
+    "_meta": {
+      "title": "LTXVConditioning"
+    }
+  },
+  "356": {
+    "inputs": {
+      "width": 640,
+      "height": 352,
+      "length": 121,
+      "batch_size": 1
+    },
+    "class_type": "EmptyLTXVLatentVideo",
+    "_meta": {
+      "title": "EmptyLTXVLatentVideo (half res)"
+    }
+  },
+  "366": {
+    "inputs": {
+      "frames_number": 121,
+      "frame_rate": 24,
+      "batch_size": 1,
+      "audio_vae": [
+        "386",
+        0
+      ]
+    },
+    "class_type": "LTXVEmptyLatentAudio",
+    "_meta": {
+      "title": "LTXV Empty Latent Audio"
+    }
+  },
+  "377": {
+    "inputs": {
+      "video_latent": [
+        "356",
+        0
+      ],
+      "audio_latent": [
+        "366",
+        0
+      ]
+    },
+    "class_type": "LTXVConcatAVLatent",
+    "_meta": {
+      "title": "Concat AV Latent (pass 1)"
+    }
+  },
+  "339": {
+    "inputs": {
+      "noise_seed": 0
+    },
+    "class_type": "RandomNoise",
+    "_meta": {
+      "title": "RandomNoise (pass 1)"
+    }
+  },
+  "388": {
+    "inputs": {
+      "model": [
+        "405",
+        0
+      ],
+      "positive": [
+        "365",
+        0
+      ],
+      "negative": [
+        "365",
+        1
+      ],
+      "video_cfg": 1,
+      "audio_cfg": 1
+    },
+    "class_type": "LTXVDualCFGGuider",
+    "_meta": {
+      "title": "LTXV Dual CFG Guider (pass 1)"
+    }
+  },
+  "344": {
+    "inputs": {
+      "noise": [
+        "339",
+        0
+      ],
+      "guider": [
+        "388",
+        0
+      ],
+      "sampler": [
+        "352",
+        0
+      ],
+      "sigmas": [
+        "397",
+        0
+      ],
+      "latent_image": [
+        "377",
+        0
+      ]
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "_meta": {
+      "title": "SamplerCustomAdvanced (pass 1)"
+    }
+  },
+  "367": {
+    "inputs": {
+      "av_latent": [
+        "344",
+        0
+      ]
+    },
+    "class_type": "LTXVSeparateAVLatent",
+    "_meta": {
+      "title": "Separate AV Latent (pass 1)"
+    }
+  },
+  "348": {
+    "inputs": {
+      "samples": [
+        "367",
+        0
+      ],
+      "upscale_model": [
+        "371",
+        0
+      ],
+      "vae": [
+        "385",
+        0
+      ]
+    },
+    "class_type": "LTXVLatentUpsampler",
+    "_meta": {
+      "title": "LTXVLatentUpsampler"
+    }
+  },
+  "340": {
+    "inputs": {
+      "video_latent": [
+        "348",
+        0
+      ],
+      "audio_latent": [
+        "367",
+        1
+      ]
+    },
+    "class_type": "LTXVConcatAVLatent",
+    "_meta": {
+      "title": "Concat AV Latent (pass 2)"
+    }
+  },
+  "338": {
+    "inputs": {
+      "noise_seed": 42
+    },
+    "class_type": "RandomNoise",
+    "_meta": {
+      "title": "RandomNoise (pass 2)"
+    }
+  },
+  "391": {
+    "inputs": {
+      "model": [
+        "405",
+        0
+      ],
+      "positive": [
+        "365",
+        0
+      ],
+      "negative": [
+        "365",
+        1
+      ],
+      "video_cfg": 1,
+      "audio_cfg": 1
+    },
+    "class_type": "LTXVDualCFGGuider",
+    "_meta": {
+      "title": "LTXV Dual CFG Guider (pass 2)"
+    }
+  },
+  "368": {
+    "inputs": {
+      "noise": [
+        "338",
+        0
+      ],
+      "guider": [
+        "391",
+        0
+      ],
+      "sampler": [
+        "341",
+        0
+      ],
+      "sigmas": [
+        "396",
+        0
+      ],
+      "latent_image": [
+        "340",
+        0
+      ]
+    },
+    "class_type": "SamplerCustomAdvanced",
+    "_meta": {
+      "title": "SamplerCustomAdvanced (pass 2)"
+    }
+  },
+  "369": {
+    "inputs": {
+      "av_latent": [
+        "368",
+        0
+      ]
+    },
+    "class_type": "LTXVSeparateAVLatent",
+    "_meta": {
+      "title": "Separate AV Latent (pass 2)"
+    }
+  },
+  "205": {
+    "inputs": {
+      "samples": [
+        "369",
+        0
+      ],
+      "filename_prefix": "latents/ltx_video"
+    },
+    "class_type": "SaveLatentAtomic",
+    "_meta": {
+      "title": "Save Latent (video)"
+    }
+  },
+  "206": {
+    "inputs": {
+      "samples": [
+        "369",
+        1
+      ],
+      "filename_prefix": "latents/ltx_audio"
+    },
+    "class_type": "SaveLatentAtomic",
+    "_meta": {
+      "title": "Save Latent (audio)"
+    }
+  }
+}

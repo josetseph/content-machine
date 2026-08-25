@@ -359,9 +359,21 @@ def motion_enabled(motion_mode: str | None = None) -> bool:
     return (motion_mode or default_motion_mode()) == MOTION_MOTION_MODE
 
 
+def stills_needed_for_scenes(motion_mode: str | None = None) -> bool:
+    """False when clips are generated from text — then scene stills are dead work.
+
+    The thumbnail and end-card plate still come from the image backend, so this
+    is about scene stills only, not about switching the backend off.
+    """
+    from content_machine.motion_planner import motion_source
+
+    return not (motion_enabled(motion_mode) and motion_source() == "text")
+
+
 def generate_clips_for_project(
     project_dir: Path,
     force: bool = False,
+    preview: bool = False,
 ) -> list[Path]:
     """Plan motion (if needed) and render every beat's clip through LTX."""
     from content_machine.motion_planner import (
@@ -376,7 +388,7 @@ def generate_clips_for_project(
         plan_motion(project_dir, force=force)
     plan = load_motion_plan(project_dir)
     print(f"--- generate-clips ({motion_render_estimate(plan)}) ---", flush=True)
-    return generate_clips(project_dir, plan=plan, force=force)
+    return generate_clips(project_dir, plan=plan, force=force, preview=preview)
 
 
 def generate_all_images(
@@ -465,7 +477,15 @@ def run_pipeline(
     prepare_project(
         project_dir, force=force, max_scenes=max_scenes, characters_fresh=True
     )
-    generate_all_images(project_dir, force=force, motion_mode=motion_mode)
+    if stills_needed_for_scenes(motion_mode):
+        generate_all_images(project_dir, force=force, motion_mode=motion_mode)
+    else:
+        # Clips come from text, so scene stills would be ~10.5 min each of dead
+        # work. The thumbnail and end-card plate still need the image backend.
+        print("--- generate-thumbnail (scene stills skipped: motion source=text) ---", flush=True)
+        from content_machine.thumbnail_generator import generate_thumbnail
+
+        generate_thumbnail(project_dir, force=force)
     if motion_enabled(motion_mode):
         # Clips come before the mix: their foley is a third input to it.
         generate_clips_for_project(project_dir, force=force)

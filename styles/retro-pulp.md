@@ -1,6 +1,7 @@
 ---
 label: Retro pulp paperback
 family: illustrative
+medium: hand-painted paperback cover art, oil on board with visible brush texture
 motion: good
 reference: 70s paperback cover painting
 ---

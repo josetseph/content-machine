@@ -1,6 +1,7 @@
 ---
 label: Documentary archival
 family: photoreal
+medium: live-action archival documentary footage shot on 16mm reversal film
 motion: good
 reference: grain, faded colour, period-correct
 ---

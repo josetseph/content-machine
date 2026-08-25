@@ -1,6 +1,7 @@
 ---
 label: Cinematic 35mm
 family: photoreal
+medium: live-action film photography, 35mm motion picture negative with real photochemical grain
 motion: good
 reference: film stills, shallow DOF, practical light
 ---

@@ -1,6 +1,7 @@
 ---
 label: Swiss / International
 family: graphic
+medium: printed graphic design, flat offset-litho inks on paper
 motion: poor
 reference: grids, bold type, two colours, whitespace
 ---

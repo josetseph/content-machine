@@ -1,6 +1,7 @@
 ---
 label: Editorial infographic
 family: graphic
+medium: flat vector infographic illustration drawn in a vector program, no rendering
 motion: poor
 reference: isometric scenes, callouts, typographic emphasis
 ---

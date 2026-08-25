@@ -134,7 +134,7 @@ content-machine fetch-wattpad "$PROJECT" 'https://www.wattpad.com/632967598-…'
 | *(separate)*          | `plan-characters`, then `generate-voice` (auto `plan-dialogue` + pool cast + FullStop punctuate + multi-voice clone), then `align` |
 | `prepare-project`     | `plan-characters` (skip-if-exists), `plan-scenes`, `plan-title`, `plan-description`, `plan-thumbnail`, `plan-music`, `plan-motion` (motion mode) |
 | `generate-all-images` | scene stills + thumbnail (CLIP → diffusion → VAE; resume via disk artifacts)         |
-| `generate-clips`      | LTX-2.5 image-to-video, one clip per beat (motion mode only; per-clip resume)        |
+| `generate-clips`      | LTX-2.5 clips, one per beat (motion mode only; per-clip resume, `--preview` for a sample) |
 | `assemble`            | rebuild video from current manifests/images; captions.srt/.ass + ASS burn-in by default |
 | `generate-captions`   | write soft captions.srt + captions.ass from aligned_timing.json                      |
 | `generate-music`      | ACE-Step cues via ComfyUI, then mix `soundtrack.flac` (ducked under narration)       |
@@ -231,8 +231,14 @@ content-machine plan-style "$PROJECT" --style neo-noir  # one run
 Precedence: `--style` beats `style.template` in config, which beats the project's own
 `style_brief.txt`. With none of them set, the project's brief is used as before.
 
-The `motion:` field is advisory metadata for **picking** a style, not a render setting —
-it records how the style survives image-to-video:
+Each template carries two video fields. `medium:` **is** a render setting — it names what the
+picture physically is ("2D hand-drawn cel animation", "live-action 35mm negative", "stop-motion
+plasticine puppets") and text-to-video renders 3D CGI without it. It is per-style on purpose: a
+blanket "2D hand-drawn" clause would wreck the photoreal templates, which are the ones that hold up
+best under motion.
+
+`motion:` is the opposite — advisory metadata for **picking** a style, not a render setting.
+It records how the style survives being animated:
 
 | rating | families | why |
 | --- | --- | --- |
@@ -424,15 +430,35 @@ captioned upload artifact `thumbnail.png` is 1280×720 (`--seed` to retry). Dele
 
 ### Motion — `plan-motion` / `generate-clips`
 
-With `video.motion_mode: motion`, every beat becomes a **LTX-2.5 image-to-video clip** that starts
-from that beat's still. `_hold_image` stops being a design option and becomes failure recovery: a
-clip that OOMs or comes back as morph soup falls back to its still instead of taking the video down.
+With `video.motion_mode: motion`, every beat becomes an **LTX-2.5 clip**. `_hold_image` stops being
+a design option and becomes failure recovery: a clip that OOMs or comes back as morph soup falls
+back to its still instead of taking the video down.
+
+`video.motion.source` decides where a clip starts from:
+
+| | `image` | `text` (default) |
+| --- | --- | --- |
+| first frame | that beat's still | nothing — the prompt describes the whole shot |
+| scene stills | required, ~10.5 min each | **skipped** |
+| cost, 44 s video | 11.7 h | **8.3 h** |
+
+Measured at matched clip length there is no speed penalty either way (22.5 vs 24.5 min/clip), so the
+saving is the stills stage. The thumbnail and end-card plate still come from the image backend.
 
 ```bash
 content-machine plan-motion "$PROJECT"      # needs plan-scenes; LLM pass, resumable
-content-machine list-motion "$PROJECT"      # lengths, movement, the exact LTX prompt, ✓ = rendered
+content-machine list-motion "$PROJECT"      # lengths, movement, ✓ = rendered
+content-machine show-shot "$PROJECT" 4      # the exact prompt scene 4 will be rendered from
+content-machine generate-clips "$PROJECT" --preview   # a spread sample first — look before the night
 content-machine generate-clips "$PROJECT"   # hours — per-clip resume, safe to re-run
 ```
+
+**Two things text-to-video needs that image-to-video does not.** The style must name the *medium*
+("2D hand-drawn cel animation"), not the genre — a video model renders 3D CGI otherwise, and this
+was measured, not guessed. That lives in each `styles/*.md` as `medium:`, and in `style.yaml`. And
+each beat carries **blocking**: who stands where, facing and looking which way, referred to by
+handle (`A turns toward B`) rather than by name. A letter is bound to a position the model can see;
+a name is not, which is how the wrong character ends up performing the action.
 
 `plan-motion` is a second pass over the same scenes rather than a change to `plan-scenes`: the still
 prompt must stay motion-free or it renders mid-stride and makes a bad first frame. Each beat gets
@@ -449,6 +475,11 @@ model loads **once**. Measured on a real 44-second video: 25 min text, **7h 11m 
 decode — sampling is 80% of it, so every conditioning and latent is harvested into
 `comfy/motion/<profile>/` and stamped. A re-run re-derives only what a changed prompt, seed, frame
 count, still or render size actually invalidated; losing a clip costs a decode, not a re-sample.
+
+Because the first thing you see costs half an hour, `--preview` renders a spread sample
+(`video.motion.preview_beats`, default 3) rather than the first few — consecutive beats share a
+location and cast, so they would answer the same question three times. Previewing every beat costs
+85% of the run and is not a gate.
 
 Clip foley is demuxed and mixed into `soundtrack.flac` alongside the music, through the same ducking
 chain — LTX samples audio jointly with the picture, so it lands sub-frame accurate.

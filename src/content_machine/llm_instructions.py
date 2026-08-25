@@ -611,3 +611,45 @@ MOTION_PLANNING_RULES = (
     "- Never mention text, captions, subtitles, watermarks or logos.\n"
     "- motion_reason: one short sentence on why this movement fits this beat of the story.\n"
 )
+
+
+# Text-to-video adds the still's job to the prompt. Measured findings behind
+# these rules: docs/motion-plan.md.
+MOTION_BLOCKING_RULES = (
+    "THIS CLIP HAS NO START IMAGE. Nothing exists until you describe it, so you are also "
+    "staging the shot — who stands where, pointed which way. Return these EXTRA fields:\n"
+    "{\n"
+    '  "blocking": [{"handle": "A", "character": "<canonical name>", '
+    '"position": "screen-left|screen-centre|screen-right", '
+    '"depth": "foreground|midground|background", '
+    '"facing": "...", "gaze": "...", "anchor": "..."}],\n'
+    '  "shot": "shot size and camera height",\n'
+    '  "lighting": "direction and quality"\n'
+    "}\n"
+    "\n"
+    "BLOCKING (this is what stops the wrong character performing the action):\n"
+    "- EVERY character in the scene gets exactly one entry, lettered A, B, C in that order.\n"
+    "- `position` and `depth` must be one of the listed values exactly. Nothing else.\n"
+    "- `facing` is where the BODY points; `gaze` is where the EYES go. They are separate and "
+    "often differ — write both. Point them at a handle ('toward B') or a screen direction.\n"
+    "- `anchor` pins the figure to something physical: 'one hand closed on the net's rope', "
+    "'both feet on the soil between the rows'. NEVER use near, beside, around, nearby or "
+    "somewhere — a video model cannot place a figure from a proximity word.\n"
+    "\n"
+    "REFER TO FIGURES BY HANDLE:\n"
+    "- In `subject_motion` and `hold`, name figures by their letter — 'A turns his head toward "
+    "B' — not by character name alone. The letter is bound to a position the model can see, "
+    "which a name is not.\n"
+    "- Every letter you use must exist in `blocking`.\n"
+    "\n"
+    "SHOT AND LIGHTING (the still used to decide these; now you do):\n"
+    "- `shot`: size and camera height — 'wide two-shot, eye level', 'medium close-up, slightly "
+    "low'. One camera position; it does not move unless `camera` says so.\n"
+    "- `lighting`: direction first, then quality — 'warm low sun from the upper right, soft rim "
+    "light along the feathers, long shadows'.\n"
+    "- Do NOT describe the art style, medium, palette or line quality. Those are supplied "
+    "separately and repeating them here fights them.\n"
+    "\n"
+    "`hold` also carries the position lock: every figure stays where blocking put it until its "
+    "scripted action.\n"
+)

@@ -258,9 +258,18 @@ video:
   # LTX-2.5 image-to-video. Every measurement behind these numbers is in
   # docs/motion-plan.md — they are load-bearing, not taste.
   motion:
+    # image — each clip starts from that beat's still (needs generate-images)
+    # text  — no still; the prompt carries the whole shot, and generate-images
+    #         is skipped for scenes. Measured no slower per clip and ~29% cheaper
+    #         end to end, because the stills stage disappears. docs/motion-plan.md
+    source: text
     text_workflow: comfy-ui/ltx_text.json
     sample_workflow: comfy-ui/ltx_sample.json
+    sample_t2v_workflow: comfy-ui/ltx_sample_t2v.json
     decode_workflow: comfy-ui/ltx_decode.json
+    # Beats rendered by `generate-clips --preview` before committing to a full
+    # run. A preview of every beat costs 85% of the run and is not a gate.
+    preview_beats: 3
     # 5 s is a hard ceiling, not a preference: at 193 frames the second pass
     # exceeds the MPS 17.76 GiB single-allocation cap. Above it, swap dominates
     # and cost per second of output rises (9.7 min/s vs 7.2 at 5 s).
@@ -277,7 +286,11 @@ video:
     # Longer dimension the start frame is resized to before LTXVPreprocess.
     image_longer_side: 1536
     img_compression: 18
-    negative_prompt: pc game, console game, video game, cartoon, childish, ugly
+    # Measured: swapping this changed nothing about the rendered style, so it is
+    # a guard against artefacts and duplicate characters, not a style lever — the
+    # style comes from style.yaml's `medium`. Note what is NOT here: "cartoon"
+    # and "childish" were, and they fight any drawn style you actually want.
+    negative_prompt: 3D render, CGI, plastic shading, photorealistic, ugly, deformed
     # Clips whose mp4 already exists are skipped. Turn off only to force a
     # full re-render (an 11-hour sample phase is not cheap to repeat).
     resume: true

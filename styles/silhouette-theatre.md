@@ -1,6 +1,7 @@
 ---
 label: Silhouette theatre
 family: stylised
+medium: shadow-puppet theatre, cut-card puppets backlit against a paper screen
 motion: fair
 reference: shadow puppets against colour fields
 ---

@@ -1,6 +1,7 @@
 ---
 label: Adult animation flat
 family: illustrative
+medium: 2D digital cartoon animation, vector-inked flat colour fills, drawn frame by frame
 motion: fair
 reference: Netflix/streaming adult-animation look
 ---

@@ -1,6 +1,7 @@
 ---
 label: Noir comic
 family: illustrative
+medium: hand-inked comic panel art, brushed black ink on paper with screen-printed accent colour
 motion: fair
 reference: high contrast, single accent colour
 ---

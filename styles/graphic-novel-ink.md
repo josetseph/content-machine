@@ -1,6 +1,7 @@
 ---
 label: Graphic novel ink
 family: illustrative
+medium: hand-inked comic art on paper, brush and pen linework with printed halftone dots
 motion: fair
 reference: heavy blacks, halftone, limited palette
 ---

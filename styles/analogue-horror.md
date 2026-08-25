@@ -1,6 +1,7 @@
 ---
 label: Analogue horror
 family: photoreal
+medium: live-action video recorded to VHS tape, analogue interlaced scan lines and tape damage
 motion: good
 reference: VHS degradation, for darker stories
 ---

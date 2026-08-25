@@ -1,6 +1,7 @@
 ---
 label: Anime cel
 family: illustrative
+medium: 2D hand-drawn cel animation, traditional anime production cel painted by hand and photographed on film
 motion: good
 reference: current channel style — keep as A/B control
 ---

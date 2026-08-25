@@ -1,6 +1,7 @@
 ---
 label: Papercut diorama
 family: stylised
+medium: a cut-paper diorama photographed in layers, real paper edges casting real shadows
 motion: fair
 reference: layered depth, shadow box
 ---

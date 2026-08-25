@@ -101,6 +101,46 @@ class ImageManifest(BaseModel):
     images: list[ImageManifestEntry] = Field(default_factory=list)
 
 
+# Closed vocabularies. Blocking is only worth having if it can be checked, and
+# free text cannot be: "somewhere on the left" is exactly the weak phrasing the
+# whole technique exists to eliminate.
+SCREEN_POSITIONS = ("screen-left", "screen-centre", "screen-right")
+DEPTH_PLANES = ("foreground", "midground", "background")
+
+
+class FigureBlocking(BaseModel):
+    """Where one figure stands, and which way it is pointed.
+
+    ``handle`` is a stable non-visual name (A, B, C) used everywhere else in the
+    prompt. Binding actions to a handle rather than to a character name is what
+    stops a video model attaching the farmer's action to the stork: the handle is
+    defined once, against a position the model can actually see.
+    """
+
+    handle: str
+    character: str = ""
+    position: str
+    depth: str = "midground"
+    # Body direction and eye direction are separate axes and routinely disagree.
+    facing: str = ""
+    gaze: str = ""
+    # A physical anchor beats a proximity word: "one hand on the net's rope".
+    anchor: str = ""
+
+    def line(self) -> str:
+        who = self.character or "the figure"
+        # "positioned", not "stands": characters can be plural ("The Cranes")
+        # and a number-agreement slip is noise in a prompt that is otherwise precise.
+        parts = [f"{self.handle} — {who}: positioned {self.position} in the {self.depth}"]
+        if self.facing:
+            parts.append(f"body facing {self.facing}")
+        if self.gaze:
+            parts.append(f"gaze {self.gaze}")
+        if self.anchor:
+            parts.append(self.anchor)
+        return ", ".join(parts) + "."
+
+
 class MotionBeat(BaseModel):
     """One image-to-video clip: what moves, what the camera does, what holds.
 
@@ -125,6 +165,17 @@ class MotionBeat(BaseModel):
     # Why this movement fits this beat (planning aid; never rendered).
     motion_reason: str = ""
     seed: int = 0
+
+    # --- text-to-video only -------------------------------------------------
+    # With no start frame the prompt owns the whole shot, so these carry what
+    # the still used to decide. Empty on image-to-video beats, where the picture
+    # already answers them.
+    blocking: list[FigureBlocking] = Field(default_factory=list)
+    shot: str = ""      # shot size and camera height
+    lighting: str = ""  # direction and quality
+
+    def handles(self) -> set[str]:
+        return {b.handle for b in self.blocking}
 
     @property
     def prompt(self) -> str:

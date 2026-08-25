@@ -26,6 +26,7 @@ Requires:
   - Optional: `llm.provider: lmstudio` in `config/default.yaml`
 - Whisper (faster-whisper); CT2 model on NAS (`config/default.yaml` → `whisper.model_path`)
 - ModernBookNLP weights on NAS when enabled (`dialogue.booknlp_model_path`, default `/Volumes/NAS/Projects/models/booknlp`; HF cache at `dialogue.hf_home`)
+- FullStop punctuation weights on NAS (`punctuation.model_path`, default `/Volumes/NAS/Projects/models/fullstop-punctuation-multilang-large`)
 - `ffmpeg` on PATH (encodes TTS wav → `audio.mp3`)
   - Caption burn-in prefers a build with **libass**. Homebrew bottles sometimes omit it; when
     that happens captions are rendered with Pillow and overlaid instead, so burn-in still works.
@@ -37,7 +38,7 @@ Requires:
 
 ```bash
 cd /Users/josetseph/Projects/ComfyUI/
-.venv/bin/python3 main.py --enable-manager --use-pytorch-cross-attention --input-directory /Volumes/NAS/Projects/ComfyUI/input --output-directory /Volumes/NAS/Projects/ComfyUI/output --cache-none
+PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.0 .venv/bin/python3 main.py --enable-manager --use-pytorch-cross-attention --input-directory /Volumes/NAS/Projects/ComfyUI/input --output-directory /Volumes/NAS/Projects/ComfyUI/output --cache-none
 ```
 
 
@@ -105,12 +106,14 @@ Set `PROJECT=projects/sample` (or your folder) once, then run in order:
 ```bash
 content-machine initialize-project "$PROJECT"   # LLM once: plan-style
 content-machine plan-characters "$PROJECT"      # cast list before voice (also runs in `run`)
-content-machine generate-voice "$PROJECT"       # plan-dialogue + pool cast + Qwen3-TTS clone
+content-machine generate-voice "$PROJECT"       # plan-dialogue + pool cast + FullStop punctuate + Qwen3-TTS clone
 content-machine align "$PROJECT"                # Whisper (separate model)
 content-machine prepare-project "$PROJECT"      # LLM: characters (skip-if-exists) + scenes + title + description + thumbnail
 # Optional: edit characters/*.yaml / style.yaml, then:
 #   content-machine prepare-project "$PROJECT" --force   # or plan-scenes --force alone
 content-machine generate-all-images "$PROJECT"  # ComfyUI: scene stills, then thumbnail
+# Motion mode only (video.motion_mode: motion) — every beat becomes a generated clip:
+#   content-machine generate-clips "$PROJECT"   # LTX-2.5 i2v; hours, resumable
 content-machine assemble "$PROJECT"             # output.mp4 + captions.srt/.ass (burn-in by default)
 # Review title.txt / description.txt / thumbnail.png / output.mp4, then:
 content-machine upload "$PROJECT"               # YouTube PUBLIC
@@ -128,9 +131,10 @@ content-machine fetch-wattpad "$PROJECT" 'https://www.wattpad.com/632967598-…'
 | Batch                 | Stages (same skip/`--force` rules as individuals)                                    |
 | --------------------- | ------------------------------------------------------------------------------------ |
 | `initialize-project`  | `plan-style`                                                                         |
-| *(separate)*          | `plan-characters`, then `generate-voice` (auto `plan-dialogue` + pool cast + multi-voice clone), then `align` |
-| `prepare-project`     | `plan-characters` (skip-if-exists), `plan-scenes`, `plan-title`, `plan-description`, `plan-thumbnail`, `plan-music` |
+| *(separate)*          | `plan-characters`, then `generate-voice` (auto `plan-dialogue` + pool cast + FullStop punctuate + multi-voice clone), then `align` |
+| `prepare-project`     | `plan-characters` (skip-if-exists), `plan-scenes`, `plan-title`, `plan-description`, `plan-thumbnail`, `plan-music`, `plan-motion` (motion mode) |
 | `generate-all-images` | scene stills + thumbnail (CLIP → diffusion → VAE; resume via disk artifacts)         |
+| `generate-clips`      | LTX-2.5 image-to-video, one clip per beat (motion mode only; per-clip resume)        |
 | `assemble`            | rebuild video from current manifests/images; captions.srt/.ass + ASS burn-in by default |
 | `generate-captions`   | write soft captions.srt + captions.ass from aligned_timing.json                      |
 | `generate-music`      | ACE-Step cues via ComfyUI, then mix `soundtrack.flac` (ducked under narration)       |
@@ -157,6 +161,40 @@ Same order as the batched flow above (LLM stages grouped to avoid reload overhea
 
 Use these to redo one stage, inspect prompts, or intervene mid-project. Order matches the full pipeline.
 
+### Output profiles — 16:9 and 9:16
+
+One pipeline, two shapes of video. Both are first-class and chosen per run against whatever script
+you are feeding it.
+
+```bash
+content-machine list-profiles                          # * marks the active one
+content-machine generate-all-images "$PROJECT" --profile shorts
+content-machine assemble "$PROJECT" --profile shorts    # remembered in profile.txt
+```
+
+A profile sets resolution and aspect, still and motion render size, caption size, whether an end
+card plays over the outro, and the upload metadata (`#Shorts` suffix, category). Everything else is
+shared — the overlay is merged into `video` and `thumbnail` at config load, so captions, assembly,
+thumbnail and upload need no profile-specific code.
+
+The exception is composition: a 16:9 frame cropped to 9:16 loses its subject. Each profile carries
+a `framing` clause that is appended to every still prompt, so switching shape does **not** mean
+replanning scenes. `--profile` is stored in the project's `profile.txt` so later stages agree
+without repeating the flag.
+
+**Running both shapes.** Stills, clips and thumbnails are kept in per-profile subdirectories, so a
+second profile neither reuses the first one's pictures nor overwrites them. Everything
+shape-independent — audio, alignment, scene plan, motion plan, soundtrack — is shared and not
+recomputed. Give the second run its own output file:
+
+```bash
+content-machine run "$PROJECT" --profile shorts --output output-shorts.mp4
+```
+
+`upload` reads `output.mp4` and the active profile's thumbnail, so pass `--output` there too when
+publishing the second shape.
+
+
 ### Script source — `fetch-wattpad`
 
 Download a Wattpad **chapter/part** URL into the project as narration text (multi-page chapters are concatenated automatically):
@@ -180,6 +218,30 @@ content-machine plan-style "$PROJECT"
 
 Edit `style.yaml` by hand after this if you want to lock the look before characters/scenes.
 
+**Ready-made styles.** `styles/` ships 20 briefs you can pick instead of writing your own. A
+template is just a pre-written brief with metadata on top, so choosing one changes nothing
+downstream — `plan-style` expands it into `style.yaml` through the same LLM pass.
+
+```bash
+content-machine list-styles                             # slug, family, motion rating, one-line reference
+content-machine plan-style "$PROJECT" --style neo-noir  # one run
+# or set style.template: neo-noir in config/default.yaml for every project
+```
+
+Precedence: `--style` beats `style.template` in config, which beats the project's own
+`style_brief.txt`. With none of them set, the project's brief is used as before.
+
+The `motion:` field is advisory metadata for **picking** a style, not a render setting —
+it records how the style survives image-to-video:
+
+| rating | families | why |
+| --- | --- | --- |
+| `good` | all four `photoreal` styles, `anime-cel`, `retro-pulp` | grain and texture hide warping |
+| `fair` | most `illustrative` | tolerable, with visible drift on faces |
+| `poor` | the `graphic` family, `ligne-claire`, `printmaking` | flat colour and clean linework give diffusion nothing to hide behind |
+
+**Do not pair a motion build with a flat vector style.** Still-only runs can use anything.
+
 ### Voice — `plan-dialogue` + `generate-voice`
 
 Voices come from the shared gendered sample pool (required):
@@ -201,7 +263,15 @@ On `generate-voice`, the pipeline:
 3. LLM-assigns each unique speaker `male`/`female`
 4. Picks a **random unused** clip from that gender folder (no reuse in the same project)
 5. Writes `voices/cast.yaml` and materializes `voices/.../voice_ref.*` + `voice_ref.txt`
-6. Clones narration with Qwen3-TTS Base
+6. Restores pause punctuation with **FullStop** (`punctuation.model_path` on NAS) on run-on slices only — already-punctuated prose is left alone; words stay the same; `script.txt` is not rewritten
+7. Clones narration with Qwen3-TTS Base
+
+Preview punctuation without TTS:
+
+```bash
+content-machine punctuate-script "$PROJECT"
+content-machine punctuate-script "$PROJECT" --write   # also writes script.spoken.txt
+```
 
 Quoted scripts never silently fall back to a single Narrator voice — if quotes exist and
 speaker naming fails after retries, planning raises.
@@ -232,7 +302,7 @@ content-machine plan-dialogue "$PROJECT"          # optional explicit replan
 content-machine plan-dialogue "$PROJECT" --force
 ```
 
-Config: `tts.voice_samples_dir` (default `voice samples`); `dialogue.booknlp_*` / `dialogue.hf_home` for attribution.
+Config: `tts.voice_samples_dir` (default `voice samples`); `dialogue.booknlp_*` / `dialogue.hf_home` for attribution; `punctuation.model_path` for FullStop (default `/Volumes/NAS/Projects/models/fullstop-punctuation-multilang-large`). First use downloads that folder onto the NAS if it is empty.
 An empty/missing voice pool is an error.
 
 Skips generation if any `audio.*` already exists unless `--force`. Recorded narration still works if you place `audio.m4a` / `.wav` / `.ogg` / `.mp3` yourself and skip `generate-voice`.
@@ -352,6 +422,39 @@ The diffusion output lands in `thumbnail_raw.png` at 1920×1080 (also the video 
 captioned upload artifact `thumbnail.png` is 1280×720 (`--seed` to retry). Delete only
 `thumbnail.png` to redraw the caption without paying for another render.
 
+### Motion — `plan-motion` / `generate-clips`
+
+With `video.motion_mode: motion`, every beat becomes a **LTX-2.5 image-to-video clip** that starts
+from that beat's still. `_hold_image` stops being a design option and becomes failure recovery: a
+clip that OOMs or comes back as morph soup falls back to its still instead of taking the video down.
+
+```bash
+content-machine plan-motion "$PROJECT"      # needs plan-scenes; LLM pass, resumable
+content-machine list-motion "$PROJECT"      # lengths, movement, the exact LTX prompt, ✓ = rendered
+content-machine generate-clips "$PROJECT"   # hours — per-clip resume, safe to re-run
+```
+
+`plan-motion` is a second pass over the same scenes rather than a change to `plan-scenes`: the still
+prompt must stay motion-free or it renders mid-stride and makes a bad first frame. Each beat gets
+what moves, what the camera does, what must **not** change (the anti-drift field), plus the ambient
+bed and the effects tied to the action.
+
+Clip length is not the LLM's decision. Each beat is generated at the length its cue window needs,
+rounded up to a frame count LTX accepts (`n % 8 == 1`) and clamped to a **5-second ceiling** — above
+that the second pass exceeds the MPS 17.76 GiB allocation cap, and cost per second of output rises
+rather than falls.
+
+`generate-clips` batches every clip through three phases (text → sample → decode) so each heavy
+model loads **once**. Measured on a real 44-second video: 25 min text, **7h 11m sample**, 1h 18m
+decode — sampling is 80% of it, so every conditioning and latent is harvested into
+`comfy/motion/<profile>/` and stamped. A re-run re-derives only what a changed prompt, seed, frame
+count, still or render size actually invalidated; losing a clip costs a decode, not a re-sample.
+
+Clip foley is demuxed and mixed into `soundtrack.flac` alongside the music, through the same ducking
+chain — LTX samples audio jointly with the picture, so it lands sub-frame accurate.
+
+Measurements, the phase split, and what was deliberately not built: [docs/motion-plan.md](docs/motion-plan.md).
+
 ### Assemble — `assemble`
 
 Absolute-timeline holds (first still from t=0, last still through end of audio) + full audio mux → `output.mp4`.
@@ -436,7 +539,7 @@ scene_planner:
 - Scene Subject uses `[hare]`-style tokens → expanded to `Name (description)`.
 - Character A/B labeled blocks keep appearance+pose grouped (reduces trait bleed).
 - Stills backend: set `comfyui.image_backend` to `zimage` or `krea2` (see [Switch stills backend](#switch-stills-backend-z-image--krea-2)). Code builds N-branch CLIP / diffusion / VAE graphs (ConditioningZeroOut instead of CLIP negatives).
-- Narration TTS uses **direct** `qwen-tts` Base clone. `generate-voice` plans dialogue turns, casts unique gendered samples from `voice samples/{male,female}/` into `voices/cast.yaml` + `voice_ref.*`, then clones per speaker.
+- Narration TTS uses **direct** `qwen-tts` Base clone. `generate-voice` plans dialogue turns, casts unique gendered samples from `voice samples/{male,female}/` into `voices/cast.yaml` + `voice_ref.*`, restores pause punctuation with NAS-local FullStop, then clones per speaker.
 
 ---
 
@@ -488,6 +591,7 @@ Stages that already have outputs are skipped unless you pass `--force` (assemble
 ```
 projects/my-video/
   script.txt
+  script.spoken.txt         # optional FullStop preview (punctuate-script --write)
   dialogue_script.json      # Narrator + quoted-dialogue turns (plan-dialogue / auto)
   voices/
     cast.yaml               # gendered sample assignments from voice samples/
@@ -507,15 +611,21 @@ projects/my-video/
   cue_plan.json             # resolved beats (resume-friendly)
   scene_manifest.partial.json  # in-progress still prompts (deleted when done)
   scene_manifest.json       # cues, windows, image prompts
-  images/scene_XXX.png
+  profile.txt               # output shape this project renders as (survives cleanup)
+  images/<profile>/scene_XXX.png
   image_manifests/scene.json
-  clips/scene/              # intermediate ffmpeg holds
+  motion_plan.json          # motion mode: what moves in each beat (shape-independent)
+  motion/<profile>/clip_NNNN.mp4   # generated clips (+ .meta resume signature)
+  comfy/motion/<profile>/    # conditionings + latents, stamped — what makes a
+                             # decode failure cost minutes instead of hours
+  clips/scene/              # intermediate ffmpeg holds (clips/motion/ in motion mode)
   output.mp4
   title.txt / title.json
   description.txt / description.json
   thumbnail_plan.json
-  thumbnail_raw.png         # 1920x1080 clean plate — also the end-card still
-  thumbnail.png             # 1280x720 + composited caption — this is what uploads
+  thumbnails/<profile>/
+    thumbnail_raw.png       # clean plate at video resolution — also the end-card still
+    thumbnail.png           # downscaled + caption — this is what uploads
   music_plan.json           # scored cues: shared bpm/keyscale + per-cue captions
   music/cue_NNN.flac        # rendered cues (+ outro)
   soundtrack.flac           # narration + ducked music + outro tail — what assembles
@@ -525,6 +635,11 @@ projects/my-video/
     pipeline.log
     sessions/
 ```
+
+Anything whose **pixels** depend on the output shape — stills, clips, thumbnails — lives under a
+per-profile subdirectory. Everything else is shared, so rendering a second profile reuses the
+audio, alignment, scene plan, motion plan and soundtrack untouched and only redoes the picture.
+Projects from before this layout are migrated into their recorded profile on first use.
 
 ---
 

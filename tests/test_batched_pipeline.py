@@ -17,7 +17,7 @@ def test_initialize_project_keeps_llm_loaded_then_unloads(tmp_path: Path) -> Non
     ):
         initialize_project(tmp_path, force=True)
 
-    style.assert_called_once_with(tmp_path, force=True, unload_after=False)
+    style.assert_called_once_with(tmp_path, force=True, unload_after=False, template=None)
     unload.assert_called_once_with()
 
 
@@ -45,6 +45,8 @@ def test_prepare_project_batches_llm_stages(tmp_path: Path) -> None:
         patch("content_machine.pipeline.plan_description") as desc,
         patch("content_machine.pipeline.plan_thumbnail") as thumb,
         patch("content_machine.pipeline.plan_music") as music,
+        patch("content_machine.pipeline.plan_motion") as motion,
+        patch("content_machine.pipeline.motion_enabled", return_value=False),
         patch("content_machine.pipeline.unload_llm_models") as unload,
     ):
         prepare_project(tmp_path, force=False, max_scenes=7)
@@ -58,6 +60,27 @@ def test_prepare_project_batches_llm_stages(tmp_path: Path) -> None:
     thumb.assert_called_once_with(tmp_path, force=False, unload_after=False)
     # Music planning shares the warm LLM with the other publish-pack stages.
     music.assert_called_once_with(tmp_path, force=False, unload_after=False)
+    # Stills-only runs never pay for motion planning.
+    motion.assert_not_called()
+    unload.assert_called_once_with()
+
+
+def test_prepare_project_plans_motion_in_motion_mode(tmp_path: Path) -> None:
+    """Motion shares the warm LLM with the other planning stages."""
+    with (
+        patch("content_machine.pipeline.plan_characters_from_script"),
+        patch("content_machine.pipeline.plan_scenes"),
+        patch("content_machine.pipeline.plan_title"),
+        patch("content_machine.pipeline.plan_description"),
+        patch("content_machine.pipeline.plan_thumbnail"),
+        patch("content_machine.pipeline.plan_music"),
+        patch("content_machine.pipeline.plan_motion") as motion,
+        patch("content_machine.pipeline.motion_enabled", return_value=True),
+        patch("content_machine.pipeline.unload_llm_models") as unload,
+    ):
+        prepare_project(tmp_path, force=False, max_scenes=7)
+
+    motion.assert_called_once_with(tmp_path, force=False, unload_after=False)
     unload.assert_called_once_with()
 
 
@@ -80,8 +103,9 @@ def test_generate_all_images_batches_scenes_and_thumbnail(tmp_path: Path) -> Non
     scene_job = ImageJob(scene_id=0, prompt="scene", seed=1, filename="scene_000")
     thumb_job = ImageJob(scene_id=0, prompt="thumb", seed=2, filename="thumbnail")
     scene_path = images_dir / "scene_000.png"
-    thumb_path = tmp_path / "thumbnail.png"
-    thumb_render = tmp_path / "thumbnail_raw.png"
+    thumb_path = tmp_path / "thumbnails" / "landscape" / "thumbnail.png"
+    thumb_render = tmp_path / "thumbnails" / "landscape" / "thumbnail_raw.png"
+    thumb_path.parent.mkdir(parents=True, exist_ok=True)
     scene_path.write_bytes(b"s")
     thumb_render.write_bytes(b"t")
 

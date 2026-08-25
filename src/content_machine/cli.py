@@ -28,8 +28,11 @@ from content_machine.project_log import (
     project_logging,
     set_debug_logging,
 )
+from content_machine.profiles import bind_project_profile
+from content_machine.profiles import format_listing as format_profile_listing
 from content_machine.project_cleanup import cleanup_project
 from content_machine.style_planner import plan_style_from_brief
+from content_machine.style_templates import format_listing
 from content_machine.music_client import generate_music
 from content_machine.music_mixer import build_soundtrack
 from content_machine.music_planner import plan_music
@@ -45,15 +48,39 @@ from content_machine.youtube_upload import upload_project
 F = TypeVar("F", bound=Callable[..., Any])
 
 
+def _profile_option(fn: F) -> F:
+    """``--profile`` for commands whose output shape depends on it."""
+    return click.option(
+        "--profile",
+        default=None,
+        help=(
+            "Output profile (see list-profiles). Stored in the project's "
+            "profile.txt so later stages match."
+        ),
+    )(fn)
+
+
 def _with_project_log(stage: str) -> Callable[[F], F]:
-    """Wrap a Click command so project_dir activity is logged under logs/."""
+    """Wrap a Click command so project_dir activity is logged under logs/.
+
+    Also resolves the output profile for the run: ``--profile`` is consumed here
+    rather than by the command body, so every logged command renders through the
+    right aspect whether or not it declares the flag.
+    """
 
     def decorator(fn: F) -> F:
         @wraps(fn)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
+            profile_override = kwargs.pop("profile", None)
             project_dir = kwargs.get("project_dir")
             if project_dir is None and args:
                 project_dir = args[0] if isinstance(args[0], Path) else None
+            profile = bind_project_profile(
+                Path(project_dir) if project_dir is not None else None,
+                profile_override,
+            )
+            if profile_override:
+                click.echo(f"Profile: {profile.name} ({profile.resolution})", err=True)
             if project_dir is None:
                 return fn(*args, **kwargs)
             with project_logging(Path(project_dir), stage) as session:
@@ -132,10 +159,16 @@ def fetch_wattpad_cmd(project_dir: Path, url: str, output_name: str) -> None:
 @main.command("initialize-project")
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
 @click.option("--force", is_flag=True, help="Redo plan-style even if style.yaml exists")
+@click.option(
+    "--style",
+    "template",
+    default=None,
+    help="Style template slug from styles/ (see list-styles); overrides config",
+)
 @_with_project_log("initialize-project")
-def initialize_project_cmd(project_dir: Path, force: bool) -> None:
+def initialize_project_cmd(project_dir: Path, force: bool, template: str | None) -> None:
     """Load the LLM once: plan-style (skips existing outputs)."""
-    initialize_project(project_dir, force=force)
+    initialize_project(project_dir, force=force, template=template)
     log_artifact(project_dir / "style.yaml")
     click.echo(f"Initialized style for {project_dir}")
 
@@ -161,6 +194,7 @@ def prepare_project_cmd(
 
 @main.command("generate-all-images")
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@_profile_option
 @click.option("--force", is_flag=True, help="Regenerate scene stills and thumbnail even if they exist")
 @_with_project_log("generate-all-images")
 def generate_all_images_cmd(project_dir: Path, force: bool) -> None:
@@ -174,6 +208,18 @@ def generate_all_images_cmd(project_dir: Path, force: bool) -> None:
     click.echo(f"Generated {len(scene_paths)} scene images + {thumb_path.name}")
 
 
+@main.command("list-profiles")
+def list_profiles_cmd() -> None:
+    """List output profiles (16:9 / 9:16) and show which one is active."""
+    click.echo(format_profile_listing())
+
+
+@main.command("list-styles")
+def list_styles_cmd() -> None:
+    """List the ready-made style templates in styles/."""
+    click.echo(format_listing())
+
+
 @main.command("plan-style")
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
 @click.option(
@@ -182,17 +228,25 @@ def generate_all_images_cmd(project_dir: Path, force: bool) -> None:
     help="Inline style brief (default: read projects/.../style_brief.txt)",
 )
 @click.option("--force", is_flag=True, help="Regenerate style.yaml from the brief")
+@click.option(
+    "--style",
+    "template",
+    default=None,
+    help="Style template slug from styles/ (see list-styles); overrides config",
+)
 @_with_project_log("plan-style")
 def plan_style_cmd(
     project_dir: Path,
     brief: str | None,
     force: bool,
+    template: str | None,
 ) -> None:
-    """Expand style_brief.txt into a detailed project style.yaml via LLM."""
+    """Expand a style brief (template, config, or style_brief.txt) into style.yaml."""
     style = plan_style_from_brief(
         project_dir,
         brief=brief,
         force=force,
+        template=template,
     )
     log_artifact(project_dir / "style.yaml", note=f"style name={style.get('name')}")
     click.echo(
@@ -223,6 +277,29 @@ def plan_dialogue_cmd(project_dir: Path, force: bool) -> None:
         click.echo(f"  … +{len(turns) - 12} more")
 
 
+@main.command("punctuate-script")
+@click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option(
+    "--write",
+    is_flag=True,
+    help="Also write script.spoken.txt (preview only; generate-voice does not need this)",
+)
+@_with_project_log("punctuate-script")
+def punctuate_script_cmd(project_dir: Path, write: bool) -> None:
+    """Preview FullStop TTS punctuation (NAS model). Does not change script.txt."""
+    from content_machine.punctuate import punctuate_text
+    from content_machine.title_planner import read_script
+
+    original = read_script(project_dir)
+    restored = punctuate_text(original)
+    click.echo(restored)
+    if write:
+        dest = project_dir / "script.spoken.txt"
+        dest.write_text(restored.rstrip() + "\n", encoding="utf-8")
+        log_artifact(dest)
+        click.echo(f"Wrote {dest}", err=True)
+
+
 @main.command("generate-voice")
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
 @click.option("--force", is_flag=True, help="Regenerate audio.mp3 even if audio already exists")
@@ -236,7 +313,8 @@ def generate_voice_cmd(
     """Synthesize narration from script.txt via Qwen3-TTS clone.
 
     Auto-plans dialogue_script.json when missing, casts unique gendered clips
-    from voice samples/{male,female}/ into voices/, then clones per speaker.
+    from voice samples/{male,female}/ into voices/, restores pause punctuation
+    with NAS-local FullStop, then clones per speaker.
     --force regenerates audio.mp3 and keeps cast/voice_ref intact.
     """
     path = generate_voice_for_project(project_dir, force=force, seed=seed)
@@ -288,6 +366,7 @@ def plan_alias_cmd(
 
 @main.command("generate-images")
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@_profile_option
 @click.option("--force", is_flag=True, help="Regenerate scene images even if they exist")
 @_with_project_log("generate-images")
 def generate_images_cmd(
@@ -492,6 +571,64 @@ def plan_music_cmd(project_dir: Path, force: bool) -> None:
     )
 
 
+@main.command("plan-motion")
+@click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@_profile_option
+@click.option("--force", is_flag=True, help="Replan motion even if motion_plan.json exists")
+@_with_project_log("plan-motion")
+def plan_motion_cmd(project_dir: Path, force: bool) -> None:
+    """Plan what moves in each beat (LLM pass over the planned scenes)."""
+    from content_machine.motion_planner import (
+        motion_plan_path,
+        motion_render_estimate,
+        plan_motion,
+    )
+
+    plan = plan_motion(project_dir, force=force)
+    log_artifact(motion_plan_path(project_dir), note=f"{len(plan.beats)} beats")
+    click.echo(motion_render_estimate(plan))
+
+
+@main.command("list-motion")
+@click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+def list_motion_cmd(project_dir: Path) -> None:
+    """Show the planned clips: length, movement and the prompt LTX will get."""
+    from content_machine.motion_planner import load_motion_plan, motion_render_estimate
+    from content_machine.video_client import clip_path
+
+    plan = load_motion_plan(project_dir)
+    for beat in plan.beats:
+        rendered = clip_path(project_dir, beat.scene_id)
+        mark = "✓" if rendered.exists() else " "
+        click.echo(
+            f"{mark} scene {beat.scene_id:>3}  {beat.start:7.2f}s  "
+            f"{beat.seconds:.2f}s / {beat.frames}f  {beat.motion_reason}"
+        )
+        click.echo(f"     {beat.prompt}")
+    click.echo("")
+    click.echo(motion_render_estimate(plan))
+
+
+@main.command("generate-clips")
+@click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@_profile_option
+@click.option(
+    "--force",
+    is_flag=True,
+    help="Re-render clips that already exist (an 11-hour phase is not cheap to repeat)",
+)
+@_with_project_log("generate-clips")
+def generate_clips_cmd(project_dir: Path, force: bool) -> None:
+    """Render every planned beat as an LTX image-to-video clip."""
+    from content_machine.video_client import generate_clips
+
+    paths = generate_clips(project_dir, force=force)
+    for path in paths:
+        if path.exists():
+            log_artifact(path)
+    click.echo(f"Rendered {sum(1 for p in paths if p.exists())}/{len(paths)} clips")
+
+
 @main.command("generate-music")
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
 @click.option("--force", is_flag=True, help="Re-render cues that already exist")
@@ -567,6 +704,7 @@ def cleanup_project_cmd(project_dir: Path) -> None:
 
 @main.command()
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@_profile_option
 @click.option("--output", "output_name", default="output.mp4")
 @click.option(
     "--captions/--no-captions",
@@ -605,11 +743,19 @@ def generate_captions_cmd(project_dir: Path) -> None:
 
 @main.command()
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@_profile_option
+@click.option(
+    "--output",
+    "output_name",
+    default="output.mp4",
+    help="Video filename; give a second profile its own (e.g. output-shorts.mp4)",
+)
 @click.option("--max-scenes", type=int, default=None)
 @click.option("--force", is_flag=True)
 @_with_project_log("run")
 def run(
     project_dir: Path,
+    output_name: str,
     max_scenes: int | None,
     force: bool,
 ) -> None:
@@ -619,6 +765,7 @@ def run(
         motion_mode=default_motion_mode(),
         max_scenes=max_scenes,
         force=force,
+        output_name=output_name,
     )
     log_artifact(out)
     click.echo(f"Wrote {out}")

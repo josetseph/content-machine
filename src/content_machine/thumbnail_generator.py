@@ -15,9 +15,20 @@ from content_machine.thumbnail_planner import (
 from content_machine.thumbnail_text import composite_overlay_text, save_within_budget
 
 
+def thumbnails_dir(project_dir: Path) -> Path:
+    """Per-profile thumbnail directory (a 16:9 plate is not a 9:16 plate)."""
+    from content_machine.profiles import scoped_artifact_dir
+
+    return scoped_artifact_dir(
+        Path(project_dir) / "thumbnails",
+        legacy_patterns=("thumbnail.png", "thumbnail_raw.png"),
+        legacy_dir=Path(project_dir),
+    )
+
+
 def thumbnail_image_path(project_dir: Path) -> Path:
     """Final upload artifact — captioned."""
-    return project_dir / "thumbnail.png"
+    return thumbnails_dir(project_dir) / "thumbnail.png"
 
 
 def thumbnail_render_path(project_dir: Path) -> Path:
@@ -27,7 +38,7 @@ def thumbnail_render_path(project_dir: Path) -> Path:
     never draws the caption twice, and this plate doubles as the opening frame of
     the video intro (it is the exact image the viewer clicked, minus the text).
     """
-    return project_dir / "thumbnail_raw.png"
+    return thumbnails_dir(project_dir) / "thumbnail_raw.png"
 
 
 def _upload_size() -> tuple[tuple[int, int] | None, int | None]:

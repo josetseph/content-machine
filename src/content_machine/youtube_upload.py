@@ -208,7 +208,7 @@ def collect_upload_payload(
 
     return YoutubeUploadPayload(
         video_path=video,
-        title=title,
+        title=_apply_title_suffix(title),
         description=description,
         thumbnail_path=thumb,
         tags=_tags_from_project(project_dir),
@@ -216,8 +216,27 @@ def collect_upload_payload(
 
 
 def _category_id() -> str:
+    """Category for this upload — the profile may override the youtube default."""
+    from content_machine.profiles import active_profile
+
     cfg = load_config().get("youtube") or {}
-    return str(cfg.get("category_id") or "22")
+    profile_cat = active_profile().upload.get("category_id")
+    return str(profile_cat or cfg.get("category_id") or "22")
+
+
+def _apply_title_suffix(title: str) -> str:
+    """Append the profile's title suffix (e.g. ' #Shorts'), inside YouTube's 100."""
+    from content_machine.profiles import active_profile
+
+    suffix = str(active_profile().upload.get("title_suffix") or "")
+    if not suffix or title.strip().endswith(suffix.strip()):
+        return title
+    if len(title) + len(suffix) > 100:
+        raise RuntimeError(
+            f"Title plus profile suffix {suffix!r} exceeds 100 characters "
+            f"({len(title) + len(suffix)}). Shorten the title in title.txt."
+        )
+    return f"{title}{suffix}"
 
 
 def _media_file_upload(path: Path, *, mimetype: str, resumable: bool = False) -> Any:

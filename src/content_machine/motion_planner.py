@@ -1,0 +1,368 @@
+"""LLM pass: what moves in each beat, for LTX-2.5 image-to-video.
+
+This is deliberately a SECOND pass over the same ``Scene`` objects rather than
+a change to plan-scenes. The scene planner forbids motion in still prompts and
+should keep doing so: a still prompt that describes movement renders a blurred
+or mid-stride frame, which then becomes a bad first frame for the clip. So the
+still stays frozen and this pass says what happens next.
+
+Everything the model needs is already on the scene — ``action``, ``camera`` and
+``emotion`` — plus the narration the clip plays under. Nothing here re-describes
+appearance: the still is the first frame and already carries it.
+
+Two rules from the LTX docs are load-bearing and non-obvious:
+
+* name the continuous ambient bed **and** the effects tied to the action, or the
+  model invents its own soundtrack;
+* always say "no music" (appended by ``MotionBeat.prompt``), or LTX scores the
+  scene against the ACE-Step bed that gets mixed under the finished video.
+
+Clip length is not the LLM's decision. Each beat is generated at the length its
+cue window actually needs, rounded to a frame count LTX accepts (``n % 8 == 1``)
+and clamped to the measured 5-second ceiling. See docs/motion-plan.md.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+from content_machine.config import load_config
+from content_machine.cue_timing import motion_frame_count
+from content_machine.llm_client import LLMClient
+from content_machine.llm_instructions import MOTION_PLANNING_RULES
+from content_machine.models import MotionBeat, MotionPlan, Scene, SceneManifest
+from content_machine.progress import current_reporter
+from content_machine.project_style import load_project_style
+
+_JSON_ONLY = "Return JSON only. No reasoning, planning, or markdown outside the JSON."
+
+MOTION_PLAN_PATH = "motion_plan.json"
+_PARTIAL_PATH = "motion_plan.partial.json"
+
+# Words that break a single continuous shot, or ask for audio the mix already owns.
+_CUT_WORDS = (
+    "cut to", "cuts to", "then the scene", "the scene shifts", "meanwhile",
+    "flashback", "montage", "next shot", "second shot", "another shot",
+    "transition to", "dissolve to", "jump to",
+)
+_MUSIC_WORDS = (
+    "music", "score", "soundtrack", "song", "melody", "piano", "strings",
+    "guitar", "drums", "orchestra", "synth", "violin", "cello",
+)
+_SPEECH_WORDS = ("dialogue", "voiceover", "voice-over", "narration", "narrator", "lyrics")
+_TEXT_WORDS = ("subtitle", "caption", "watermark", "logo", "text overlay", "on-screen text")
+_NEGATIONS = (" no ", " not ", " never ", "without ", "avoid ", "free of ")
+
+
+def motion_plan_path(project_dir: Path) -> Path:
+    return Path(project_dir) / MOTION_PLAN_PATH
+
+
+def _partial_path(project_dir: Path) -> Path:
+    return Path(project_dir) / _PARTIAL_PATH
+
+
+def load_motion_plan(project_dir: Path) -> MotionPlan:
+    path = motion_plan_path(project_dir)
+    if not path.exists():
+        raise FileNotFoundError(
+            f"Missing {path}. Run: content-machine plan-motion {project_dir}"
+        )
+    return MotionPlan.model_validate_json(path.read_text())
+
+
+def motion_cfg() -> dict[str, Any]:
+    return (load_config().get("video") or {}).get("motion") or {}
+
+
+def clip_frames_for(seconds: float) -> tuple[int, float]:
+    """(frames, actual seconds) for a beat that occupies ``seconds`` of timeline."""
+    cfg = motion_cfg()
+    fps = int((load_config().get("video") or {}).get("fps", 24))
+    frames = motion_frame_count(
+        seconds,
+        fps=fps,
+        min_seconds=float(cfg.get("min_seconds", 2.0)),
+        max_seconds=float(cfg.get("max_seconds", 5.0)),
+    )
+    return frames, (frames - 1) / fps
+
+
+def plan_motion(
+    project_dir: Path,
+    force: bool = False,
+    unload_after: bool = True,
+) -> MotionPlan:
+    """One motion beat per scene, checkpointed so a long plan can resume."""
+    project_dir = Path(project_dir)
+    out = motion_plan_path(project_dir)
+    if out.exists() and not force:
+        print(f"Skipping plan-motion (exists): {out}", flush=True)
+        return load_motion_plan(project_dir)
+
+    manifest_path = project_dir / "scene_manifest.json"
+    if not manifest_path.exists():
+        raise FileNotFoundError(
+            f"Missing {manifest_path}. Run plan-scenes first — motion is a second "
+            "pass over planned scenes, not a replacement for them."
+        )
+    manifest = SceneManifest.model_validate_json(manifest_path.read_text())
+    scenes = manifest.scenes
+    if not scenes:
+        raise RuntimeError("scene_manifest.json has no scenes to animate.")
+
+    from content_machine.profiles import active_profile
+
+    style = load_project_style(project_dir)
+    style_prompt = " ".join(str(style.get("style_prompt", "")).split()).strip()
+    fps = int((load_config().get("video") or {}).get("fps", 24))
+    reporter = current_reporter()
+
+    beats = [] if force else _load_partial(project_dir, scenes)
+    if beats:
+        reporter.log(f"Resuming plan-motion from beat {len(beats) + 1}/{len(scenes)}…")
+
+    try:
+        client = LLMClient()
+        client.require_configured_model()
+        system = f"{MOTION_PLANNING_RULES} {_JSON_ONLY}"
+
+        for i in range(len(beats), len(scenes)):
+            scene = scenes[i]
+            frames, seconds = clip_frames_for(float(scene.end) - float(scene.start))
+            reporter.log(
+                f"Planning motion {i + 1}/{len(scenes)} "
+                f"(scene {scene.id}, {seconds:.2f}s / {frames}f)…"
+            )
+            beat = _plan_one_beat(
+                client,
+                system,
+                scene=scene,
+                index=i,
+                total=len(scenes),
+                seconds=seconds,
+                frames=frames,
+                style_prompt=style_prompt,
+                project_dir=project_dir,
+            )
+            beats.append(beat)
+            _save_partial(project_dir, beats)
+
+        plan = MotionPlan(fps=fps, profile=active_profile().name, beats=beats)
+        out.write_text(plan.model_dump_json(indent=2))
+        _partial_path(project_dir).unlink(missing_ok=True)
+        reporter.log(
+            f"Wrote motion plan → {out} "
+            f"({len(plan.beats)} clips, {plan.total_seconds / 60:.1f} min of video)"
+        )
+        return plan
+    finally:
+        if unload_after:
+            LLMClient().unload_models()
+
+
+def _plan_one_beat(
+    client: LLMClient,
+    system: str,
+    *,
+    scene: Scene,
+    index: int,
+    total: int,
+    seconds: float,
+    frames: int,
+    style_prompt: str,
+    project_dir: Path,
+) -> MotionBeat:
+    payload: dict[str, Any] = {
+        "clip": {
+            "index": index,
+            "of": total,
+            "seconds": round(seconds, 2),
+            "note": (
+                f"The clip is {seconds:.2f} seconds long. Choose an action that "
+                "completes inside it — a longer action will be cut off mid-movement."
+            ),
+        },
+        "still": {
+            "narration": scene.narration,
+            "location": scene.location,
+            "action": scene.action,
+            "camera": scene.camera,
+            "emotion": scene.emotion,
+            "characters": scene.characters,
+            "objects": scene.objects,
+        },
+        "style_prompt": style_prompt,
+    }
+
+    last_error: Exception | None = None
+    base_temp = client.temperature
+    beat: MotionBeat | None = None
+    for attempt in range(1, 4):
+        body = dict(payload)
+        if last_error is not None:
+            body["previous_attempt_rejected"] = True
+            body["fix"] = f"{last_error} Return a NEW motion plan that fixes this."
+            client.temperature = min(0.85, base_temp + 0.2 * attempt)
+        try:
+            data = client.complete_json(system, json.dumps(body, separators=(",", ":")))
+            beat = _assemble_beat(
+                data,
+                scene=scene,
+                seconds=seconds,
+                frames=frames,
+                project_dir=project_dir,
+            )
+            validate_beat(beat)
+            break
+        except (RuntimeError, ValueError, TypeError) as exc:
+            last_error = exc
+            beat = None
+            print(
+                f"Motion beat for scene {scene.id} rejected "
+                f"(attempt {attempt}/3): {exc}",
+                flush=True,
+            )
+    client.temperature = base_temp
+    if beat is None:
+        assert last_error is not None
+        raise last_error
+    return beat
+
+
+def _assemble_beat(
+    raw: Any,
+    *,
+    scene: Scene,
+    seconds: float,
+    frames: int,
+    project_dir: Path,
+) -> MotionBeat:
+    if not isinstance(raw, dict):
+        raise RuntimeError("Motion plan response was not a JSON object.")
+    detail = raw.get("motion") if isinstance(raw.get("motion"), dict) else raw
+    return MotionBeat(
+        scene_id=scene.id,
+        start=float(scene.start),
+        end=float(scene.end),
+        seconds=round(seconds, 3),
+        frames=frames,
+        subject_motion=_clean(detail.get("subject_motion")),
+        camera=_clean(detail.get("camera")),
+        hold=_clean(detail.get("hold")),
+        ambience=_clean(detail.get("ambience")),
+        effects=_clean(detail.get("effects")),
+        motion_reason=_clean(detail.get("motion_reason")),
+        seed=_stable_seed(project_dir, scene.id),
+    )
+
+
+def validate_beat(beat: MotionBeat) -> None:
+    """Reject the failure modes that cost a 40-minute render to discover."""
+    if len(beat.subject_motion.split()) < 6:
+        raise RuntimeError(
+            "subject_motion is too thin — describe the movement itself "
+            "(direction, body part, pace, what it disturbs)."
+        )
+    if not beat.camera:
+        raise RuntimeError("camera is required ('locked-off static' is a valid answer).")
+    if not beat.hold:
+        raise RuntimeError(
+            "hold is required — name what must stay identical, or the clip drifts."
+        )
+    if not beat.ambience or not beat.effects:
+        raise RuntimeError(
+            "Both ambience (the continuous bed) and effects (tied to this action) "
+            "are required; LTX samples audio jointly with the picture."
+        )
+
+    picture = f"{beat.subject_motion} {beat.camera} {beat.hold}".lower()
+    audio = f"{beat.ambience} {beat.effects}".lower()
+    whole = f"{picture} {audio}"
+
+    for phrase in _CUT_WORDS:
+        if phrase in whole:
+            raise RuntimeError(
+                f"{phrase!r} asks for a second shot. One clip is one continuous shot."
+            )
+    hits = [w for w in _MUSIC_WORDS if w in audio]
+    if hits:
+        raise RuntimeError(
+            f"Audio names music {hits} — a scored bed is mixed under the whole video "
+            "and clip music fights it. Describe ambience and action sounds only."
+        )
+    hits = [w for w in _SPEECH_WORDS if w in audio]
+    if hits:
+        raise RuntimeError(f"Audio names speech {hits}; the narration is already recorded.")
+    hits = [w for w in _TEXT_WORDS if w in whole]
+    if hits:
+        raise RuntimeError(f"Motion mentions on-screen text {hits}; captions are burned later.")
+    hits = [n.strip() for n in _NEGATIONS if n in f" {picture} "]
+    if hits:
+        raise RuntimeError(
+            f"Negation {hits} in the picture description — there is no negative prompt "
+            "here, so naming what to avoid makes it likelier. Say what happens instead."
+        )
+
+
+def _clean(value: Any) -> str:
+    return " ".join(str(value or "").split()).strip()
+
+
+def _stable_seed(project_dir: Path, scene_id: int) -> int:
+    digest = hashlib.sha256(
+        f"{Path(project_dir).name}|motion|{scene_id}".encode()
+    ).hexdigest()
+    return int(digest[:8], 16) % (2**31 - 1)
+
+
+def _load_partial(project_dir: Path, scenes: list[Scene]) -> list[MotionBeat]:
+    """Contiguous prefix of a checkpointed plan that still matches these scenes."""
+    path = _partial_path(project_dir)
+    if not path.exists():
+        return []
+    try:
+        raw = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError):
+        return []
+    items = raw.get("beats") if isinstance(raw, dict) else None
+    if not isinstance(items, list):
+        return []
+
+    kept: list[MotionBeat] = []
+    for i, item in enumerate(items):
+        if i >= len(scenes):
+            break
+        try:
+            beat = MotionBeat.model_validate(item)
+        except Exception:
+            break
+        scene = scenes[i]
+        # A checkpoint written against an older scene plan must not be stitched
+        # into a new one — the windows (and so the clip lengths) have moved.
+        if beat.scene_id != scene.id or abs(beat.start - float(scene.start)) > 0.05:
+            break
+        kept.append(beat)
+    return kept
+
+
+def _save_partial(project_dir: Path, beats: list[MotionBeat]) -> None:
+    _partial_path(project_dir).write_text(
+        json.dumps({"beats": [b.model_dump() for b in beats]}, indent=2) + "\n"
+    )
+
+
+def motion_render_estimate(plan: MotionPlan) -> str:
+    """Human-readable budget line — the number people actually need up front.
+
+    39.3 min/clip is the measured tuned figure on the reference machine (M3,
+    24 GB): phase-batched, decode-tiled, 5-second clips.
+    """
+    minutes = len(plan.beats) * 39.3
+    return (
+        f"{len(plan.beats)} clips, {plan.total_seconds:.0f}s of video — "
+        f"roughly {minutes / 60:.1f} h at 39.3 min/clip"
+    )

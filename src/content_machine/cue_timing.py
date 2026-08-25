@@ -269,6 +269,50 @@ def split_long_holds(
     return [c for c, _ in entries]
 
 
+def valid_motion_frames(seconds: float, *, fps: int) -> int:
+    """Largest valid frame count that does not exceed ``seconds``."""
+    frames = int(float(seconds) * fps) + 1
+    return max(9, ((frames - 1) // 8) * 8 + 1)
+
+
+def motion_frame_count(
+    seconds: float,
+    *,
+    fps: int,
+    min_seconds: float,
+    max_seconds: float,
+) -> int:
+    """Frames for one LTX clip covering ``seconds`` of timeline.
+
+    LTX only accepts lengths where ``n % 8 == 1`` (49f/2s, 73f/3s, 97f/4s,
+    121f/5s at 24 fps). The window is clamped into [min, max] and rounded UP to
+    the next valid length, so a clip is as long as its beat needs and never
+    longer than the memory ceiling allows.
+
+    Up rather than down on purpose: the leftover is at most a third of a second
+    either way, and the assembler trims an over-long clip invisibly at the cut,
+    where padding a short one would freeze a frame on screen.
+    """
+    if fps <= 0:
+        raise ValueError("fps must be positive")
+    lo, hi = float(min_seconds), float(max_seconds)
+    if lo > hi:
+        raise ValueError(f"min_seconds {lo} exceeds max_seconds {hi}")
+    want = min(max(float(seconds), lo), hi)
+    lo_frames = valid_motion_frames(lo, fps=fps)
+    hi_frames = valid_motion_frames(hi, fps=fps)
+    target = want * fps + 1
+    # Round up to the next n where (n - 1) is a multiple of 8.
+    frames = -(-int(_ceil_int(target - 1)) // 8) * 8 + 1
+    return max(lo_frames, min(hi_frames, frames))
+
+
+def _ceil_int(value: float) -> int:
+    """Ceil with a hair of tolerance, so 24.000000001 frames is not 25."""
+    rounded = round(value)
+    return rounded if abs(value - rounded) < 1e-6 else int(value) + (value > int(value))
+
+
 def timeline_duration(aligned: AlignedTiming) -> float:
     if aligned.total_duration > 0:
         return float(aligned.total_duration)

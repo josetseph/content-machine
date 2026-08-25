@@ -1,3 +1,11 @@
+# Visual style for the whole project.
+#   template: a slug from styles/ (see: content-machine list-styles)
+#   null    : fall back to the project's own style_brief.txt
+# Either way the brief is expanded into style.yaml by plan-style, so the rest of
+# the pipeline is unchanged. --style on plan-style overrides this for one run.
+style:
+  template: null
+
 comfyui:
   host: 127.0.0.1
   port: 8188
@@ -44,7 +52,9 @@ comfyui:
         decode: ["11", "samples"]
         save: ["151", "filename_prefix"]
   output_dir: /Volumes/NAS/Projects/ComfyUI/output
-  input_dir: /Users/josetseph/ComfyUI-Shared/input
+  # ComfyUI's --input-directory. Motion start frames are copied here so LoadImage
+  # can read them (it only resolves names under the input directory).
+  input_dir: /Volumes/NAS/Projects/ComfyUI/input
 
 # Direct Qwen3-TTS Base clone (no ComfyUI / no VoiceDesign). Install: pip install qwen-tts soundfile
 tts:
@@ -63,6 +73,15 @@ tts:
   do_sample: true
   top_p: 0.8
   temperature: 0.9
+
+# FullStop punctuation restore before TTS (not the 12B story LLM).
+# Weights live on the NAS — never ~/.cache/huggingface.
+punctuation:
+  enabled: true
+  model_path: /Volumes/NAS/Projects/models/fullstop-punctuation-multilang-large
+  model_id: oliverguhr/fullstop-punctuation-multilang-large
+  hf_home: /Volumes/NAS/Projects/models/huggingface
+  chunk_words: 230
 
 whisper:
   # Shared models root on NAS (faster-whisper downloads CT2 bundles here when needed).
@@ -95,8 +114,11 @@ alignment:
 
 scene_planner:
   max_scenes_per_minute: 20
-  # Soft cap: after cue resolve, auto-insert mid-cues so no still holds longer than this.
-  max_hold_sec: 7.0
+  # Soft cap: after cue resolve, auto-insert mid-cues so no beat holds longer
+  # than this. 5.0 is the LTX ceiling (no clip can exceed it), so a beat that
+  # cannot be split is the only case that ever freezes a frame. There is no
+  # floor — short beats get short clips.
+  max_hold_sec: 5.0
 
 character_planning:
   similarity_threshold: 0.72
@@ -141,6 +163,11 @@ music:
   # the narrator speaks and lets it swell back in the gaps.
   bed_gain_db: -20
   duck: true
+  # LTX generates its foley jointly with the picture, so it lands sub-frame
+  # accurate. The clips' audio is demuxed and mixed in as a third input to the
+  # same ducking chain — which is what makes baked-in clip audio levellable.
+  sfx_enabled: true
+  sfx_gain_db: -8
 
 thumbnail:
   # Render size — matches video.resolution so thumbnail_raw.png doubles as the
@@ -169,9 +196,91 @@ youtube:
   category_id: "22"
 
 video:
-  motion_mode: scene
-  resolution: 1920x1080
+  # scene  — every beat holds its still (no ComfyUI video model needed)
+  # motion — every beat is an LTX-2.5 image-to-video clip; stills become the
+  #          start frames, and _hold_image is failure recovery only.
+  motion_mode: motion
   fps: 24
+
+  # Output profile: one pipeline, two shapes of video. Both are first-class and
+  # chosen per run (--profile), stored in the project's profile.txt.
+  # resolution        — the finished timeline
+  # still_resolution  — what the image backend renders (scaled at assembly)
+  # motion_resolution — what LTX generates; BOTH dimensions must divide by 64,
+  #                     because pass 1 samples at half size and upsamples x2
+  # framing           — appended to every still prompt; a 16:9 composition
+  #                     cropped to 9:16 loses its subject, so vertical runs must
+  #                     ask for a vertical composition rather than crop one
+  profile: landscape
+  profiles:
+    landscape:
+      label: 16:9 landscape (YouTube)
+      aspect: "16:9"
+      resolution: 1920x1080
+      still_resolution: 1280x720
+      motion_resolution: 1280x704
+      target_seconds: 300
+      end_card: true
+      framing: ""
+      captions:
+        font_size: 48
+        margin_v: 80
+        max_chars_per_line: 42
+      upload:
+        category_id: "22"
+        title_suffix: ""
+    shorts:
+      label: 9:16 vertical (YouTube Shorts)
+      aspect: "9:16"
+      resolution: 1080x1920
+      still_resolution: 768x1344
+      motion_resolution: 704x1216
+      target_seconds: 90
+      end_card: false
+      framing: >-
+        Vertical 9:16 composition: stage the subject in the tall centre of the
+        frame with headroom above and floor below, keep the essential action
+        inside the middle third, and let the setting fall away above and below
+        rather than spreading across the width.
+      captions:
+        font_size: 72
+        margin_v: 420
+        max_chars_per_line: 24
+      thumbnail:
+        width: 1080
+        height: 1920
+        upload_width: 720
+        upload_height: 1280
+      upload:
+        category_id: "22"
+        title_suffix: " #Shorts"
+
+  # LTX-2.5 image-to-video. Every measurement behind these numbers is in
+  # docs/motion-plan.md — they are load-bearing, not taste.
+  motion:
+    text_workflow: comfy-ui/ltx_text.json
+    sample_workflow: comfy-ui/ltx_sample.json
+    decode_workflow: comfy-ui/ltx_decode.json
+    # 5 s is a hard ceiling, not a preference: at 193 frames the second pass
+    # exceeds the MPS 17.76 GiB single-allocation cap. Above it, swap dominates
+    # and cost per second of output rises (9.7 min/s vs 7.2 at 5 s).
+    max_seconds: 5.0
+    # Frame counts must satisfy n % 8 == 1. At 24 fps that is 49f/2s, 73f/3s,
+    # 97f/4s, 121f/5s; each clip is generated at the length its cue needs.
+    min_seconds: 2.0
+    # LTXVImgToVideoInplace on the first pass. 0.7 holds the start frame's
+    # composition while leaving the model room to move.
+    strength: 0.7
+    # VAEDecodeTiled: tile_size / overlap / temporal_size / temporal_overlap.
+    # Measured -24.6% on decode against the 512/64/64/16 default.
+    decode_tiling: [1024, 32, 64, 8]
+    # Longer dimension the start frame is resized to before LTXVPreprocess.
+    image_longer_side: 1536
+    img_compression: 18
+    negative_prompt: pc game, console game, video game, cartoon, childish, ugly
+    # Clips whose mp4 already exists are skipped. Turn off only to force a
+    # full re-render (an 11-hour sample phase is not cheap to repeat).
+    resume: true
   # Soft SRT/ASS from aligned_timing.json; burn ASS into output.mp4 on assemble.
   captions:
     enabled: true

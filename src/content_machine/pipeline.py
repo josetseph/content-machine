@@ -23,6 +23,7 @@ from content_machine.prompt_builder import (
 from content_machine.scene_planner import plan_scenes
 from content_machine.description_planner import plan_description
 from content_machine.music_client import music_enabled
+from content_machine.motion_planner import plan_motion
 from content_machine.music_planner import plan_music
 from content_machine.thumbnail_planner import plan_thumbnail
 from content_machine.title_planner import plan_title
@@ -174,7 +175,9 @@ def generate_voice_for_project(
     """Synthesize narration audio from script.txt via multi-voice dialogue turns.
 
     Auto-plans ``dialogue_script.json`` when missing, casts unique gendered
-    samples from ``voice samples/{male,female}/`` into ``voices/``, then clones.
+    samples from ``voice samples/{male,female}/`` into ``voices/``, restores
+    pause punctuation with NAS-local FullStop (does not rewrite ``script.txt``),
+    then clones.
     """
     from content_machine.dialogue_planner import (
         NARRATOR_SPEAKER,
@@ -223,6 +226,16 @@ def generate_voice_for_project(
     finally:
         unload_llm_models()
 
+    from content_machine.punctuate import punctuation_enabled, punctuate_turns
+
+    turn_texts = [str(turn.get("text") or "").strip() for turn in turns_raw]
+    if punctuation_enabled():
+        print(
+            f"Restoring TTS punctuation ({len(turn_texts)} turn(s), FullStop on NAS)…",
+            flush=True,
+        )
+        turn_texts = punctuate_turns(turn_texts)
+
     client = QwenTtsClient()
     try:
         base_path = client.require_base_model_path()
@@ -241,7 +254,7 @@ def generate_voice_for_project(
     for i, turn in enumerate(turns_raw):
         sp = str(turn.get("speaker") or NARRATOR_SPEAKER)
         sv = voice_by_key[sp.lower()]
-        text = str(turn.get("text") or "").strip()
+        text = turn_texts[i]
         if not text:
             raise RuntimeError(
                 f"dialogue_script.json turn {i} (speaker {sp!r}) has no text."
@@ -269,12 +282,16 @@ def generate_voice_for_project(
     return path
 
 
-def initialize_project(project_dir: Path, force: bool = False) -> None:
+def initialize_project(
+    project_dir: Path, force: bool = False, template: str | None = None
+) -> None:
     """Load the LLM once for plan-style (skips existing outputs)."""
     print("=== initialize-project (LLM: style) ===", flush=True)
     try:
         print("--- plan-style ---", flush=True)
-        ensure_project_style(project_dir, force=force, unload_after=False)
+        ensure_project_style(
+            project_dir, force=force, unload_after=False, template=template
+        )
     finally:
         unload_llm_models()
     print("=== initialize-project complete ===", flush=True)
@@ -317,6 +334,9 @@ def prepare_project(
         if music_enabled():
             print("--- plan-music ---", flush=True)
             plan_music(project_dir, force=force, unload_after=False)
+        if motion_enabled():
+            print("--- plan-motion ---", flush=True)
+            plan_motion(project_dir, force=force, unload_after=False)
     finally:
         unload_llm_models()
     print("=== prepare-project complete ===", flush=True)
@@ -330,6 +350,33 @@ def generate_music_for_project(project_dir: Path, force: bool = False) -> Path:
     cues = generate_music(project_dir, force=force)
     current_reporter().log(f"  {len(cues)} cues rendered")
     return build_soundtrack(project_dir, force=force)
+
+
+def motion_enabled(motion_mode: str | None = None) -> bool:
+    """True when this run animates every beat instead of holding stills."""
+    from content_machine.video_assembler import MOTION_MOTION_MODE
+
+    return (motion_mode or default_motion_mode()) == MOTION_MOTION_MODE
+
+
+def generate_clips_for_project(
+    project_dir: Path,
+    force: bool = False,
+) -> list[Path]:
+    """Plan motion (if needed) and render every beat's clip through LTX."""
+    from content_machine.motion_planner import (
+        load_motion_plan,
+        motion_plan_path,
+        motion_render_estimate,
+    )
+    from content_machine.video_client import generate_clips
+
+    if not motion_plan_path(project_dir).exists():
+        print("--- plan-motion ---", flush=True)
+        plan_motion(project_dir, force=force)
+    plan = load_motion_plan(project_dir)
+    print(f"--- generate-clips ({motion_render_estimate(plan)}) ---", flush=True)
+    return generate_clips(project_dir, plan=plan, force=force)
 
 
 def generate_all_images(
@@ -419,6 +466,9 @@ def run_pipeline(
         project_dir, force=force, max_scenes=max_scenes, characters_fresh=True
     )
     generate_all_images(project_dir, force=force, motion_mode=motion_mode)
+    if motion_enabled(motion_mode):
+        # Clips come before the mix: their foley is a third input to it.
+        generate_clips_for_project(project_dir, force=force)
     if music_enabled():
         print("--- generate-music ---", flush=True)
         generate_music_for_project(project_dir, force=force)

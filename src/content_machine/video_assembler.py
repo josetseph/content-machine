@@ -13,8 +13,24 @@ from content_machine.prompt_builder import load_image_manifest
 from content_machine.timing import format_time_range, resolve_image_png, scene_image_filename
 
 
+# video.motion_mode value that renders every beat as a generated clip.
+MOTION_MOTION_MODE = "motion"
+
+# Final audio track. Everything upstream carries whatever Qwen3-TTS produced —
+# 24 kHz mono — and muxing that straight through yields a file plenty of players
+# decode as silence, which is indistinguishable from "the video has no sound".
+# YouTube wants 48 kHz stereo AAC, so normalize at the one place every assemble
+# path passes through rather than trusting the source format.
+AUDIO_ARGS = ["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"]
+
+
 def images_dir_for(project_dir: Path) -> Path:
-    return project_dir / "images"
+    """Stills for the active profile — a 16:9 still is not a 9:16 still."""
+    from content_machine.profiles import scoped_artifact_dir
+
+    return scoped_artifact_dir(
+        Path(project_dir) / "images", legacy_patterns=("*.png",)
+    )
 
 
 def assemble_video(
@@ -107,6 +123,7 @@ def assemble_video(
             audio_duration,
             end_card=end_card,
             end_card_seconds=end_card_seconds,
+            project_dir=project_dir,
         )
 
     concat_list = clips_dir / "concat_list.txt"
@@ -120,7 +137,7 @@ def assemble_video(
         "ffmpeg", "-y",
         "-f", "concat", "-safe", "0", "-i", str(concat_list),
         "-i", str(audio),
-        "-c:a", "aac",
+        *AUDIO_ARGS,
         "-t", str(audio_duration),
         "-map", "0:v:0", "-map", "1:a:0",
     ]
@@ -167,7 +184,7 @@ def assemble_video(
                     "-map", f"[{overlay.out_label}]", "-map", "1:a:0",
                     "-c:v", "libx264", "-crf", "18",
                     "-pix_fmt", "yuv420p",
-                    "-c:a", "aac",
+                    *AUDIO_ARGS,
                     "-t", str(audio_duration),
                     str(output),
                 ]
@@ -184,7 +201,7 @@ def assemble_video(
                     "-i", str(audio),
                     "-i", str(srt),
                     "-c:v", "copy",
-                    "-c:a", "aac",
+                    *AUDIO_ARGS,
                     "-c:s", "mov_text",
                     "-t", str(audio_duration),
                     "-map", "0:v:0", "-map", "1:a:0", "-map", "2:0",
@@ -237,6 +254,7 @@ def _assemble_signature(
         cap_digest = hashlib.sha256(caption_file.read_bytes()).hexdigest()[:16]
     payload = {
         "mode": mode,
+        "audio_format": "/".join(AUDIO_ARGS),
         "concat": hashlib.sha256(concat_text.encode()).hexdigest()[:16],
         "captions": cap_digest,
         "audio": f"{audio.resolve()}:{audio.stat().st_mtime_ns}",
@@ -332,8 +350,14 @@ def _assemble_absolute_timeline(
     audio_duration: float,
     end_card: Path | None = None,
     end_card_seconds: float = 0.0,
+    project_dir: Path | None = None,
 ) -> list[Path]:
-    """Hold each still on the audio wall-clock from its cut-in until the next cut.
+    """Fill each beat's wall-clock window, from its cut-in until the next cut.
+
+    In ``scene`` mode the window holds the beat's still. In ``motion`` mode it
+    plays the beat's generated clip instead, and a still is only held when that
+    clip is missing — motion is not a design option there, it is every beat, and
+    ``_hold_image`` is failure recovery.
 
     ``end_card`` holds a final still (the captionless thumbnail plate) over the
     outro music, which plays after the last narrated word.
@@ -385,9 +409,19 @@ def _assemble_absolute_timeline(
                 f"@ {start:.2f}–{end:.2f}s ({frames} frames)"
             ),
         )
-        segment_files.append(
-            _hold_image(img, frames, width, height, fps, clips_dir, i)
+        clip = (
+            _motion_clip_for(project_dir, entry, min_frames=frames)
+            if motion_mode == MOTION_MOTION_MODE and project_dir is not None
+            else None
         )
+        if clip is not None:
+            segment_files.append(
+                _encode_clip(clip, frames, width, height, fps, clips_dir, i)
+            )
+        else:
+            segment_files.append(
+                _hold_image(img, frames, width, height, fps, clips_dir, i)
+            )
 
     if end_card is not None and end_card_seconds > 0:
         if not end_card.exists():
@@ -419,6 +453,70 @@ def _manifest_mode_hint(project_dir: Path, motion_mode: str) -> str:
         f"(found image_manifests/{suggested}.json). "
         f"Re-run assemble with --motion-mode {suggested}."
     )
+
+
+def _motion_clip_for(project_dir: Path | None, entry, *, min_frames: int) -> Path | None:
+    """The generated clip for this beat, or None to fall back to its still.
+
+    A clip that never rendered (OOM, or a pass that came out as morph soup and
+    was deleted) must not take the whole video down: the beat holds its still
+    for that window instead, and says so.
+    """
+    from content_machine.video_client import clip_path
+
+    if project_dir is None or entry.scene_id is None:
+        return None
+    clip = clip_path(project_dir, entry.scene_id)
+    if not clip.exists() or clip.stat().st_size == 0:
+        current_reporter().log(
+            f"    scene {entry.scene_id}: no clip at {clip.name} — holding the "
+            "still for this beat."
+        )
+        return None
+    return clip
+
+
+def _encode_clip(
+    clip: Path,
+    frames: int,
+    width: int,
+    height: int,
+    fps: int,
+    clips_dir: Path,
+    seg_id: int,
+) -> Path:
+    """Fit one generated clip to its window, matching the still segments exactly.
+
+    Segments are concatenated with a stream copy, so every one must share codec,
+    size, fps and pixel format. ``tpad`` clones the final frame indefinitely and
+    ``-frames:v`` cuts the result to length: an over-long clip is trimmed at the
+    cut (invisible), and a beat whose window could not be split below the
+    five-second ceiling freezes on its last frame rather than going black.
+    """
+    clips_dir.mkdir(parents=True, exist_ok=True)
+    out = clips_dir / f"segment_{seg_id:04d}.mp4"
+    meta = clips_dir / f"segment_{seg_id:04d}.meta"
+    signature = (
+        f"clip|{clip.resolve()}|{clip.stat().st_mtime_ns}|{frames}|"
+        f"{width}x{height}|{fps}"
+    )
+    if out.exists() and meta.exists() and meta.read_text() == signature:
+        return out
+    filt = (
+        f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+        f"crop={width}:{height},fps={fps},tpad=stop_mode=clone:stop=-1"
+    )
+    _run_ffmpeg(
+        [
+            "ffmpeg", "-y", "-i", str(clip),
+            "-vf", filt, "-frames:v", str(frames),
+            "-an",
+            "-c:v", "libx264", "-crf", "18",
+            "-pix_fmt", "yuv420p", str(out),
+        ]
+    )
+    meta.write_text(signature)
+    return out
 
 
 def _hold_image(
@@ -469,8 +567,13 @@ def _end_card_for(project_dir: Path, audio: Path) -> tuple[Path | None, float]:
     """
     from content_machine.music_mixer import outro_seconds, soundtrack_path
     from content_machine.music_planner import load_music_plan
+    from content_machine.profiles import active_profile
     from content_machine.thumbnail_generator import thumbnail_render_path
 
+    if not active_profile().end_card:
+        # Vertical profiles play to the last frame — a held plate reads as a
+        # stall in a feed that autoscrolls.
+        return None, 0.0
     if audio != soundtrack_path(project_dir):
         return None, 0.0
     try:

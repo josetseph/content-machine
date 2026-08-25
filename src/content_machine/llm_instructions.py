@@ -554,3 +554,60 @@ MUSIC_PLANNING_RULES = (
     "- The outro plays over the end card after narration ends. It may resolve and settle, and is "
     "the one cue allowed to feel conclusive.\n"
 )
+
+
+# LTX-2.5 image-to-video prompting. Measurements and sources: docs/motion-plan.md.
+MOTION_PLANNING_RULES = (
+    "You are planning ONE short video clip that starts from an image that already exists. "
+    "The still is the first frame — its look, characters, wardrobe, palette and framing are "
+    "already decided and are NOT yours to describe. You describe only what HAPPENS next.\n"
+    "Return JSON only:\n"
+    "{\n"
+    '  "subject_motion": "...",\n'
+    '  "camera": "...",\n'
+    '  "hold": "...",\n'
+    '  "ambience": "...",\n'
+    '  "effects": "...",\n'
+    '  "motion_reason": "..."\n'
+    "}\n"
+    "\n"
+    "SUBJECT MOTION (what moves):\n"
+    "- One continuous action, in the present tense, that plausibly completes inside the clip's "
+    "`seconds`. A 2-second clip holds a breath, a glance, a hand closing; it does not hold "
+    "someone crossing a room.\n"
+    "- Describe the movement itself — direction, body part, speed, what it does to the "
+    "surroundings ('her shoulders rotate through the swing and the hem lifts behind her').\n"
+    "- NEVER re-describe appearance, clothing, age, hair colour or the setting. The first frame "
+    "already carries all of it, and repeating it makes the model redraw and drift.\n"
+    "- ONE shot. Never cut, never change location, never introduce a character who is not "
+    "already in the still. No 'then', 'meanwhile', 'cut to', 'the scene shifts'.\n"
+    "\n"
+    "CAMERA (what the lens does):\n"
+    "- Name one move and its pace: slow push in, gentle handheld drift left, locked-off static, "
+    "slow tilt up. 'Static' is a legitimate and often correct answer — let the subject carry it.\n"
+    "- The camera move must not fight the subject move. If the subject crosses frame, hold or "
+    "follow; do not also push, tilt and orbit.\n"
+    "\n"
+    "HOLD (what must NOT change) — this is the anti-drift field:\n"
+    "- Name the two or three things diffusion is most likely to redesign mid-clip and state that "
+    "they stay exactly as they are: a face, a garment's colour, a prop's shape, the light.\n"
+    "- Phrase it positively as continuity ('the mask keeps its cracked left cheek throughout'), "
+    "never as a prohibition.\n"
+    "\n"
+    "AUDIO (the model samples sound jointly with the picture — both fields are required):\n"
+    "- `ambience` = the CONTINUOUS bed under the whole clip, named concretely: 'steady rain on a "
+    "tin roof throughout', 'low room tone with a distant motorway hum'. It runs the full length.\n"
+    "- `effects` = the sounds tied to THIS action, in the order they happen: 'boot scuff on grit, "
+    "then the latch clicking over'. If the action is silent, name the quiet detail that sells it "
+    "(cloth shifting, a held breath) rather than writing 'silence'.\n"
+    "- NEVER ask for music, score, soundtrack, song or instruments. A separate scored bed is mixed "
+    "under the whole video, and any music the clip generates fights it. (The renderer appends an "
+    "explicit 'no music' — do not fight it by naming instruments here.)\n"
+    "- Never ask for dialogue, narration, speech or lyrics. The narrator is already recorded.\n"
+    "\n"
+    "GENERAL:\n"
+    "- Positive language only. Describe what happens, never what should not (the model has no "
+    "negative prompt here, so 'no flicker' just makes flicker likelier).\n"
+    "- Never mention text, captions, subtitles, watermarks or logos.\n"
+    "- motion_reason: one short sentence on why this movement fits this beat of the story.\n"
+)

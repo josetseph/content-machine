@@ -6,9 +6,11 @@ import secrets
 from pathlib import Path
 from typing import Any
 
+from content_machine.config import load_config
 from content_machine.llm_client import LLMClient
 from content_machine.llm_instructions import DEFINITIVE_VISUAL_RULES, POSITIVE_ONLY_RULES
 from content_machine.sanitize import sanitize_visual_text
+from content_machine.style_templates import load_template
 from content_machine.project_style import (
     load_project_style,
     project_style_path,
@@ -19,12 +21,28 @@ from content_machine.project_style import (
 _JSON_ONLY = "Return JSON only. No reasoning, planning, or markdown outside the JSON."
 
 
-def read_style_brief(project_dir: Path) -> str:
+def read_style_brief(project_dir: Path, template: str | None = None) -> str:
+    """Resolve the brief to expand: template slug, else config, else style_brief.txt.
+
+    Templates in ``styles/`` are pre-written briefs, so picking one is
+    interchangeable with hand-writing ``style_brief.txt`` — both land in the same
+    LLM expansion below.
+    """
+    slug = (template or "").strip()
+    if not slug:
+        slug = str((load_config().get("style") or {}).get("template") or "").strip()
+    if slug:
+        tpl = load_template(slug)
+        print(f"Style template: {tpl.slug} ({tpl.label}, motion:{tpl.motion})", flush=True)
+        return tpl.brief
+
     path = style_brief_path(project_dir)
     if not path.exists():
         raise FileNotFoundError(
-            f"Missing {path}. Write a short style direction, e.g. "
-            "'The general style should be like Family Guy — flat cartoon, bold outlines.'"
+            f"Missing {path}. Either write a short style direction there, e.g. "
+            "'The general style should be like Family Guy — flat cartoon, bold outlines.', "
+            "or pick a ready-made one: set style.template in config/default.yaml "
+            "(see: content-machine list-styles)."
         )
     text = path.read_text().strip()
     if not text:
@@ -37,6 +55,7 @@ def plan_style_from_brief(
     brief: str | None = None,
     force: bool = False,
     unload_after: bool = True,
+    template: str | None = None,
 ) -> dict[str, Any]:
     """Expand a short style brief into a full project style.yaml via LLM."""
     out = project_style_path(project_dir)
@@ -45,7 +64,7 @@ def plan_style_from_brief(
         return load_project_style(project_dir)
 
     try:
-        brief_text = (brief or read_style_brief(project_dir)).strip()
+        brief_text = (brief or read_style_brief(project_dir, template=template)).strip()
         print("Planning project style from brief (LLM)...", flush=True)
         LLMClient().require_configured_model()
 
@@ -143,11 +162,14 @@ def ensure_project_style(
     project_dir: Path,
     force: bool = False,
     unload_after: bool = True,
+    template: str | None = None,
 ) -> Path:
-    """Expand style_brief.txt into style.yaml, or validate an existing style.yaml."""
+    """Expand the resolved style brief into style.yaml, or validate an existing one."""
     style_path = project_style_path(project_dir)
     if style_path.exists() and not force:
         load_project_style(project_dir)
         return style_path
-    plan_style_from_brief(project_dir, force=force, unload_after=unload_after)
+    plan_style_from_brief(
+        project_dir, force=force, unload_after=unload_after, template=template
+    )
     return style_path

@@ -1,8 +1,9 @@
 """Stitch scored cues into a soundtrack and duck it under the narration.
 
-Output is ``{project}/soundtrack.flac`` — narration plus ducked music, extended
-by the outro tail. ``assemble_video`` uses it in place of the raw narration when
-it exists, so the mixing lives here rather than in the assembler.
+Output is ``{project}/soundtrack.flac`` — narration plus ducked music (plus the
+generated clips' own foley, when there is any), extended by the outro tail.
+``assemble_video`` uses it in place of the raw narration when it exists, so the
+mixing lives here rather than in the assembler.
 
 Ducking uses ``sidechaincompress`` keyed off the narration: the voice pushes the
 music down whenever there is speech and it swells back in the gaps. A flat quiet
@@ -107,12 +108,89 @@ def build_music_bed(project_dir: Path, plan: MusicPlan, dest: Path) -> Path:
     return dest
 
 
+def sfx_enabled() -> bool:
+    return bool(_cfg().get("sfx_enabled", True))
+
+
+def sfx_bed_path(project_dir: Path) -> Path:
+    return Path(project_dir) / "music" / "_work" / "sfx.flac"
+
+
+def build_sfx_bed(
+    project_dir: Path,
+    dest: Path,
+    *,
+    duration: float,
+) -> Path | None:
+    """Lay every generated clip's foley on the timeline at its own cut-in.
+
+    LTX samples audio jointly with the picture, so a clip's sound is already
+    sub-frame accurate against its own frames — all this has to do is place each
+    clip's track at the beat's start and leave it there. That accuracy is why
+    there is no SFX library in this pipeline.
+
+    Returns None when there is nothing to place (no motion plan, no clips, or
+    clips that came back silent), so the caller mixes exactly as it did before.
+    """
+    from content_machine.audio_utils import extract_audio_track
+    from content_machine.video_client import clip_path
+
+    try:
+        from content_machine.motion_planner import load_motion_plan
+
+        plan = load_motion_plan(project_dir)
+    except (FileNotFoundError, ValueError):
+        return None
+
+    work = dest.parent
+    work.mkdir(parents=True, exist_ok=True)
+    tracks: list[tuple[float, Path]] = []
+    silent = 0
+    for beat in plan.beats:
+        clip = clip_path(project_dir, beat.scene_id)
+        if not clip.exists() or clip.stat().st_size == 0:
+            continue
+        track = extract_audio_track(clip, work / f"sfx_{beat.scene_id:04d}.flac")
+        if track is None:
+            silent += 1
+            continue
+        tracks.append((float(beat.start), track))
+
+    reporter = current_reporter()
+    if not tracks:
+        return None
+    if silent:
+        reporter.log(f"    {silent} clip(s) came back with no audio track — skipped.")
+
+    inputs: list[str] = []
+    chains: list[str] = []
+    labels: list[str] = []
+    for i, (start, track) in enumerate(tracks):
+        inputs += ["-i", str(track)]
+        delay_ms = max(0, int(round(start * 1000)))
+        # adelay wants one value per channel; ``all=1`` covers whatever it has.
+        chains.append(f"[{i}:a]aresample=48000,adelay={delay_ms}:all=1[s{i}]")
+        labels.append(f"[s{i}]")
+    chains.append(
+        f"{''.join(labels)}amix=inputs={len(tracks)}:"
+        f"duration=longest:normalize=0[sfx]"
+    )
+    _run([
+        "ffmpeg", "-y", *inputs,
+        "-filter_complex", ";".join(chains),
+        "-map", "[sfx]",
+        "-t", f"{max(0.1, duration):.3f}", str(dest),
+    ])
+    reporter.log(f"    foley: {len(tracks)} clip tracks placed → {dest.name}")
+    return dest
+
+
 def build_soundtrack(
     project_dir: Path,
     plan: MusicPlan | None = None,
     force: bool = False,
 ) -> Path:
-    """Narration + ducked music + outro tail → soundtrack.flac."""
+    """Narration + ducked music + clip foley + outro tail → soundtrack.flac."""
     from content_machine.music_planner import load_music_plan
     from content_machine.video_assembler import _find_audio
 
@@ -128,6 +206,7 @@ def build_soundtrack(
     reporter = current_reporter()
     cfg = _cfg()
     bed_gain = float(cfg.get("bed_gain_db", -20.0))
+    sfx_gain = float(cfg.get("sfx_gain_db", -8.0))
     duck = bool(cfg.get("duck", True))
     narration_seconds = get_audio_duration(narration)
     tail = outro_seconds(plan)
@@ -135,6 +214,11 @@ def build_soundtrack(
     work = project_dir / "music" / "_work"
     work.mkdir(parents=True, exist_ok=True)
     bed = build_music_bed(project_dir, plan, work / "bed.flac")
+    sfx = (
+        build_sfx_bed(project_dir, sfx_bed_path(project_dir), duration=narration_seconds)
+        if sfx_enabled()
+        else None
+    )
 
     outro_src = cue_audio_path(project_dir, plan.outro.index) if plan.outro else None
     if outro_src and not outro_src.exists():
@@ -142,9 +226,22 @@ def build_soundtrack(
 
     reporter.log(
         f"  Mixing soundtrack: {narration_seconds:.0f}s narration "
-        f"+ {tail:.0f}s outro, bed {bed_gain:+.0f} dB, "
-        f"{'sidechain ducking' if duck else 'flat bed'}"
+        f"+ {tail:.0f}s outro, bed {bed_gain:+.0f} dB"
+        + (f", foley {sfx_gain:+.0f} dB" if sfx else "")
+        + f", {'sidechain ducking' if duck else 'flat bed'}"
     )
+
+    # Music and foley are summed into one bed BEFORE the sidechain, so the
+    # narration ducks both with a single compressor — the clips' baked-in audio
+    # becomes a track you can level, which is the whole objection to it.
+    if sfx:
+        pre = (
+            f"[1:a]volume={bed_gain}dB[music];"
+            f"[2:a]volume={sfx_gain}dB[foley];"
+            f"[music][foley]amix=inputs=2:duration=longest:normalize=0,apad[bed];"
+        )
+    else:
+        pre = f"[1:a]volume={bed_gain}dB,apad[bed];"
 
     # Body = narration length only. The outro is concatenated afterwards, so the
     # final soundtrack runs narration + tail exactly once.
@@ -152,21 +249,19 @@ def build_soundtrack(
         # sidechaincompress: the narration copy [sc] pushes the bed down whenever
         # there is speech, and it recovers in the gaps.
         filt = (
-            f"[1:a]volume={bed_gain}dB,apad[bed];"
+            f"{pre}"
             f"[0:a]asplit=2[voice_out][sc];"
             f"[bed][sc]sidechaincompress="
             f"threshold=0.03:ratio=8:attack=20:release=400:makeup=1[ducked];"
             f"[voice_out][ducked]amix=inputs=2:duration=first:normalize=0[mix]"
         )
     else:
-        filt = (
-            f"[1:a]volume={bed_gain}dB,apad[bed];"
-            f"[0:a][bed]amix=inputs=2:duration=first:normalize=0[mix]"
-        )
+        filt = f"{pre}[0:a][bed]amix=inputs=2:duration=first:normalize=0[mix]"
 
     body = work / "body.flac"
     _run([
         "ffmpeg", "-y", "-i", str(narration), "-i", str(bed),
+        *(["-i", str(sfx)] if sfx else []),
         "-filter_complex", filt, "-map", "[mix]",
         "-t", f"{narration_seconds:.3f}", str(body),
     ])

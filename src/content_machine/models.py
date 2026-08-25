@@ -101,6 +101,67 @@ class ImageManifest(BaseModel):
     images: list[ImageManifestEntry] = Field(default_factory=list)
 
 
+class MotionBeat(BaseModel):
+    """One image-to-video clip: what moves, what the camera does, what holds.
+
+    The start frame is the beat's still, so nothing here describes appearance —
+    the picture already carries it. ``hold`` is the anti-drift field: naming what
+    must not change is what stops diffusion redesigning a face mid-clip.
+    """
+
+    scene_id: int
+    start: float
+    end: float
+    # Clip length actually generated, and its frame count (n % 8 == 1).
+    seconds: float
+    frames: int
+    subject_motion: str = ""
+    camera: str = ""
+    hold: str = ""
+    # LTX samples audio jointly with the picture: name the continuous bed AND
+    # the effects tied to the action, or the model invents its own score.
+    ambience: str = ""
+    effects: str = ""
+    # Why this movement fits this beat (planning aid; never rendered).
+    motion_reason: str = ""
+    seed: int = 0
+
+    @property
+    def prompt(self) -> str:
+        """The full LTX positive, assembled deterministically from the fields.
+
+        Built here rather than stored so a rule change (e.g. the mandatory
+        "no music") applies to plans that already exist on disk.
+        """
+        parts = [
+            "Use the provided start image as the first frame.",
+            self.subject_motion.strip(),
+            self.camera.strip(),
+            self.hold.strip(),
+        ]
+        audio = ", ".join(p for p in (self.ambience.strip(), self.effects.strip()) if p)
+        if audio:
+            parts.append(f"Audio: {audio}, no music.")
+        else:
+            parts.append("Audio: no music.")
+        return " ".join(p for p in parts if p)
+
+
+class MotionPlan(BaseModel):
+    """Motion pass over an existing scene manifest — one beat per still."""
+
+    fps: int = 24
+    profile: str = ""
+    beats: list[MotionBeat] = Field(default_factory=list)
+
+    def by_scene(self) -> dict[int, MotionBeat]:
+        return {b.scene_id: b for b in self.beats}
+
+    @property
+    def total_seconds(self) -> float:
+        return sum(b.seconds for b in self.beats)
+
+
 class BenchmarkEntry(BaseModel):
     # Strict so a producer passing unknown fields fails loudly instead of
     # silently recording empty entries.

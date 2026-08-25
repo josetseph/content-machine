@@ -1,0 +1,109 @@
+{
+  "127": {
+    "inputs": {
+      "vae_name": "ltx-2.5-video-vae-bf16.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load Video VAE"
+    }
+  },
+  "128": {
+    "inputs": {
+      "vae_name": "ltx-2.5-audio-vae-bf16.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load Audio VAE"
+    }
+  },
+  "216": {
+    "inputs": {
+      "latent_file": "placeholder.latent",
+      "path": ""
+    },
+    "class_type": "LoadLatentUpload",
+    "_meta": {
+      "title": "Load Latent (video)"
+    }
+  },
+  "217": {
+    "inputs": {
+      "latent_file": "placeholder.latent",
+      "path": ""
+    },
+    "class_type": "LoadLatentUpload",
+    "_meta": {
+      "title": "Load Latent (audio)"
+    }
+  },
+  "374": {
+    "inputs": {
+      "samples": [
+        "216",
+        0
+      ],
+      "vae": [
+        "127",
+        0
+      ],
+      "tile_size": 1024,
+      "overlap": 32,
+      "temporal_size": 64,
+      "temporal_overlap": 8
+    },
+    "class_type": "VAEDecodeTiled",
+    "_meta": {
+      "title": "VAE Decode (Tiled)"
+    }
+  },
+  "358": {
+    "inputs": {
+      "samples": [
+        "217",
+        0
+      ],
+      "audio_vae": [
+        "128",
+        0
+      ]
+    },
+    "class_type": "LTXVAudioVAEDecode",
+    "_meta": {
+      "title": "LTXV Audio VAE Decode"
+    }
+  },
+  "370": {
+    "inputs": {
+      "images": [
+        "374",
+        0
+      ],
+      "audio": [
+        "358",
+        0
+      ],
+      "fps": 24.0,
+      "bit_depth": 8
+    },
+    "class_type": "CreateVideo",
+    "_meta": {
+      "title": "Create Video"
+    }
+  },
+  "75": {
+    "inputs": {
+      "video": [
+        "370",
+        0
+      ],
+      "filename_prefix": "video/ltx_clip",
+      "format": "auto",
+      "codec": "auto"
+    },
+    "class_type": "SaveVideo",
+    "_meta": {
+      "title": "Save Video"
+    }
+  }
+}

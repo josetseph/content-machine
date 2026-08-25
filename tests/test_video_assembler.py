@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from content_machine.thumbnail_generator import thumbnail_render_path
 from content_machine.video_assembler import (
     _caption_burn_vf,
     _ffmpeg_filter_path,
@@ -99,7 +100,8 @@ def test_end_card_uses_the_thumbnail_plate_and_outro_length(tmp_path):
             outro=MusicCue(index=1, start=60, end=72, caption="x"),
         ).model_dump_json()
     )
-    plate = tmp_path / "thumbnail_raw.png"
+    plate = thumbnail_render_path(tmp_path)
+    plate.parent.mkdir(parents=True, exist_ok=True)
     plate.write_bytes(b"png")
 
     card, seconds = _end_card_for(tmp_path, soundtrack_path(tmp_path))

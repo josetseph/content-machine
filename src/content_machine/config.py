@@ -52,11 +52,11 @@ def _packaged_data() -> Path | None:
     return data if data.is_dir() else None
 
 
-def load_config() -> dict[str, Any]:
-    """Parse the project config once per process; callers get a fresh copy.
+def load_raw_config() -> dict[str, Any]:
+    """The config file as written, with no profile overlay applied.
 
-    Prefers config/default.yaml from the repo checkout; falls back to the copy
-    packaged into the wheel (content_machine/data/default.yaml).
+    Only ``profiles`` itself should need this — everything else wants
+    ``load_config()``, which resolves the active profile first.
     """
     global _config_cache
     from content_machine.env import load_env_file
@@ -78,6 +78,19 @@ def load_config() -> dict[str, Any]:
             _config_cache = yaml.safe_load(f)
     # Deep copy so a caller mutating its view can't poison the cache.
     return copy.deepcopy(_config_cache)
+
+
+def load_config() -> dict[str, Any]:
+    """Parse the project config once per process; callers get a fresh copy.
+
+    Prefers config/default.yaml from the repo checkout; falls back to the copy
+    packaged into the wheel (content_machine/data/default.yaml). The active
+    output profile (16:9 / 9:16) is merged into ``video`` and ``thumbnail``
+    before the copy is returned — see ``profiles.py``.
+    """
+    from content_machine.profiles import apply_profile_overlay
+
+    return apply_profile_overlay(load_raw_config())
 
 
 def resolve_path(path: str | Path) -> Path:

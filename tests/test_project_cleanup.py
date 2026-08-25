@@ -7,6 +7,7 @@ def test_cleanup_project_keeps_sources_removes_artifacts(tmp_path: Path) -> None
     (tmp_path / "script.txt").write_text("once upon a time")
     (tmp_path / "style.yaml").write_text("name: x\n")
     (tmp_path / "style_brief.txt").write_text("anime")
+    (tmp_path / "profile.txt").write_text("shorts\n")
     voices = tmp_path / "voices"
     voices.mkdir()
     (voices / "voice_ref.wav").write_bytes(b"wav")
@@ -51,6 +52,8 @@ def test_cleanup_project_keeps_sources_removes_artifacts(tmp_path: Path) -> None
     remaining = {p.name for p in tmp_path.iterdir()}
     assert remaining == KEEP_FILES | KEEP_DIRS
     assert not voices.exists()
+    # The chosen output shape survives a cleanup — it is a decision, not output.
+    assert (tmp_path / "profile.txt").read_text().strip() == "shorts"
 
 
 def test_cleanup_project_is_idempotent(tmp_path: Path) -> None:

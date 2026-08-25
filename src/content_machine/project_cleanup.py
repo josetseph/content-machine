@@ -11,6 +11,8 @@ KEEP_FILES = frozenset(
         "script.txt",
         "style.yaml",
         "style_brief.txt",
+        # The chosen output shape is a decision, not a generated artifact.
+        "profile.txt",
     }
 )
 KEEP_DIRS = frozenset()

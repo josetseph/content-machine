@@ -113,6 +113,55 @@ def get_audio_duration(audio_path: Path) -> float:
     )
 
 
+def has_audio_stream(media_path: Path) -> bool:
+    """True when the file carries at least one audio stream.
+
+    A generated clip whose audio pass failed still plays as video, so this is
+    checked before a filtergraph references ``[n:a]`` (which would abort the
+    whole mix rather than skip one clip).
+    """
+    try:
+        ffprobe = find_ffprobe()
+    except RuntimeError:
+        return False
+    probe = subprocess.run(
+        [
+            ffprobe, "-v", "error",
+            "-select_streams", "a",
+            "-show_entries", "stream=index",
+            "-of", "csv=p=0",
+            str(media_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return bool(probe.stdout.strip())
+
+
+def extract_audio_track(media_path: Path, output_path: Path) -> Path | None:
+    """Demux a clip's audio to its own file, or None when it has none.
+
+    LTX bakes its foley into the clip. Demuxing is what turns "audio you cannot
+    level" into a track that goes through the same ducking chain as the music.
+    """
+    if not has_audio_stream(media_path):
+        return None
+    ffmpeg = find_ffmpeg()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    result = subprocess.run(
+        [
+            ffmpeg, "-y", "-i", str(media_path),
+            "-vn", "-map", "0:a:0", str(output_path),
+        ],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"ffmpeg audio extract failed: {result.stderr}")
+    return output_path
+
+
 def trim_audio(
     audio_path: Path,
     duration: float,

@@ -97,6 +97,19 @@ def refresh_baked_character_sheets(
     return text
 
 
+def framing_clause() -> str:
+    """The active profile's framing guidance, appended to every still prompt.
+
+    Aspect is the one thing a profile cannot fix downstream: a 16:9 composition
+    cropped to 9:16 loses its subject. Rather than replan every scene per
+    profile, the same scene plan is rendered with a framing instruction, so a
+    project can switch shape without a new LLM pass.
+    """
+    from content_machine.profiles import active_profile
+
+    return active_profile().framing
+
+
 def build_scene_prompt(
     scene: Scene,
     characters: dict[str, str] | None = None,
@@ -128,8 +141,15 @@ def _job_opts_from_style(
     *,
     scene: Scene | None = None,
 ) -> dict[str, Any]:
+    """Render size for one still: the profile decides, a pinned style may override."""
+    from content_machine.profiles import active_profile
+
     del scene  # scene negatives unused for turbo backends
-    opts: dict[str, Any] = {}
+    profile = active_profile()
+    opts: dict[str, Any] = {
+        "width": profile.still_width,
+        "height": profile.still_height,
+    }
     gen = style.get("generation") or {}
     if gen.get("width"):
         opts["width"] = int(gen["width"])
@@ -175,6 +195,11 @@ def _apply_project_seed(jobs: list[ImageJob], style: dict[str, Any]) -> list[Ima
 MOTION_MODE = "scene"
 
 
+def _with_framing(prompt: str) -> str:
+    clause = framing_clause()
+    return f"{prompt} {clause}".strip() if clause else prompt
+
+
 def build_image_jobs(
     project_dir: Path,
     manifest: SceneManifest,
@@ -189,7 +214,7 @@ def build_image_jobs(
         jobs.append(
             ImageJob(
                 scene_id=scene.id,
-                prompt=build_scene_prompt(scene, characters),
+                prompt=_with_framing(build_scene_prompt(scene, characters)),
                 filename=scene_image_basename(scene.id),
                 start=scene.start,
                 end=scene.end,

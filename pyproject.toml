@@ -24,7 +24,12 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "ruff>=0.5"]
-tts = ["qwen-tts>=0.1.1", "soundfile>=0.12"]
+tts = [
+    "qwen-tts>=0.1.1",
+    "soundfile>=0.12",
+    "transformers>=4.48",
+    "huggingface_hub",
+]
 booknlp = [
     "ModernBookNLP @ git+https://github.com/gasmichel/ModernBookNLP_QA.git#subdirectory=ModernBookNLP",
     "spacy>=3.4",

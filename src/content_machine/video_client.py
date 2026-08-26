@@ -41,6 +41,7 @@ from typing import Any
 
 from content_machine.comfy_client import (
     ComfyClient,
+    _load_path_for_node,
     clamp_comfy_seed,
     project_comfy_root,
     project_slug,
@@ -338,7 +339,10 @@ def generate_clips(
     from content_machine.timing import resolve_image_png, scene_image_basename
     from content_machine.video_assembler import images_dir_for
 
-    project_dir = Path(project_dir)
+    # Resolved up front: ComfyUI runs from its own working directory, so a
+    # relative project path (the normal way to type one) would reach it as a
+    # path it cannot find.
+    project_dir = Path(project_dir).resolve()
     plan = plan or load_motion_plan(project_dir)
     if not plan.beats:
         raise RuntimeError("Motion plan has no beats. Run plan-motion first.")
@@ -597,8 +601,8 @@ def _resolve_latents(
 
     for i, beat in enumerate(todo):
         b = _branch(wf, branch_ids, i)
-        b[f"209_{i}"]["inputs"]["path"] = str(conds[beat.scene_id])
-        b[f"210_{i}"]["inputs"]["path"] = str(
+        b[f"209_{i}"]["inputs"]["path"] = _load_path_for_node(conds[beat.scene_id])
+        b[f"210_{i}"]["inputs"]["path"] = _load_path_for_node(
             conds[-1000 - beat.scene_id] if source == "text" else conds[-1]
         )
         b[f"365_{i}"]["inputs"]["frame_rate"] = float(fps)
@@ -675,8 +679,8 @@ def _phase_decode(
     for i, beat in enumerate(beats):
         b = _branch(wf, _DECODE_BRANCH, i)
         video_lat, audio_lat = lats[beat.scene_id]
-        b[f"216_{i}"]["inputs"]["path"] = str(video_lat)
-        b[f"217_{i}"]["inputs"]["path"] = str(audio_lat)
+        b[f"216_{i}"]["inputs"]["path"] = _load_path_for_node(video_lat)
+        b[f"217_{i}"]["inputs"]["path"] = _load_path_for_node(audio_lat)
         b[f"374_{i}"]["inputs"].update(
             tile_size=int(tiling[0]),
             overlap=int(tiling[1]),

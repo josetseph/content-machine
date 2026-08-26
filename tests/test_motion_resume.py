@@ -343,3 +343,36 @@ def test_a_plan_made_for_stills_is_refused_by_the_text_source(tmp_path: Path):
     with patch("content_machine.video_client.motion_source", return_value="text"):
         with pytest.raises(RuntimeError, match="plan-motion"):
             generate_clips(project, plan=plan)
+
+
+# --- paths handed to ComfyUI ------------------------------------------------
+
+
+def test_every_path_given_to_comfyui_is_absolute(tmp_path: Path, monkeypatch):
+    """ComfyUI runs from its own working directory. A relative project path —
+    the normal way to type one — reaches it as a path it cannot resolve, and the
+    phase dies partway through. Every test above uses an absolute tmp_path, which
+    is exactly why this slipped through.
+    """
+    from content_machine.video_client import generate_clips
+
+    plan = _plan(2)
+    _project(tmp_path, plan)
+    monkeypatch.chdir(tmp_path.parent)
+    relative = Path(tmp_path.name)
+    assert not relative.is_absolute()
+
+    root = tmp_path / "comfyout"
+    fake = _FakeComfy(root, [])
+    with patch("content_machine.video_client.ComfyClient", return_value=fake):
+        generate_clips(relative, plan=plan)
+
+    given = [
+        node["inputs"]["path"]
+        for batch in fake.batches.values()
+        for node in batch.values()
+        if isinstance(node["inputs"].get("path"), str) and node["inputs"]["path"]
+    ]
+    assert given, "no Load* path overrides were set at all"
+    for path in given:
+        assert Path(path).is_absolute(), f"relative path handed to ComfyUI: {path}"

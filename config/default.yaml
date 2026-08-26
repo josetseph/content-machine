@@ -262,7 +262,7 @@ video:
     # text  — no still; the prompt carries the whole shot, and generate-images
     #         is skipped for scenes. Measured no slower per clip and ~29% cheaper
     #         end to end, because the stills stage disappears. docs/motion-plan.md
-    source: text
+    source: image
     text_workflow: comfy-ui/ltx_text.json
     sample_workflow: comfy-ui/ltx_sample.json
     sample_t2v_workflow: comfy-ui/ltx_sample_t2v.json

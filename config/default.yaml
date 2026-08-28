@@ -114,11 +114,19 @@ alignment:
 
 scene_planner:
   max_scenes_per_minute: 20
-  # Soft cap: after cue resolve, auto-insert mid-cues so no beat holds longer
-  # than this. 5.0 is the LTX ceiling (no clip can exceed it), so a beat that
-  # cannot be split is the only case that ever freezes a frame. There is no
-  # floor — short beats get short clips.
-  max_hold_sec: 5.0
+  # Auto-insert mid-cues so no beat holds longer than this. null disables it:
+  # beats then follow the natural length of the scene, which is what you want
+  # whenever the renderer can cover them.
+  #
+  # It was 5.0 because that is LTX's ceiling, which made a hardware limit look
+  # like an editorial one. It is not: cutting every five seconds is a choice
+  # about pacing, and on reference-to-video it is a bad one — every cut is a
+  # chance for the cast to drift, and MiniMax has no per-clip length penalty.
+  #
+  # If you set this back to a number while engine: ltx, keep it at or below
+  # video.motion.max_seconds — a beat longer than its clip freezes the last
+  # frame for the difference. plan-motion warns when that would happen.
+  max_hold_sec: null
 
 character_planning:
   similarity_threshold: 0.72
@@ -312,9 +320,11 @@ video:
     # Beats rendered by `generate-clips --preview` before committing to a full
     # run. A preview of every beat costs 85% of the run and is not a gate.
     preview_beats: 3
-    # 5 s is a hard ceiling, not a preference: at 193 frames the second pass
-    # exceeds the MPS 17.76 GiB single-allocation cap. Above it, swap dominates
-    # and cost per second of output rises (9.7 min/s vs 7.2 at 5 s).
+    # HARDWARE ceiling, not an editorial one. null removes it, but do not: at
+    # 193 frames (8 s) LTX's second pass exceeds the MPS 17.76 GiB
+    # single-allocation cap outright. 121f/5 s is also the efficiency optimum —
+    # above it swap dominates and cost per second of finished video rises to
+    # 9.7 min/s from 7.2. Between 5 s and 8 s it runs and is unmeasured.
     max_seconds: 5.0
     # Frame counts must satisfy n % 8 == 1. At 24 fps that is 49f/2s, 73f/3s,
     # 97f/4s, 121f/5s; each clip is generated at the length its cue needs.
@@ -351,17 +361,23 @@ video:
       # MiniMax accepts only n % 17 == 5 (73f/3.04s, 90f/3.75s, 107f/4.46s at
       # 24 fps). A plan made on LTX's n % 8 == 1 grid is rejected at sample time,
       # so generate-clips refuses it up front rather than after an hour.
-      min_seconds: 2.0
-      # 5.17 s, not 5.0: the valid lengths either side of five seconds are 107f
-      # (4.46 s) and 124f (5.17 s). Capping at 5.0 would round a five-second beat
-      # DOWN to 4.46 and leave the assembler freezing half a second of frame —
-      # the exact failure rounding up exists to avoid. scene_planner.max_hold_sec
-      # is 5.0, so this is the smallest ceiling that keeps every beat covered.
-      # NOTE: 124-frame clips are unmeasured on this hardware. LTX's five-second
+      # null: no floor either. A 0.9 s beat gets a 22-frame clip rather than a
+      # 56-frame one padded out to two seconds and then trimmed at the cut —
+      # measured at 6% of a run's frames on the current script, and more on a
+      # script cut faster. Sub-second clips are untested: if quick beats come
+      # back mushy or their foley stutters, put a floor back here first.
+      min_seconds: null
+      # null: clip length follows the beat. Unlike LTX there is no reason to cap
+      # it — MiniMax has no second pass, so cost tracks total frames and one
+      # 10 s clip costs about what two 5 s clips cost. Longer is actively better
+      # here: every cut is a chance for the cast to drift, and the model is
+      # documented for clips up to 15 s.
+      #
+      # NOTE: nothing above 73 frames has been rendered on this hardware. LTX's
       # limit came from the MPS single-allocation cap on its second pass, which
-      # MiniMax does not have, so the limit does not transfer — but it has not
-      # been proven either. Watch the first long beat on a real run.
-      max_seconds: 5.17
+      # MiniMax has no analogue for, so it does not transfer — but that is
+      # reasoning, not evidence. Watch the first long beat on a real run.
+      max_seconds: null
       sigma_shift_video: 12
       # 6 rather than the default 3: measured ~9 dB hotter on whispers, which is
       # what a narration bed needs to sit under.

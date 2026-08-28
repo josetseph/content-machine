@@ -101,8 +101,8 @@ def ref_frame_count(
     seconds: float,
     *,
     fps: int,
-    min_seconds: float,
-    max_seconds: float,
+    min_seconds: float | None,
+    max_seconds: float | None,
 ) -> int:
     """Frames for one MiniMax clip covering ``seconds`` of timeline.
 
@@ -112,11 +112,18 @@ def ref_frame_count(
 
     Rounded UP for the same reason as LTX: the leftover is trimmed invisibly at
     the cut, where padding a short clip would freeze a frame on screen.
+
+    ``max_seconds`` is a hardware ceiling and ``None`` removes it. Unlike LTX
+    there is no efficiency penalty for going long — MiniMax has no second pass,
+    so cost tracks total frames and one 10 s clip costs about what two 5 s clips
+    cost. Longer is in fact better here: every cut is a chance for the cast to
+    drift, and the model is documented for clips up to 15 s.
     """
     if fps <= 0:
         raise ValueError("fps must be positive")
-    lo, hi = float(min_seconds), float(max_seconds)
-    if lo > hi:
+    lo = 0.0 if min_seconds is None else float(min_seconds)
+    hi = None if max_seconds is None else float(max_seconds)
+    if hi is not None and lo > hi:
         raise ValueError(f"min_seconds {lo} exceeds max_seconds {hi}")
 
     def _up(sec: float) -> int:
@@ -127,8 +134,9 @@ def ref_frame_count(
         n = _up(sec)
         return n - _FRAME_MODULUS if n / fps > sec and n > _FRAME_REMAINDER else n
 
-    want = min(max(float(seconds), lo), hi)
-    return max(_FRAME_REMAINDER, min(_down(hi), _up(want)))
+    want = max(float(seconds), lo) if hi is None else min(max(float(seconds), lo), hi)
+    frames = max(_FRAME_REMAINDER, _up(want))
+    return frames if hi is None else min(_down(hi), frames)
 
 
 def ref_clip_signature(

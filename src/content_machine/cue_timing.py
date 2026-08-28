@@ -280,14 +280,19 @@ def motion_frame_count(
     *,
     fps: int,
     min_seconds: float,
-    max_seconds: float,
+    max_seconds: float | None,
 ) -> int:
     """Frames for one LTX clip covering ``seconds`` of timeline.
 
     LTX only accepts lengths where ``n % 8 == 1`` (49f/2s, 73f/3s, 97f/4s,
-    121f/5s at 24 fps). The window is clamped into [min, max] and rounded UP to
-    the next valid length, so a clip is as long as its beat needs and never
-    longer than the memory ceiling allows.
+    121f/5s at 24 fps). The length is rounded UP to the next valid one, so a
+    clip is as long as its beat needs.
+
+    ``max_seconds`` is a HARDWARE ceiling, not an editorial one, and ``None``
+    removes it. Measured on the M3: 121f/5s is the efficiency optimum, 193f/8s
+    exceeds the MPS 17.76 GiB single-allocation cap outright, and in between it
+    runs but costs about 35% more per second of finished video (9.7 min/s
+    against 7.2). Between those two points is unmeasured.
 
     Up rather than down on purpose: the leftover is at most a third of a second
     either way, and the assembler trims an over-long clip invisibly at the cut,
@@ -295,16 +300,19 @@ def motion_frame_count(
     """
     if fps <= 0:
         raise ValueError("fps must be positive")
-    lo, hi = float(min_seconds), float(max_seconds)
-    if lo > hi:
+    lo = float(min_seconds)
+    hi = None if max_seconds is None else float(max_seconds)
+    if hi is not None and lo > hi:
         raise ValueError(f"min_seconds {lo} exceeds max_seconds {hi}")
-    want = min(max(float(seconds), lo), hi)
+    want = max(float(seconds), lo) if hi is None else min(max(float(seconds), lo), hi)
     lo_frames = valid_motion_frames(lo, fps=fps)
-    hi_frames = valid_motion_frames(hi, fps=fps)
     target = want * fps + 1
     # Round up to the next n where (n - 1) is a multiple of 8.
     frames = -(-int(_ceil_int(target - 1)) // 8) * 8 + 1
-    return max(lo_frames, min(hi_frames, frames))
+    frames = max(lo_frames, frames)
+    if hi is None:
+        return frames
+    return min(valid_motion_frames(hi, fps=fps), frames)
 
 
 def _ceil_int(value: float) -> int:

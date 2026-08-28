@@ -346,52 +346,81 @@ def test_an_unknown_engine_is_a_clear_error(monkeypatch):
         pipeline.render_clips(Path("/nope"))
 
 
-def test_a_beat_at_the_planner_ceiling_never_renders_short():
-    """The round-up rule has to survive the clamp, and this is where it nearly
-    did not: the valid lengths either side of five seconds are 4.46 s and
-    5.17 s, so a ceiling of 5.0 rounds a five-second beat DOWN and hands the
-    assembler half a second to freeze. Ties the two config values together so
-    changing either one without the other fails here rather than on screen.
-    """
+def test_an_uncapped_clip_always_covers_its_beat():
+    """With no ceiling the clip follows the beat, so nothing is ever left for
+    the assembler to freeze. This is the property the cap was trading away."""
+    for seconds in (2.0, 3.0, 5.0, 7.5, 12.0):
+        n = ref_frame_count(seconds, fps=24, min_seconds=2.0, max_seconds=None)
+        assert n / 24 >= seconds
+        assert n % _FRAME_MODULUS == _FRAME_REMAINDER
+
+
+def test_minimax_clip_length_follows_the_scene():
+    """Config-level: reference-to-video has no editorial length cap. Every cut
+    is a chance for the cast to drift, and MiniMax has no per-clip penalty —
+    one 10 s clip costs about what two 5 s clips cost."""
     from content_machine.config import load_config
 
-    cfg = load_config()
-    max_hold = float((cfg.get("scene_planner") or {}).get("max_hold_sec", 5.0))
-    mm = ((cfg.get("video") or {}).get("motion") or {}).get("minimax") or {}
-    n = ref_frame_count(
-        max_hold,
-        fps=24,
-        min_seconds=float(mm.get("min_seconds", 2.0)),
-        max_seconds=float(mm.get("max_seconds", 5.0)),
-    )
-    assert n / 24 >= max_hold
+    motion = (load_config().get("video") or {}).get("motion") or {}
+    assert motion["minimax"]["max_seconds"] is None
 
 
-def test_the_ltx_ceiling_is_untouched_by_the_minimax_one():
-    """Two engines, two grids, two limits. LTX's five seconds is a real memory
-    ceiling (the MPS single-allocation cap on its second pass) and must not
-    drift because MiniMax needed a different number."""
+def test_beats_are_not_split_on_a_fixed_hold():
+    """max_hold_sec was 5.0 only because that is LTX's ceiling, which dressed a
+    hardware limit as an editorial one. Beats follow the scene now."""
+    from content_machine.config import load_config
+
+    assert (load_config().get("scene_planner") or {}).get("max_hold_sec") is None
+
+
+def test_the_ltx_ceiling_survives_the_uncapping():
+    """LTX's 5.0 is a real memory limit — its second pass exceeds the MPS
+    single-allocation cap at 193 frames — so it must not drift just because
+    MiniMax needed no ceiling."""
     from content_machine.config import load_config
 
     motion = (load_config().get("video") or {}).get("motion") or {}
     assert float(motion["max_seconds"]) == 5.0
-    assert float(motion["minimax"]["max_seconds"]) > 5.0
 
 
-def test_the_planner_uses_the_minimax_grid_when_the_engine_is_minimax(monkeypatch):
-    """The plan carries frame counts, so planning under the wrong engine bakes in
-    lengths the renderer will reject."""
-    from content_machine.motion_planner import clip_frames_for
+def test_a_beat_longer_than_its_clip_is_reported_not_silently_frozen():
+    """Uncapping beats makes this reachable on a capped engine, and a frozen
+    frame is the one failure the viewer actually sees."""
+    from content_machine.models import MotionPlan
+    from content_machine.motion_planner import short_clips
 
-    monkeypatch.setattr("content_machine.ref_video_client.motion_engine", lambda: "minimax")
-    frames, seconds = clip_frames_for(3.0)
-    assert frames % _FRAME_MODULUS == _FRAME_REMAINDER
-    assert seconds == pytest.approx(frames / 24)
+    covered = _beat(scene_id=1)
+    starved = _beat(scene_id=2).model_copy(update={"end": 12.0})
+    plan = MotionPlan(fps=24, beats=[covered, starved])
+    assert [sid for sid, _ in short_clips(plan)] == [2]
+    assert short_clips(plan)[0][1] == pytest.approx(12.0 - covered.seconds, abs=0.01)
 
 
-def test_the_planner_still_uses_the_ltx_grid_by_default():
-    from content_machine.motion_planner import clip_frames_for
+def test_a_plan_whose_clips_cover_their_beats_reports_nothing():
+    from content_machine.models import MotionPlan
+    from content_machine.motion_planner import short_clips
 
-    frames, seconds = clip_frames_for(3.0)
-    assert (frames - 1) % 8 == 0
-    assert seconds == pytest.approx((frames - 1) / 24)
+    assert short_clips(MotionPlan(fps=24, beats=[_beat()])) == []
+
+
+def test_a_short_beat_gets_a_short_clip():
+    """Following the scene means the floor goes too. A 0.9 s beat padded to two
+    seconds is 34 frames rendered and thrown away at the cut."""
+    n = ref_frame_count(0.88, fps=24, min_seconds=None, max_seconds=None)
+    assert n == 22
+    assert n / 24 >= 0.88
+
+
+def test_minimax_has_no_length_floor():
+    from content_machine.config import load_config
+
+    motion = (load_config().get("video") or {}).get("motion") or {}
+    assert motion["minimax"]["min_seconds"] is None
+
+
+def test_the_ltx_floor_survives():
+    """LTX was measured at 49f/2s minimum; it keeps its floor."""
+    from content_machine.config import load_config
+
+    motion = (load_config().get("video") or {}).get("motion") or {}
+    assert float(motion["min_seconds"]) == 2.0

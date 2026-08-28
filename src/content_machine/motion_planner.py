@@ -115,8 +115,8 @@ def clip_frames_for(seconds: float) -> tuple[int, float]:
         frames = ref_frame_count(
             seconds,
             fps=fps,
-            min_seconds=float(cfg.get("min_seconds", 2.0)),
-            max_seconds=float(cfg.get("max_seconds", 5.17)),
+            min_seconds=_optional_seconds(cfg.get("min_seconds")),
+            max_seconds=_optional_seconds(cfg.get("max_seconds")),
         )
         return frames, frames / fps
 
@@ -125,9 +125,22 @@ def clip_frames_for(seconds: float) -> tuple[int, float]:
         seconds,
         fps=fps,
         min_seconds=float(cfg.get("min_seconds", 2.0)),
-        max_seconds=float(cfg.get("max_seconds", 5.0)),
+        max_seconds=_optional_seconds(cfg.get("max_seconds")),
     )
     return frames, (frames - 1) / fps
+
+
+def _optional_seconds(raw: Any) -> float | None:
+    """``None`` means no ceiling: clip length follows the beat."""
+    return None if raw is None else float(raw)
+
+
+def clip_ceiling_seconds() -> float | None:
+    """The active engine's hardware ceiling on one clip, if it has one."""
+    from content_machine.ref_video_client import motion_engine, ref_cfg
+
+    cfg = ref_cfg() if motion_engine() == "minimax" else motion_cfg()
+    return _optional_seconds(cfg.get("max_seconds"))
 
 
 def plan_motion(
@@ -197,6 +210,7 @@ def plan_motion(
             _save_partial(project_dir, beats)
 
         plan = MotionPlan(fps=fps, profile=active_profile().name, beats=beats)
+        warn_short_clips(plan)
         out.write_text(plan.model_dump_json(indent=2))
         _partial_path(project_dir).unlink(missing_ok=True)
         reporter.log(
@@ -506,6 +520,39 @@ def _load_partial(project_dir: Path, scenes: list[Scene]) -> list[MotionBeat]:
 def _save_partial(project_dir: Path, beats: list[MotionBeat]) -> None:
     _partial_path(project_dir).write_text(
         json.dumps({"beats": [b.model_dump() for b in beats]}, indent=2) + "\n"
+    )
+
+
+def short_clips(plan: MotionPlan) -> list[tuple[int, float]]:
+    """Beats whose clip is shorter than the window it has to cover.
+
+    Every one of these is a frozen frame on screen for the difference. It can
+    only happen when the beat is longer than the engine's hardware ceiling —
+    which is now reachable, because beats follow the scene rather than being
+    pre-split to fit the renderer.
+    """
+    out: list[tuple[int, float]] = []
+    for beat in plan.beats:
+        gap = (float(beat.end) - float(beat.start)) - float(beat.seconds)
+        if gap > 0.05:
+            out.append((beat.scene_id, gap))
+    return out
+
+
+def warn_short_clips(plan: MotionPlan) -> None:
+    """Say it at plan time, not after the render, and name the way out."""
+    short = short_clips(plan)
+    if not short:
+        return
+    ceiling = clip_ceiling_seconds()
+    worst = max(gap for _, gap in short)
+    current_reporter().log(
+        f"  WARNING: {len(short)} beat(s) are longer than one clip can cover "
+        f"(worst {worst:.1f}s), so the assembler will hold a frozen frame for "
+        f"the difference. The active engine caps a clip at {ceiling}s. Either "
+        "switch to an engine with no cap (video.motion.engine: minimax) or set "
+        "scene_planner.max_hold_sec to that cap so long beats are split into "
+        "separate shots instead."
     )
 
 

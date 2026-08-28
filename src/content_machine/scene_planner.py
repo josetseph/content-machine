@@ -304,7 +304,10 @@ def _plan_cue_based(
     sentences = aligned.sentences
     audio_duration = timeline_duration(aligned)
     max_per_minute = int(cfg.get("max_scenes_per_minute", 12))
-    max_hold_sec = float(cfg.get("max_hold_sec", 7.0))
+    # null disables splitting entirely: beats follow the natural length of the
+    # scene. split_long_holds treats <= 0 as "off".
+    raw_hold = cfg.get("max_hold_sec", 7.0)
+    max_hold_sec = 0.0 if raw_hold is None else float(raw_hold)
 
     story_bible = plan_story_bible(
         project_dir,

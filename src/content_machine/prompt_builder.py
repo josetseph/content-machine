@@ -4,7 +4,7 @@ import re
 import zlib
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from content_machine.characters import (
     character_token,
@@ -360,42 +360,27 @@ def style_medium(style: dict[str, Any]) -> str:
     return medium
 
 
-def build_shot_prompt(
-    beat: "MotionBeat",
-    *,
-    style: dict[str, Any],
-    characters: dict[str, str],
-    fps: int = 24,
-) -> str:
-    """Assemble one text-to-video shot document from a planned beat.
+def _style_block(style: dict[str, Any]) -> str:
+    """Medium leads. Measured: with the style declared last it was ignored, and a
+    short caption with the style in the middle was ignored too.
 
-    Built at render time rather than stored, so a change to the locks applies to
-    plans already on disk — the same property ``MotionBeat.prompt`` has.
+    This survives into reference-to-video unchanged. A plate fixes the cast, not
+    the world — backgrounds, props and any figure without a plate still come back
+    as 3D CGI unless the medium is named.
     """
     medium = style_medium(style)
     style_prompt = " ".join(str(style.get("style_prompt") or "").split()).strip()
+    line = ". ".join(x.rstrip(". ") for x in (medium, style_prompt) if x)
+    return f"STYLE\n{line}."
 
-    blocks: list[str] = []
-    # Medium leads. Measured: with the style declared last it was ignored, and a
-    # short caption with the style in the middle was ignored too.
-    style_line = ". ".join(x.rstrip(". ") for x in (medium, style_prompt) if x)
-    blocks.append(f"STYLE\n{style_line}.")
 
-    if beat.blocking:
-        # Only the characters actually staged in this shot, at full descriptive
-        # weight — there is no reference image to carry appearance, which
-        # inverts the usual advice to keep prose off a referenced character.
-        who: list[str] = []
-        for fig in beat.blocking:
-            sheet = sanitize_visual_text(str(characters.get(fig.character, "")).strip())
-            label = fig.character or "the figure"
-            who.append(f"{fig.handle} — {label}: {sheet}" if sheet else f"{fig.handle} — {label}")
-        blocks.append("CHARACTERS\n" + "\n".join(who))
+def _shot_blocks(beat: "MotionBeat") -> list[str]:
+    """The blocks that do not care where identity came from.
 
-        blocks.append(f"FIRST FRAME\n{_FIRST_FRAME_LOCK}")
-        blocks.append("BLOCKING\n" + "\n".join(f.line() for f in beat.blocking))
-
-    blocks.append(f"FORMAT\n{_FORMAT_LOCK}")
+    Shared by both documents so a change to the locks, the camera clause or the
+    audio rule cannot apply to one flow and silently miss the other.
+    """
+    blocks = [f"FORMAT\n{_FORMAT_LOCK}"]
 
     framing = framing_clause()
     camera = ". ".join(x.rstrip(". ") for x in (beat.shot, beat.camera) if x)
@@ -411,9 +396,114 @@ def build_shot_prompt(
 
     audio = ", ".join(x for x in (beat.ambience, beat.effects) if x)
     blocks.append(f"AUDIO\n{audio}, no music." if audio else "AUDIO\nNo music.")
+    return blocks
+
+
+def build_shot_prompt(
+    beat: "MotionBeat",
+    *,
+    style: dict[str, Any],
+    characters: dict[str, str],
+    fps: int = 24,
+) -> str:
+    """Assemble one text-to-video shot document from a planned beat.
+
+    Built at render time rather than stored, so a change to the locks applies to
+    plans already on disk — the same property ``MotionBeat.prompt`` has.
+    """
+    blocks: list[str] = [_style_block(style)]
+
+    if beat.blocking:
+        # Only the characters actually staged in this shot, at full descriptive
+        # weight — there is no reference image to carry appearance, which
+        # inverts the usual advice to keep prose off a referenced character.
+        who: list[str] = []
+        for fig in beat.blocking:
+            sheet = sanitize_visual_text(str(characters.get(fig.character, "")).strip())
+            label = fig.character or "the figure"
+            who.append(f"{fig.handle} — {label}: {sheet}" if sheet else f"{fig.handle} — {label}")
+        blocks.append("CHARACTERS\n" + "\n".join(who))
+
+        blocks.append(f"FIRST FRAME\n{_FIRST_FRAME_LOCK}")
+        blocks.append("BLOCKING\n" + "\n".join(f.line() for f in beat.blocking))
+
+    blocks.extend(_shot_blocks(beat))
 
     del fps  # timing is expressed in seconds; frame count lives in the workflow
     return "\n\n".join(blocks)
+
+
+# --- reference-to-video shot documents ---------------------------------------
+#
+# Same document, one substitution: identity stops being prose and becomes a
+# picture. That substitution is the whole pipeline — a sheet describes a
+# character well enough to draw a plausible one each time, while a plate is the
+# character, and stays it for every clip in the video.
+
+_REF_LOCK = (
+    "Each figure below is the character in the numbered reference image. Keep "
+    "every figure's build, markings, colouring and wardrobe exactly as its "
+    "reference shows them, in every frame of this shot."
+)
+
+
+class RefShot(NamedTuple):
+    """A reference-to-video document and the plates its ``<Picture N>`` refer to.
+
+    Returned together on purpose. The numbering in the prompt and the order of
+    the ``ref_images.ref_image_N`` inputs are one fact expressed twice, and if
+    they drift the model binds the action to the wrong character with no error
+    raised anywhere — the exact failure this pipeline exists to remove.
+    """
+
+    prompt: str
+    plates: list[Path]
+
+
+def build_ref_prompt(
+    beat: "MotionBeat",
+    *,
+    style: dict[str, Any],
+    characters: dict[str, str],
+    plates: dict[str, Path],
+    fps: int = 24,
+) -> RefShot:
+    """Assemble one reference-to-video document and its ordered plate list.
+
+    Figures with a plate are named by picture and carry no prose: a description
+    competes with the reference it sits beside and degrades it. Figures without
+    one fall back to the sheet, which is the text-to-video behaviour and the
+    reason a partly-plated cast still renders.
+    """
+    blocks: list[str] = [_style_block(style)]
+    ordered: list[Path] = []
+
+    if beat.blocking:
+        picture_of: dict[str, int] = {}
+        cast: list[str] = []
+        for fig in beat.blocking:
+            label = fig.character or "the figure"
+            plate = plates.get(fig.character) if fig.character else None
+            if plate is not None:
+                # A character staged twice in one shot is one picture, not two.
+                if fig.character not in picture_of:
+                    ordered.append(Path(plate))
+                    picture_of[fig.character] = len(ordered)
+                cast.append(f"{fig.handle} — {label}: <Picture {picture_of[fig.character]}>")
+            else:
+                sheet = sanitize_visual_text(str(characters.get(fig.character, "")).strip())
+                cast.append(f"{fig.handle} — {label}: {sheet}" if sheet else f"{fig.handle} — {label}")
+
+        header = "CAST\n" + (f"{_REF_LOCK}\n" if ordered else "")
+        blocks.append(header + "\n".join(cast))
+
+        blocks.append(f"FIRST FRAME\n{_FIRST_FRAME_LOCK}")
+        blocks.append("BLOCKING\n" + "\n".join(f.line() for f in beat.blocking))
+
+    blocks.extend(_shot_blocks(beat))
+
+    del fps  # timing is expressed in seconds; frame count lives in the workflow
+    return RefShot(prompt="\n\n".join(blocks), plates=ordered)
 
 
 def shot_negative(beat: "MotionBeat", base: str) -> str:

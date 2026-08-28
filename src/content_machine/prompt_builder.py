@@ -374,11 +374,14 @@ def _style_block(style: dict[str, Any]) -> str:
     return f"STYLE\n{line}."
 
 
-def _shot_blocks(beat: "MotionBeat") -> list[str]:
+def _shot_blocks(beat: "MotionBeat", *, audio_lock: str = "") -> list[str]:
     """The blocks that do not care where identity came from.
 
     Shared by both documents so a change to the locks, the camera clause or the
     audio rule cannot apply to one flow and silently miss the other.
+
+    ``audio_lock`` is appended to the audio block for engines that need more
+    than "no music" — see :data:`_NO_SPEECH_LOCK`.
     """
     blocks = [f"FORMAT\n{_FORMAT_LOCK}"]
 
@@ -395,7 +398,8 @@ def _shot_blocks(beat: "MotionBeat") -> list[str]:
         blocks.append(f"LIGHTING\n{beat.lighting}")
 
     audio = ", ".join(x for x in (beat.ambience, beat.effects) if x)
-    blocks.append(f"AUDIO\n{audio}, no music." if audio else "AUDIO\nNo music.")
+    line = f"{audio}, no music." if audio else "No music."
+    blocks.append(f"AUDIO\n{line} {audio_lock}".rstrip())
     return blocks
 
 
@@ -439,6 +443,16 @@ def build_shot_prompt(
 # picture. That substitution is the whole pipeline — a sheet describes a
 # character well enough to draw a plausible one each time, while a plate is the
 # character, and stays it for every clip in the video.
+
+# MiniMax H3 generates speech, and generates it unprompted — it is an
+# audio-video model trained on people talking. Every clip's audio is extracted
+# and laid under the finished video by music_mixer.build_sfx_bed, so an invented
+# voice does not stay in the clip: it arrives under the narration as a second
+# person talking over it. LTX does not need this; its audio is foley in practice.
+_NO_SPEECH_LOCK = (
+    "Ambient sound and foley only: no speech, no voices, no singing, no crowd "
+    "chatter. Narration is recorded separately and mixed over this."
+)
 
 _REF_LOCK = (
     "Each figure below is the character in the numbered reference image. Keep "
@@ -500,7 +514,7 @@ def build_ref_prompt(
         blocks.append(f"FIRST FRAME\n{_FIRST_FRAME_LOCK}")
         blocks.append("BLOCKING\n" + "\n".join(f.line() for f in beat.blocking))
 
-    blocks.extend(_shot_blocks(beat))
+    blocks.extend(_shot_blocks(beat, audio_lock=_NO_SPEECH_LOCK))
 
     del fps  # timing is expressed in seconds; frame count lives in the workflow
     return RefShot(prompt="\n\n".join(blocks), plates=ordered)

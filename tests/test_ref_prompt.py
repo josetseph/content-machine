@@ -191,10 +191,10 @@ def test_the_action_block_states_the_clip_length():
     assert "ACTION 0:00–3.04" in _shot().prompt
 
 
-def test_audio_still_ends_with_no_music():
+def test_the_music_lock_survives():
     """MiniMax scores the scene against the bed we mix under it otherwise. We
     want its foley, not its score."""
-    assert _shot().prompt.rstrip().endswith("no music.")
+    assert "no music." in _shot().prompt
 
 
 def test_a_beat_with_no_blocking_still_produces_a_usable_document():
@@ -202,3 +202,31 @@ def test_a_beat_with_no_blocking_still_produces_a_usable_document():
     assert shot.plates == []
     assert "BLOCKING" not in shot.prompt
     assert shot.prompt.startswith("STYLE\n")
+
+
+# --- audio -----------------------------------------------------------------
+
+
+def test_the_document_forbids_generated_speech():
+    """MiniMax generates speech unprompted — it is an audio-video model trained
+    on people talking. Every clip's audio is extracted and laid under the
+    finished video, so an invented voice arrives as a second person talking over
+    the narration."""
+    prompt = _shot().prompt
+    assert "no speech" in prompt.lower()
+    assert "Narration is recorded separately" in prompt
+
+
+def test_the_speech_lock_does_not_reach_the_text_to_video_document():
+    """LTX's audio is foley in practice, and changing its prompt invalidates
+    every clip already rendered — hours of sampling, for a lock it does not
+    need."""
+    from content_machine.prompt_builder import build_shot_prompt
+
+    doc = build_shot_prompt(_beat(), style=STYLE, characters=SHEETS)
+    assert "no speech" not in doc.lower()
+    assert doc.rstrip().endswith("no music.")
+
+
+def test_the_audio_block_still_ends_the_document():
+    assert _shot().prompt.rstrip().endswith("mixed over this.")

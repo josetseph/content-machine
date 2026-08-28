@@ -1,0 +1,84 @@
+{
+  "1": {
+    "inputs": {
+      "clip_name": "qwen3vl_4b_bf16.safetensors",
+      "type": "auto",
+      "projection": "mmh3-4b-ClipProj-v3.1-mlp.safetensors",
+      "device": "cpu",
+      "mode": "resident"
+    },
+    "class_type": "ClipProjLoader",
+    "_meta": {
+      "title": "Encoder + projection (shared)"
+    }
+  },
+  "4": {
+    "inputs": {
+      "vae_name": "minimax_h3_video_vae_fp16.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Video VAE (shared)"
+    }
+  },
+  "5": {
+    "inputs": {
+      "vae_name": "minimax_h3_audio_vae_fp32.safetensors"
+    },
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Audio VAE (shared)"
+    }
+  },
+  "2": {
+    "inputs": {
+      "image": "placeholder.png"
+    },
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Character reference (cloned per character)"
+    }
+  },
+  "7": {
+    "inputs": {
+      "clip": [
+        "1",
+        0
+      ],
+      "vae": [
+        "4",
+        0
+      ],
+      "audio_vae": [
+        "5",
+        0
+      ],
+      "prompt": "placeholder shot document",
+      "width": 832,
+      "height": 480,
+      "length": 73,
+      "ref_image_size": "match",
+      "ref_images.ref_image_0": [
+        "2",
+        0
+      ]
+    },
+    "class_type": "MiniMaxH3ReferenceToVideo",
+    "_meta": {
+      "title": "Prompt + refs -> conditioning"
+    }
+  },
+  "211": {
+    "inputs": {
+      "conditioning": [
+        "7",
+        0
+      ],
+      "filename_prefix": "conditionings/mmh3"
+    },
+    "class_type": "SaveConditioning",
+    "_meta": {
+      "title": "Save conditioning"
+    }
+  }
+}

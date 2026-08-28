@@ -1,0 +1,11 @@
+{
+  "1": {
+    "inputs": {
+      "scope": "ClipProj encoders"
+    },
+    "class_type": "ClipProjFree",
+    "_meta": {
+      "title": "Release pinned encoders between phases"
+    }
+  }
+}

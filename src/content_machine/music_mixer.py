@@ -148,13 +148,9 @@ def build_sfx_bed(
     # cheaper of the two mistakes.
     spoken: set[int] = set()
     try:
-        from content_machine.lipsync import voice_track_path
+        from content_machine.lipsync import beat_has_voice
 
-        spoken = {
-            b.scene_id
-            for b in plan.beats
-            if voice_track_path(project_dir, b.scene_id).exists()
-        }
+        spoken = {b.scene_id for b in plan.beats if beat_has_voice(project_dir, b.scene_id)}
     except ImportError:  # pragma: no cover - lipsync is optional
         pass
 

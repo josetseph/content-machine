@@ -263,6 +263,63 @@ def _concat_wavs(wavs: list[np.ndarray], sr: int, gap_ms: int = 120) -> np.ndarr
     return np.concatenate(pieces)
 
 
+def turn_manifest_path(dest: Path) -> Path:
+    """Where the per-turn boundaries of ``dest`` are recorded."""
+    return Path(dest).with_name("turns.json")
+
+
+def _write_turn_manifest(
+    prepared: list[dict[str, Any]],
+    wavs: list[np.ndarray],
+    sr: int,
+    dest: Path,
+    gap_ms: int = 120,
+) -> Path | None:
+    """Record where each turn starts and ends in the concatenated narration.
+
+    These offsets are exact — they are computed from the sample counts that
+    produced the file, not recovered from it. Lip sync needs to know when a
+    character's line begins, and aligning the script back against a Whisper
+    transcript to find out is an estimate: word boundaries drift by tens of
+    milliseconds, which is visible on a mouth. This is the same fact for free,
+    written down at the one moment it is known for certain.
+    """
+    import json
+
+    gap = max(0, int(sr * gap_ms / 1000.0))
+    turns: list[dict[str, Any]] = []
+    chunk = 0
+    cursor = 0
+    for turn in prepared:
+        n = len(turn.get("chunks") or [])
+        if n <= 0 or chunk + n > len(wavs):
+            chunk += n
+            continue
+        start = cursor
+        for k in range(n):
+            cursor += int(np.asarray(wavs[chunk + k]).reshape(-1).size)
+            if chunk + k < len(wavs) - 1:
+                cursor += gap
+        turns.append(
+            {
+                "speaker": turn.get("speaker") or "",
+                "text": str(turn.get("text") or ""),
+                "start": round(start / sr, 4),
+                "end": round((cursor - (gap if chunk + n <= len(wavs) - 1 else 0)) / sr, 4),
+            }
+        )
+        chunk += n
+
+    if not turns:
+        return None
+    path = turn_manifest_path(dest)
+    try:
+        path.write_text(json.dumps({"sample_rate": sr, "turns": turns}, indent=2))
+    except OSError:
+        return None
+    return path
+
+
 def _write_audio(wav: np.ndarray, sr: int, dest: Path) -> Path:
     import soundfile as sf
 
@@ -532,6 +589,7 @@ class QwenTtsClient:
 
             wav = _concat_wavs(all_wavs, int(sr))
             path = _write_audio(wav, int(sr), dest)
+            _write_turn_manifest(prepared, all_wavs, int(sr), dest)
             return path, time.time() - start
         finally:
             if self.cfg.get("unload_after_use", True):

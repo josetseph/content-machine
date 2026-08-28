@@ -40,6 +40,21 @@ from content_machine.progress import current_reporter
 
 
 @dataclass(frozen=True)
+class VoiceCue:
+    """One speaker's line in one shot, as a clip-length track.
+
+    One cue per speaker, never one merged track for a whole shot: two characters
+    sharing a clip and sharing an audio reference gives the model no way to tell
+    who is talking, and it syncs both mouths to all of it. ``ref_audios`` is an
+    autogrow list precisely so each figure can have its own.
+    """
+
+    handle: str
+    speaker: str
+    track: Path
+
+
+@dataclass(frozen=True)
 class SpeechSpan:
     """One character's spoken line, located on the finished narration timeline."""
 
@@ -62,6 +77,59 @@ def _load_json(path: Path) -> Any | None:
 
 def dialogue_spans(project_dir: Path) -> list[SpeechSpan]:
     """Every character line, with the timeline window it occupies.
+
+    Prefers ``turns.json`` beside the narration, written at synthesis time from
+    the sample counts that built the file. Those offsets are exact. Falls back to
+    aligning the script against the Whisper transcript, which is an estimate —
+    correct to within a word boundary, and word boundaries drift by tens of
+    milliseconds, which is visible on a mouth. Projects whose narration predates
+    the manifest still work; re-run generate-voice to get the exact version.
+    """
+    exact = _spans_from_manifest(project_dir)
+    if exact is not None:
+        return exact
+    return _spans_from_alignment(project_dir)
+
+
+def _spans_from_manifest(project_dir: Path) -> list[SpeechSpan] | None:
+    """Character lines from the offsets recorded when the audio was made."""
+    from content_machine.video_assembler import _find_audio
+
+    try:
+        narration = _find_audio(Path(project_dir))
+    except (FileNotFoundError, RuntimeError):
+        return None
+    from content_machine.voice_client import turn_manifest_path
+
+    data = _load_json(turn_manifest_path(narration))
+    if not isinstance(data, dict):
+        return None
+    turns = data.get("turns")
+    if not isinstance(turns, list) or not turns:
+        return None
+
+    spans: list[SpeechSpan] = []
+    for turn in turns:
+        speaker = " ".join(str(turn.get("speaker") or "").split()).strip()
+        if not speaker or speaker == NARRATOR_SPEAKER:
+            continue
+        start = float(turn.get("start", 0.0))
+        end = float(turn.get("end", start))
+        if end <= start:
+            continue
+        spans.append(
+            SpeechSpan(
+                speaker=speaker,
+                text=" ".join(str(turn.get("text") or "").split()).strip(),
+                start=start,
+                end=end,
+            )
+        )
+    return spans
+
+
+def _spans_from_alignment(project_dir: Path) -> list[SpeechSpan]:
+    """Fallback: locate each turn in the Whisper transcript.
 
     Turns and the aligned transcript are two tokenisations of the same script,
     so they are aligned with difflib rather than assumed to agree token for
@@ -172,8 +240,20 @@ def speaking_handles(beat: MotionBeat, spans: list[SpeechSpan]) -> dict[str, str
     return found
 
 
-def voice_track_path(project_dir: Path, scene_id: int) -> Path:
-    return Path(project_dir) / "comfy" / "lipsync" / f"voice_{int(scene_id):04d}.wav"
+def lipsync_dir(project_dir: Path) -> Path:
+    return Path(project_dir) / "comfy" / "lipsync"
+
+
+def voice_track_path(project_dir: Path, scene_id: int, handle: str = "") -> Path:
+    stem = f"voice_{int(scene_id):04d}"
+    if handle:
+        stem = f"{stem}_{handle.lower()}"
+    return lipsync_dir(project_dir) / f"{stem}.wav"
+
+
+def beat_has_voice(project_dir: Path, scene_id: int) -> bool:
+    """True when any speaker track exists for this beat."""
+    return bool(list(lipsync_dir(project_dir).glob(f"voice_{int(scene_id):04d}*.wav")))
 
 
 def build_voice_track(
@@ -208,18 +288,30 @@ def build_voice_track(
     # The sum is 1 inside any window and 0 outside; lines never overlap because
     # they are consecutive turns of one script.
     gate = "+".join(windows)
-    subprocess.run(
-        [
-            find_ffmpeg(), "-y", "-loglevel", "error",
-            "-ss", f"{float(beat.start):.3f}",
-            "-t", f"{seconds:.3f}",
-            "-i", str(narration),
-            "-af", f"volume=volume='{gate}':eval=frame,aresample=48000",
-            "-ac", "1",
-            str(dest),
-        ],
-        check=True,
-    )
+    try:
+        subprocess.run(
+            [
+                find_ffmpeg(), "-y", "-loglevel", "error",
+                "-ss", f"{float(beat.start):.3f}",
+                "-t", f"{seconds:.3f}",
+                "-i", str(narration),
+                "-af", f"volume=volume='{gate}':eval=frame,aresample=48000",
+                "-ac", "1",
+                str(dest),
+            ],
+            check=True,
+            capture_output=True,
+        )
+    except (subprocess.CalledProcessError, RuntimeError, OSError) as exc:
+        # Lip sync is an enhancement, not the render. A track that will not cut
+        # costs this clip its mouth movement; it must not cost the run.
+        detail = getattr(exc, "stderr", b"") or b""
+        current_reporter().log(
+            f"    (could not cut a voice track for scene {beat.scene_id}: "
+            f"{detail.decode(errors='replace').strip().splitlines()[-1] if detail else exc})"
+        )
+        dest.unlink(missing_ok=True)
+        return None
     return dest
 
 
@@ -242,8 +334,8 @@ def min_speech_seconds() -> float:
 def prepare_lip_sync(
     project_dir: Path,
     beats: list[MotionBeat],
-) -> dict[int, tuple[Path, dict[str, str]]]:
-    """scene_id -> (voice track, {handle: speaker}) for every beat with a line.
+) -> dict[int, list[VoiceCue]]:
+    """scene_id -> one VoiceCue per speaking figure, for every beat with a line.
 
     Returns an empty mapping when the project has no dialogue or no narration,
     so a project without character speech renders exactly as it would have.
@@ -260,7 +352,7 @@ def prepare_lip_sync(
         return {}
 
     floor = min_speech_seconds()
-    out: dict[int, tuple[Path, dict[str, str]]] = {}
+    out: dict[int, list[VoiceCue]] = {}
     skipped_offstage = 0
     skipped_fragment = 0
     for beat in beats:
@@ -271,15 +363,24 @@ def prepare_lip_sync(
         if not handles:
             skipped_offstage += 1
             continue
-        staged = [s for s in here if s.speaker in set(handles.values())]
-        if sum(s.seconds for s in staged) < floor:
+        if sum(s.seconds for s in here if s.speaker in set(handles.values())) < floor:
             skipped_fragment += 1
             continue
-        track = build_voice_track(
-            project_dir, beat, staged, narration, voice_track_path(project_dir, beat.scene_id)
-        )
-        if track is not None:
-            out[beat.scene_id] = (track, handles)
+
+        cues: list[VoiceCue] = []
+        # One track per speaker, in blocking order so <Audio N> follows the same
+        # ordering the pictures do.
+        for handle in sorted(handles):
+            speaker = handles[handle]
+            mine = [s for s in here if s.speaker == speaker]
+            track = build_voice_track(
+                project_dir, beat, mine, narration,
+                voice_track_path(project_dir, beat.scene_id, handle),
+            )
+            if track is not None:
+                cues.append(VoiceCue(handle=handle, speaker=speaker, track=track))
+        if cues:
+            out[beat.scene_id] = cues
 
     reporter = current_reporter()
     if out:

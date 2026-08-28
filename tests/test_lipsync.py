@@ -17,6 +17,7 @@ import pytest
 
 from content_machine.lipsync import (
     SpeechSpan,
+    VoiceCue,
     dialogue_spans,
     spans_for_beat,
     speaking_handles,
@@ -43,6 +44,21 @@ def _words() -> list[dict]:
         {"index": i, "word": w, "start": i * 0.5, "end": i * 0.5 + 0.5, "sentence_id": 0}
         for i, w in enumerate(toks)
     ]
+
+
+def _narration(project: Path, seconds: float = 60.0) -> Path:
+    """A real silent track — ffmpeg refuses an empty file, and so should we."""
+    import subprocess
+
+    from content_machine.audio_utils import find_ffmpeg
+
+    dest = project / "audio.mp3"
+    subprocess.run(
+        [find_ffmpeg(), "-y", "-loglevel", "error", "-f", "lavfi",
+         "-i", f"anullsrc=r=24000:cl=mono", "-t", f"{seconds}", str(dest)],
+        check=True,
+    )
+    return dest
 
 
 def _project(tmp_path: Path) -> Path:
@@ -199,15 +215,38 @@ def _doc(voice):
 
 
 def test_a_speaking_shot_names_the_audio_and_the_handle():
-    shot = _doc((Path("/p/voice_0001.wav"), {"A": "The Stork"}))
+    shot = _doc([VoiceCue("A", "The Stork", Path("/p/voice_0001_a.wav"))])
     assert "A speaks the line in <Audio 1>" in shot.prompt
-    assert shot.audios == [Path("/p/voice_0001.wav")]
+    assert shot.audios == [Path("/p/voice_0001_a.wav")]
+
+
+def test_two_speakers_get_one_audio_each():
+    """One shared reference gives the model no way to tell who is talking, and
+    it syncs both mouths to all of it."""
+    shot = _doc([
+        VoiceCue("A", "The Stork", Path("/p/v_a.wav")),
+        VoiceCue("B", "The Farmer", Path("/p/v_b.wav")),
+    ])
+    assert "A speaks the line in <Audio 1>" in shot.prompt
+    assert "B speaks the line in <Audio 2>" in shot.prompt
+    assert shot.audios == [Path("/p/v_a.wav"), Path("/p/v_b.wav")]
+
+
+def test_each_speaker_gets_their_own_track_on_a_real_beat(tmp_path: Path):
+    from content_machine.lipsync import prepare_lip_sync
+
+    project = _project(tmp_path)
+    _narration(project)
+    beat = _beat(4.0, 12.0, cast=(("A", "The Stork"), ("B", "The Farmer")))
+    cues = prepare_lip_sync(project, [beat]).get(1, [])
+    assert [c.handle for c in cues] == ["A", "B"]
+    assert len({c.track for c in cues}) == 2
 
 
 def test_a_speaking_shot_still_forbids_every_other_voice():
     """The permissive half has to be as tight as the forbidding half: told only
     that someone speaks, the model adds its own voices around them."""
-    prompt = _doc((Path("/p/v.wav"), {"A": "The Stork"})).prompt
+    prompt = _doc([VoiceCue("A", "The Stork", Path("/p/v.wav"))]).prompt
     assert "only speech in the shot" in prompt
     assert "no other voices" in prompt
 
@@ -268,11 +307,15 @@ def test_recutting_the_narration_invalidates_the_clip(tmp_path: Path):
     b.write_bytes(b"x" * 200)
     kw = dict(width=1024, height=576, prompt="p", steps=4)
     beat = _beat(0.0, 3.0)
-    assert ref_clip_signature(beat, [], voice=a, **kw) != ref_clip_signature(
-        beat, [], voice=b, **kw
+    assert ref_clip_signature(beat, [], voices=[a], **kw) != ref_clip_signature(
+        beat, [], voices=[b], **kw
     )
-    assert ref_clip_signature(beat, [], voice=None, **kw) != ref_clip_signature(
-        beat, [], voice=a, **kw
+    assert ref_clip_signature(beat, [], voices=None, **kw) != ref_clip_signature(
+        beat, [], voices=[a], **kw
+    )
+    # Two speakers swapped is a different shot: the mouths were bound by order.
+    assert ref_clip_signature(beat, [], voices=[a, b], **kw) != ref_clip_signature(
+        beat, [], voices=[b, a], **kw
     )
 
 
@@ -283,7 +326,7 @@ def test_a_beat_catching_only_a_fragment_of_a_line_is_left_alone(tmp_path: Path)
 
     floor = min_speech_seconds()
     project = _project(tmp_path)
-    (project / "audio.mp3").write_bytes(b"")
+    _narration(project)
     fragment = _beat(3.5, 0.6)  # overlaps the first line by well under the floor
     assert sum(s.seconds for s in spans_for_beat(fragment, dialogue_spans(project))) < floor
     assert prepare_lip_sync(project, [fragment]) == {}
@@ -295,3 +338,79 @@ def test_the_fragment_floor_is_configured_not_hardcoded():
 
     motion = (load_config().get("video") or {}).get("motion") or {}
     assert motion["minimax"]["min_speech_seconds"] == min_speech_seconds()
+
+
+def test_an_unusable_narration_costs_a_mouth_not_the_run(tmp_path: Path):
+    """Lip sync is an enhancement. A track that will not cut must not take a
+    twenty-hour render down with it."""
+    from content_machine.lipsync import build_voice_track
+
+    project = _project(tmp_path)
+    broken = project / "audio.mp3"
+    broken.write_bytes(b"not audio")
+    got = build_voice_track(
+        project, _beat(0.0, 3.0),
+        [SpeechSpan("The Stork", "x", 0.0, 1.0)],
+        broken, tmp_path / "out.wav",
+    )
+    assert got is None
+    assert not (tmp_path / "out.wav").exists()
+
+
+# --- exact offsets ---------------------------------------------------------
+
+
+def _manifest(project: Path, turns: list[dict]) -> None:
+    (project / "turns.json").write_text(json.dumps({"sample_rate": 24000, "turns": turns}))
+
+
+def test_recorded_offsets_are_preferred_over_the_alignment(tmp_path: Path):
+    """The manifest is exact — computed from the sample counts that built the
+    file. The alignment is an estimate, and word boundaries drift by tens of
+    milliseconds, which is visible on a mouth."""
+    project = _project(tmp_path)
+    _narration(project)
+    _manifest(project, [
+        {"speaker": "Narrator", "text": "n", "start": 0.0, "end": 1.0},
+        {"speaker": "The Stork", "text": "line", "start": 1.0, "end": 2.5},
+    ])
+    spans = dialogue_spans(project)
+    assert [(s.speaker, s.start, s.end) for s in spans] == [("The Stork", 1.0, 2.5)]
+
+
+def test_the_alignment_still_carries_a_project_with_no_manifest(tmp_path: Path):
+    """Narration made before the manifest existed must still lip sync."""
+    project = _project(tmp_path)
+    _narration(project)
+    assert {s.speaker for s in dialogue_spans(project)} == {"The Stork", "The Farmer"}
+
+
+def test_an_empty_manifest_falls_back_rather_than_losing_every_line(tmp_path: Path):
+    project = _project(tmp_path)
+    _narration(project)
+    _manifest(project, [])
+    assert {s.speaker for s in dialogue_spans(project)} == {"The Stork", "The Farmer"}
+
+
+def test_the_manifest_records_exact_turn_boundaries():
+    """Sample counts in, seconds out — no transcription anywhere in the path."""
+    import numpy as np
+
+    from content_machine.voice_client import _write_turn_manifest
+
+    sr = 24000
+    prepared = [
+        {"speaker": "Narrator", "text": "n", "chunks": ["a"]},
+        {"speaker": "The Stork", "text": "s", "chunks": ["b", "c"]},
+    ]
+    wavs = [np.zeros(sr), np.zeros(sr // 2), np.zeros(sr // 2)]
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as d:
+        path = _write_turn_manifest(prepared, wavs, sr, Path(d) / "audio.mp3")
+        data = json.loads(Path(path).read_text())
+    stork = data["turns"][1]
+    # 1.0 s of narration + one 120 ms gap.
+    assert stork["start"] == pytest.approx(1.12, abs=0.001)
+    # then 0.5 + gap + 0.5.
+    assert stork["end"] == pytest.approx(2.24, abs=0.001)

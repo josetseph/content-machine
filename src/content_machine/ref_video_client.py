@@ -147,7 +147,7 @@ def ref_clip_signature(
     height: int,
     prompt: str,
     steps: int,
-    voice: Path | None = None,
+    voices: list[Path] | None = None,
 ) -> str:
     """Everything that would change the clip. A mismatch forces a re-render.
 
@@ -169,11 +169,10 @@ def ref_clip_signature(
         ],
         # Re-cut narration is a different performance, and the mouth was matched
         # to the old one.
-        "voice": (
-            f"{voice.name}:{voice.stat().st_size}"
-            if voice is not None and voice.exists()
-            else None
-        ),
+        "voices": [
+            f"{v.name}:{v.stat().st_size}" if v.exists() else f"{v.name}:missing"
+            for v in (voices or [])
+        ],
     }
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True).encode()
@@ -354,7 +353,7 @@ def _shot_for(
     beat: MotionBeat,
     project_dir: Path,
     plates: dict[str, Path],
-    voice: tuple[Path, dict[str, str]] | None = None,
+    voice: "list[Any] | None" = None,
 ):
     """The shot document and its ordered plate list, built together.
 
@@ -569,7 +568,7 @@ def generate_ref_clips(
             f"to prose: {', '.join(absent)}. Run generate-plates to lock them."
         )
 
-    voices: dict[int, tuple[Path, dict[str, str]]] = {}
+    voices: dict[int, list[Any]] = {}
     if bool(ref_cfg().get("lip_sync", True)):
         from content_machine.lipsync import prepare_lip_sync
 
@@ -588,7 +587,7 @@ def generate_ref_clips(
             height=height,
             prompt=shots[b.scene_id].prompt,
             steps=steps,
-            voice=voices[b.scene_id][0] if b.scene_id in voices else None,
+            voices=[c.track for c in voices.get(b.scene_id, [])],
         )
         for b in plan.beats
     }

@@ -482,7 +482,7 @@ def build_ref_prompt(
     style: dict[str, Any],
     characters: dict[str, str],
     plates: dict[str, Path],
-    voice: tuple[Path, dict[str, str]] | None = None,
+    voice: "list[Any] | None" = None,
     fps: int = 24,
 ) -> RefShot:
     """Assemble one reference-to-video document and its ordered plate list.
@@ -519,14 +519,12 @@ def build_ref_prompt(
 
     audios: list[Path] = []
     lock = _NO_SPEECH_LOCK
-    if voice is not None:
-        track, handles = voice
-        # Only handles staged in THIS shot reach here (lipsync.speaking_handles
-        # drops the rest), so the model is never told about a voice it cannot
-        # see a body for.
-        who = " and ".join(sorted(handles))
-        audios = [Path(track)]
-        lock = _lip_sync_lock(who)
+    if voice:
+        # One track per speaker, so two figures sharing a shot get one reference
+        # each. Only handles staged in THIS shot reach here, so the model is
+        # never told about a voice it cannot see a body for.
+        audios = [Path(cue.track) for cue in voice]
+        lock = _lip_sync_lock([cue.handle for cue in voice])
 
     blocks.extend(_shot_blocks(beat, audio_lock=lock))
 
@@ -534,19 +532,26 @@ def build_ref_prompt(
     return RefShot(prompt="\n\n".join(blocks), plates=ordered, audios=audios)
 
 
-def _lip_sync_lock(who: str) -> str:
-    """Permit exactly one voice — the recorded line — and no others.
+def _lip_sync_lock(handles: list[str]) -> str:
+    """Permit exactly the recorded lines, each bound to the figure who says it.
 
     The permissive half has to be as tight as the forbidding half. Told only
-    that someone speaks, the model adds its own voices around them; told that
-    <Audio 1> is the speech and there is no other, it matches the mouth and
-    leaves the rest of the track to foley.
+    that someone speaks, the model adds its own voices around them; told which
+    audio belongs to which figure and that there is no other speech, it matches
+    the mouths and leaves the rest of the track to foley.
+
+    Each figure gets its own numbered audio for the same reason each gets its
+    own picture: one shared reference for two speakers gives the model no way to
+    tell who is talking, and it syncs both mouths to all of it.
     """
-    return (
-        f"{who} speaks the line in <Audio 1>, and the mouth movement matches that "
-        "audio exactly, starting and stopping where it does. That recording is "
-        "the only speech in the shot: no other voices, no singing, no crowd "
-        "chatter. Everything else is ambient sound and foley."
+    lines = [
+        f"{handle} speaks the line in <Audio {i}>, and {handle}'s mouth matches "
+        "that audio exactly, starting and stopping where it does."
+        for i, handle in enumerate(handles, start=1)
+    ]
+    return " ".join(lines) + (
+        " Those recordings are the only speech in the shot: no other voices, no "
+        "singing, no crowd chatter. Everything else is ambient sound and foley."
     )
 
 

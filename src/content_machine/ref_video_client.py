@@ -147,6 +147,7 @@ def ref_clip_signature(
     height: int,
     prompt: str,
     steps: int,
+    voice: Path | None = None,
 ) -> str:
     """Everything that would change the clip. A mismatch forces a re-render.
 
@@ -166,6 +167,13 @@ def ref_clip_signature(
             f"{p.name}:{p.stat().st_size}" if p.exists() else f"{p.name}:missing"
             for p in plates
         ],
+        # Re-cut narration is a different performance, and the mouth was matched
+        # to the old one.
+        "voice": (
+            f"{voice.name}:{voice.stat().st_size}"
+            if voice is not None and voice.exists()
+            else None
+        ),
     }
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True).encode()
@@ -207,23 +215,26 @@ def _ref_resolution(profile: Any) -> tuple[int, int]:
     return w, h
 
 
-def _stage_plates(client: ComfyClient, slug: str, plates: list[Path]) -> str:
-    """Copy character plates where LoadImage can see them; return the subfolder.
+def _stage_inputs(
+    client: ComfyClient, slug: str, files: list[Path], kind: str
+) -> str:
+    """Copy references where ComfyUI's loaders can see them; return the subfolder.
 
-    Staged once per run rather than once per clip: the same handful of plates is
-    referenced by every beat in the video.
+    Both LoadImage and LoadAudio resolve a name under the input directory rather
+    than a path, so plates and voice tracks are copied there. Plates are staged
+    once per run — the same handful is referenced by every beat.
     """
     root = Path(client.input_dir)
     if not root.is_dir():
         raise FileNotFoundError(
             f"ComfyUI input directory {root} does not exist. Point "
             "comfyui.input_dir at the --input-directory ComfyUI was started with "
-            "— every character plate is read from there."
+            "— every plate and voice track is read from there."
         )
-    subfolder = f"cm/{slug}/plates"
+    subfolder = f"cm/{slug}/{kind}"
     dest_dir = root / subfolder
     dest_dir.mkdir(parents=True, exist_ok=True)
-    for src in plates:
+    for src in files:
         dest = dest_dir / src.name
         if (
             dest.exists()
@@ -233,6 +244,17 @@ def _stage_plates(client: ComfyClient, slug: str, plates: list[Path]) -> str:
             continue
         shutil.copy2(src, dest)
     return subfolder
+
+
+def _load_audio_node(name: str) -> dict[str, Any]:
+    """LoadAudio resolves a name under ComfyUI's input directory, exactly as
+    LoadImage does — its ``audio`` input is a COMBO over that directory, not a
+    path — so voice tracks are staged there like plates."""
+    return {
+        "inputs": {"audio": name},
+        "class_type": "LoadAudio",
+        "_meta": {"title": "Recorded line (lip sync)"},
+    }
 
 
 def _load_image_node(image: str) -> dict[str, Any]:
@@ -250,6 +272,7 @@ def _encode_batch(
     *,
     slug: str,
     subfolder: str,
+    voice_dir: str = "",
     width: int,
     height: int,
 ) -> dict[str, Any]:
@@ -283,6 +306,13 @@ def _encode_batch(
             # then silently ignored, which drops the reference with no error
             # anywhere and renders a clip that ignores its cast.
             node["inputs"][f"ref_images.ref_image_{j}"] = [nid, 0]
+        for key in [k for k in node["inputs"] if k.startswith("ref_audios.")]:
+            del node["inputs"][key]
+        for j, track in enumerate(shot.audios):
+            nid = f"audio_{i}_{j}"
+            batch[nid] = _load_audio_node(f"{voice_dir}/{Path(track).name}")
+            # <Audio 1> is ref_audio_0, the same off-by-one as the pictures.
+            node["inputs"][f"ref_audios.ref_audio_{j}"] = [nid, 0]
         b[f"211_{i}"]["inputs"]["filename_prefix"] = (
             f"cm/{slug}/motion/refcond_{beat.scene_id:04d}"
         )
@@ -320,7 +350,12 @@ def _render_batch(
     return batch
 
 
-def _shot_for(beat: MotionBeat, project_dir: Path, plates: dict[str, Path]):
+def _shot_for(
+    beat: MotionBeat,
+    project_dir: Path,
+    plates: dict[str, Path],
+    voice: tuple[Path, dict[str, str]] | None = None,
+):
     """The shot document and its ordered plate list, built together.
 
     Never split these apart. The numbering in the prompt and the order of the
@@ -336,6 +371,7 @@ def _shot_for(beat: MotionBeat, project_dir: Path, plates: dict[str, Path]):
         style=load_project_style(project_dir),
         characters=load_character_prompt_map(project_dir),
         plates=plates,
+        voice=voice,
     )
 
 
@@ -376,11 +412,14 @@ def _resolve_conditionings(
         return resolved
 
     staged = sorted({p for b in todo for p in shots[b.scene_id].plates})
-    subfolder = _stage_plates(client, slug, staged) if staged else ""
+    subfolder = _stage_inputs(client, slug, staged, "plates") if staged else ""
+    voices = sorted({a for b in todo for a in shots[b.scene_id].audios})
+    voice_dir = _stage_inputs(client, slug, voices, "voice") if voices else ""
 
     wf = _workflow("text")
     batch = _encode_batch(
-        wf, todo, shots, slug=slug, subfolder=subfolder, width=width, height=height
+        wf, todo, shots, slug=slug, subfolder=subfolder, voice_dir=voice_dir,
+        width=width, height=height,
     )
 
     stems = [f"refcond_{b.scene_id:04d}" for b in todo]
@@ -530,7 +569,16 @@ def generate_ref_clips(
             f"to prose: {', '.join(absent)}. Run generate-plates to lock them."
         )
 
-    shots = {b.scene_id: _shot_for(b, project_dir, plates) for b in plan.beats}
+    voices: dict[int, tuple[Path, dict[str, str]]] = {}
+    if bool(ref_cfg().get("lip_sync", True)):
+        from content_machine.lipsync import prepare_lip_sync
+
+        voices = prepare_lip_sync(project_dir, plan.beats)
+
+    shots = {
+        b.scene_id: _shot_for(b, project_dir, plates, voices.get(b.scene_id))
+        for b in plan.beats
+    }
     steps = int(ref_cfg().get("steps", 4))
     signatures = {
         b.scene_id: ref_clip_signature(
@@ -540,6 +588,7 @@ def generate_ref_clips(
             height=height,
             prompt=shots[b.scene_id].prompt,
             steps=steps,
+            voice=voices[b.scene_id][0] if b.scene_id in voices else None,
         )
         for b in plan.beats
     }

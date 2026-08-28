@@ -462,16 +462,18 @@ _REF_LOCK = (
 
 
 class RefShot(NamedTuple):
-    """A reference-to-video document and the plates its ``<Picture N>`` refer to.
+    """A reference-to-video document and the references its tokens point at.
 
     Returned together on purpose. The numbering in the prompt and the order of
     the ``ref_images.ref_image_N`` inputs are one fact expressed twice, and if
     they drift the model binds the action to the wrong character with no error
-    raised anywhere — the exact failure this pipeline exists to remove.
+    raised anywhere — the exact failure this pipeline exists to remove. The same
+    holds for ``<Audio 1>`` and ``ref_audios.ref_audio_0``.
     """
 
     prompt: str
     plates: list[Path]
+    audios: list[Path] = []
 
 
 def build_ref_prompt(
@@ -480,6 +482,7 @@ def build_ref_prompt(
     style: dict[str, Any],
     characters: dict[str, str],
     plates: dict[str, Path],
+    voice: tuple[Path, dict[str, str]] | None = None,
     fps: int = 24,
 ) -> RefShot:
     """Assemble one reference-to-video document and its ordered plate list.
@@ -514,10 +517,37 @@ def build_ref_prompt(
         blocks.append(f"FIRST FRAME\n{_FIRST_FRAME_LOCK}")
         blocks.append("BLOCKING\n" + "\n".join(f.line() for f in beat.blocking))
 
-    blocks.extend(_shot_blocks(beat, audio_lock=_NO_SPEECH_LOCK))
+    audios: list[Path] = []
+    lock = _NO_SPEECH_LOCK
+    if voice is not None:
+        track, handles = voice
+        # Only handles staged in THIS shot reach here (lipsync.speaking_handles
+        # drops the rest), so the model is never told about a voice it cannot
+        # see a body for.
+        who = " and ".join(sorted(handles))
+        audios = [Path(track)]
+        lock = _lip_sync_lock(who)
+
+    blocks.extend(_shot_blocks(beat, audio_lock=lock))
 
     del fps  # timing is expressed in seconds; frame count lives in the workflow
-    return RefShot(prompt="\n\n".join(blocks), plates=ordered)
+    return RefShot(prompt="\n\n".join(blocks), plates=ordered, audios=audios)
+
+
+def _lip_sync_lock(who: str) -> str:
+    """Permit exactly one voice — the recorded line — and no others.
+
+    The permissive half has to be as tight as the forbidding half. Told only
+    that someone speaks, the model adds its own voices around them; told that
+    <Audio 1> is the speech and there is no other, it matches the mouth and
+    leaves the rest of the track to foley.
+    """
+    return (
+        f"{who} speaks the line in <Audio 1>, and the mouth movement matches that "
+        "audio exactly, starting and stopping where it does. That recording is "
+        "the only speech in the shot: no other voices, no singing, no crowd "
+        "chatter. Everything else is ambient sound and foley."
+    )
 
 
 def shot_negative(beat: "MotionBeat", base: str) -> str:

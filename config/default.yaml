@@ -372,6 +372,18 @@ video:
       # hardware. That LTX's cap does not transfer is reasoning, not evidence.
       # Watch the first long beat on a real run; if it fails, set a number here.
       hardware_max_seconds: null
+      # Lip sync drives the mouth from the narration we actually recorded, via
+      # the node's ref_audios input, so a speaking character matches the voice
+      # the viewer hears instead of one MiniMax invents. Character dialogue only
+      # — the narrator is not in frame, and a character mouthing a narrator's
+      # sentence is a worse artifact than a still mouth. Measured at +9% render.
+      lip_sync: true
+      # A beat catching only the tail of a line is not worth syncing: measured
+      # at 0.21 s of speech the track peaked at -46.7 dB against -3.1 dB for a
+      # beat holding a whole line. The mouth would barely move, and the clip
+      # would still be pulled out of the foley bed to avoid an echo that is not
+      # there — all of the cost, none of the benefit.
+      min_speech_seconds: 0.4
       sigma_shift_video: 12
       # 6 rather than the default 3: measured ~9 dB hotter on whispers, which is
       # what a narration bed needs to sit under.

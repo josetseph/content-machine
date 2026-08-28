@@ -142,11 +142,29 @@ def build_sfx_bed(
     except (FileNotFoundError, ValueError):
         return None
 
+    # A lip-synced clip's audio is mostly the narration line it was matched to,
+    # and that line is already on the timeline. Laying it under itself is an
+    # echo, so those clips are left out — losing their foley, which is the
+    # cheaper of the two mistakes.
+    spoken: set[int] = set()
+    try:
+        from content_machine.lipsync import voice_track_path
+
+        spoken = {
+            b.scene_id
+            for b in plan.beats
+            if voice_track_path(project_dir, b.scene_id).exists()
+        }
+    except ImportError:  # pragma: no cover - lipsync is optional
+        pass
+
     work = dest.parent
     work.mkdir(parents=True, exist_ok=True)
     tracks: list[tuple[float, Path]] = []
     silent = 0
     for beat in plan.beats:
+        if beat.scene_id in spoken:
+            continue
         clip = clip_path(project_dir, beat.scene_id)
         if not clip.exists() or clip.stat().st_size == 0:
             continue
@@ -161,6 +179,11 @@ def build_sfx_bed(
         return None
     if silent:
         reporter.log(f"    {silent} clip(s) came back with no audio track — skipped.")
+    if spoken:
+        reporter.log(
+            f"    {len(spoken)} lip-synced clip(s) excluded — their audio is the "
+            "narration line, which is already on the timeline."
+        )
 
     inputs: list[str] = []
     chains: list[str] = []

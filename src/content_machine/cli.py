@@ -681,9 +681,9 @@ def show_shot_cmd(project_dir: Path, scene_id: int, profile: str | None) -> None
 @_with_project_log("generate-clips")
 def generate_clips_cmd(project_dir: Path, force: bool, preview: bool) -> None:
     """Render planned beats as LTX clips (from stills, or from text alone)."""
-    from content_machine.video_client import generate_clips
+    from content_machine.pipeline import render_clips
 
-    paths = generate_clips(project_dir, force=force, preview=preview)
+    paths = render_clips(project_dir, force=force, preview=preview)
     for path in paths:
         if path.exists():
             log_artifact(path)

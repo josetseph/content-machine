@@ -252,6 +252,7 @@ video:
       resolution: 1920x1080
       still_resolution: 1280x720
       motion_resolution: 1280x704
+      ref_resolution: 1024x576
       target_seconds: 300
       end_card: true
       framing: ""
@@ -268,6 +269,7 @@ video:
       resolution: 1080x1920
       still_resolution: 768x1344
       motion_resolution: 704x1216
+      ref_resolution: 576x1024
       target_seconds: 90
       end_card: false
       framing: >-
@@ -291,6 +293,13 @@ video:
   # LTX-2.5 image-to-video. Every measurement behind these numbers is in
   # docs/motion-plan.md — they are load-bearing, not taste.
   motion:
+    # Which video model renders clips.
+    #   ltx     — LTX-2.5, image-to-video or text-to-video (pipelines 1 and 2)
+    #   minimax — MiniMax H3, reference-to-video against character plates
+    # Measured on the M3: LTX is ~2.5x cheaper per second of output and drifts
+    # on character identity; MiniMax holds identity, brings its own foley and
+    # near-free lip sync, and costs ~87 min per 3.04 s clip at 1024x576.
+    engine: ltx
     # image — each clip starts from that beat's still (needs generate-images)
     # text  — no still; the prompt carries the whole shot, and generate-images
     #         is skipped for scenes. Measured no slower per clip and ~29% cheaper
@@ -327,6 +336,38 @@ video:
     # Clips whose mp4 already exists are skipped. Turn off only to force a
     # full re-render (an 11-hour sample phase is not cheap to repeat).
     resume: true
+
+    # Reference-to-video (engine: minimax). Identity comes from the character
+    # plates in characters/plates/, not from a start frame, so the same cast
+    # holds across every clip in the video.
+    minimax:
+      encode_workflow: comfy-ui/mmh3_text.json
+      free_workflow: comfy-ui/mmh3_free.json
+      render_workflow: comfy-ui/mmh3_render.json
+      # Measured: 20 steps without the LoRA took 111 min per clip; 4 steps with
+      # the 4-step turbo LoRA took 32.6 min for equivalent quality. Keep the two
+      # in step — 4 steps without the LoRA is noise, and 20 with it is waste.
+      steps: 4
+      # MiniMax accepts only n % 17 == 5 (73f/3.04s, 90f/3.75s, 107f/4.46s at
+      # 24 fps). A plan made on LTX's n % 8 == 1 grid is rejected at sample time,
+      # so generate-clips refuses it up front rather than after an hour.
+      min_seconds: 2.0
+      # 5.17 s, not 5.0: the valid lengths either side of five seconds are 107f
+      # (4.46 s) and 124f (5.17 s). Capping at 5.0 would round a five-second beat
+      # DOWN to 4.46 and leave the assembler freezing half a second of frame —
+      # the exact failure rounding up exists to avoid. scene_planner.max_hold_sec
+      # is 5.0, so this is the smallest ceiling that keeps every beat covered.
+      # NOTE: 124-frame clips are unmeasured on this hardware. LTX's five-second
+      # limit came from the MPS single-allocation cap on its second pass, which
+      # MiniMax does not have, so the limit does not transfer — but it has not
+      # been proven either. Watch the first long beat on a real run.
+      max_seconds: 5.17
+      sigma_shift_video: 12
+      # 6 rather than the default 3: measured ~9 dB hotter on whispers, which is
+      # what a narration bed needs to sit under.
+      sigma_shift_audio: 6
+      preview_beats: 3
+      resume: true
   # Soft SRT/ASS from aligned_timing.json; burn ASS into output.mp4 on assemble.
   captions:
     enabled: true

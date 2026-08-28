@@ -375,19 +375,51 @@ def generate_clips_for_project(
     force: bool = False,
     preview: bool = False,
 ) -> list[Path]:
-    """Plan motion (if needed) and render every beat's clip through LTX."""
+    """Plan motion (if needed) and render every beat's clip.
+
+    Dispatches on ``video.motion.engine``: LTX renders from a start frame or
+    from the prompt alone, MiniMax renders from character plates. The plan is
+    the same either way — only the renderer differs.
+    """
     from content_machine.motion_planner import (
         load_motion_plan,
         motion_plan_path,
         motion_render_estimate,
     )
-    from content_machine.video_client import generate_clips
+    from content_machine.ref_video_client import motion_engine
 
     if not motion_plan_path(project_dir).exists():
         print("--- plan-motion ---", flush=True)
         plan_motion(project_dir, force=force)
     plan = load_motion_plan(project_dir)
-    print(f"--- generate-clips ({motion_render_estimate(plan)}) ---", flush=True)
+    engine = motion_engine()
+    print(
+        f"--- generate-clips ({engine}, {motion_render_estimate(plan)}) ---",
+        flush=True,
+    )
+    return render_clips(project_dir, plan=plan, force=force, preview=preview)
+
+
+def render_clips(
+    project_dir: Path,
+    plan=None,
+    force: bool = False,
+    preview: bool = False,
+) -> list[Path]:
+    """Render clips through whichever engine ``video.motion.engine`` names."""
+    from content_machine.ref_video_client import motion_engine
+
+    engine = motion_engine()
+    if engine == "minimax":
+        from content_machine.ref_video_client import generate_ref_clips
+
+        return generate_ref_clips(project_dir, plan=plan, force=force, preview=preview)
+    if engine != "ltx":
+        raise RuntimeError(
+            f"Unknown video.motion.engine {engine!r}. Expected 'ltx' or 'minimax'."
+        )
+    from content_machine.video_client import generate_clips
+
     return generate_clips(project_dir, plan=plan, force=force, preview=preview)
 
 

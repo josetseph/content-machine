@@ -52,6 +52,11 @@ class VideoProfile:
     # LTX generates at half this and upsamples ×2, so both must divide by 64.
     motion_width: int
     motion_height: int
+    # MiniMax reference-to-video renders at its own size: a different engine on
+    # a different latent grid (32, not 64), and in practice a different quality
+    # point — 1024x576 was chosen by eye against 832x480 and 1280x704.
+    ref_width: int
+    ref_height: int
     target_seconds: float
     end_card: bool
     framing: str
@@ -60,6 +65,10 @@ class VideoProfile:
     @property
     def resolution(self) -> str:
         return f"{self.width}x{self.height}"
+
+    @property
+    def ref_resolution(self) -> str:
+        return f"{self.ref_width}x{self.ref_height}"
 
     @property
     def vertical(self) -> bool:
@@ -116,6 +125,17 @@ def profile_from_config(cfg: dict[str, Any], name: str | None = None) -> VideoPr
                 "multiple of 64. LTX samples the first pass at half size and "
                 "upsamples ×2, so both dimensions must divide by 64."
             )
+    ref_w, ref_h = _parse_resolution(
+        raw.get("ref_resolution", raw.get("motion_resolution", raw.get("resolution"))),
+        what="ref_resolution",
+    )
+    for value, label in ((ref_w, "width"), (ref_h, "height")):
+        if value % 32:
+            raise RuntimeError(
+                f"Profile {name!r} ref_resolution {label} {value} is not a "
+                "multiple of 32. MiniMax rejects anything off that grid — "
+                "1280x720 is the classic near-miss, since 720/32 is 22.5."
+            )
     return VideoProfile(
         name=name,
         label=str(raw.get("label") or name),
@@ -126,6 +146,8 @@ def profile_from_config(cfg: dict[str, Any], name: str | None = None) -> VideoPr
         still_height=still_h,
         motion_width=motion_w,
         motion_height=motion_h,
+        ref_width=ref_w,
+        ref_height=ref_h,
         target_seconds=float(raw.get("target_seconds", 0.0) or 0.0),
         end_card=bool(raw.get("end_card", True)),
         framing=" ".join(str(raw.get("framing") or "").split()).strip(),

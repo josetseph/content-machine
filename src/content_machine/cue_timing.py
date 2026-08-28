@@ -279,7 +279,7 @@ def motion_frame_count(
     seconds: float,
     *,
     fps: int,
-    min_seconds: float,
+    min_seconds: float | None,
     max_seconds: float | None,
 ) -> int:
     """Frames for one LTX clip covering ``seconds`` of timeline.
@@ -300,7 +300,7 @@ def motion_frame_count(
     """
     if fps <= 0:
         raise ValueError("fps must be positive")
-    lo = float(min_seconds)
+    lo = 0.0 if min_seconds is None else float(min_seconds)
     hi = None if max_seconds is None else float(max_seconds)
     if hi is not None and lo > hi:
         raise ValueError(f"min_seconds {lo} exceeds max_seconds {hi}")

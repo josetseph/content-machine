@@ -96,36 +96,57 @@ def motion_source() -> str:
     return source
 
 
+def scene_hold_ceiling() -> float | None:
+    """The one editorial limit: how long a single shot may stay on screen.
+
+    Lives in ``scene_planner.max_hold_sec`` because that is where a shot's
+    length is actually decided — the cue splitter enforces it, and a motion clip
+    exists to cover a beat. Neither engine carries its own idea of how long a
+    shot should be.
+    """
+    cfg = load_config().get("scene_planner") or {}
+    return _optional_seconds(cfg.get("max_hold_sec"))
+
+
+def clip_hardware_ceiling() -> float | None:
+    """What the machine can actually render, if the active engine has a limit.
+
+    A safety net, not a preference. It only ever binds when a beat is longer
+    than the hardware can cover, and when it binds the clip is shorter than its
+    beat and a frame freezes on screen — so ``warn_short_clips`` says so at plan
+    time rather than letting it turn up in the finished video.
+    """
+    from content_machine.ref_video_client import motion_engine, ref_cfg
+
+    cfg = ref_cfg() if motion_engine() == "minimax" else motion_cfg()
+    return _optional_seconds(cfg.get("hardware_max_seconds"))
+
+
 def clip_frames_for(seconds: float) -> tuple[int, float]:
     """(frames, actual seconds) for a beat that occupies ``seconds`` of timeline.
 
-    Engine-aware, because the two grids do not overlap in any useful way: LTX
-    accepts ``n % 8 == 1`` and measures its length as ``(n - 1) / fps``, MiniMax
-    accepts ``n % 17 == 5`` and measures ``n / fps``. Of the eight lengths a
-    typical plan uses, exactly one is legal on both. A plan is therefore built
-    for one engine, and switching engines means re-planning — which is why
-    generate-clips refuses a plan on the wrong grid up front rather than
-    discovering it an hour into a render.
+    Length follows the beat. There is no floor and no editorial cap here — the
+    beat is already bounded by ``scene_planner.max_hold_sec`` — so the only
+    clamp is the engine's hardware ceiling, and that one is reported.
+
+    Engine-aware because the grids do not overlap usefully: LTX accepts
+    ``n % 8 == 1`` and measures ``(n - 1) / fps``, MiniMax accepts
+    ``n % 17 == 5`` and measures ``n / fps``. Of the eight lengths a typical
+    plan uses, exactly one is legal on both — which is why a plan belongs to an
+    engine and generate-clips refuses one built for the other.
     """
-    from content_machine.ref_video_client import motion_engine, ref_cfg, ref_frame_count
+    from content_machine.ref_video_client import motion_engine, ref_frame_count
 
     fps = int((load_config().get("video") or {}).get("fps", 24))
+    ceiling = clip_hardware_ceiling()
     if motion_engine() == "minimax":
-        cfg = ref_cfg()
         frames = ref_frame_count(
-            seconds,
-            fps=fps,
-            min_seconds=_optional_seconds(cfg.get("min_seconds")),
-            max_seconds=_optional_seconds(cfg.get("max_seconds")),
+            seconds, fps=fps, min_seconds=None, max_seconds=ceiling
         )
         return frames, frames / fps
 
-    cfg = motion_cfg()
     frames = motion_frame_count(
-        seconds,
-        fps=fps,
-        min_seconds=float(cfg.get("min_seconds", 2.0)),
-        max_seconds=_optional_seconds(cfg.get("max_seconds")),
+        seconds, fps=fps, min_seconds=None, max_seconds=ceiling
     )
     return frames, (frames - 1) / fps
 
@@ -133,14 +154,6 @@ def clip_frames_for(seconds: float) -> tuple[int, float]:
 def _optional_seconds(raw: Any) -> float | None:
     """``None`` means no ceiling: clip length follows the beat."""
     return None if raw is None else float(raw)
-
-
-def clip_ceiling_seconds() -> float | None:
-    """The active engine's hardware ceiling on one clip, if it has one."""
-    from content_machine.ref_video_client import motion_engine, ref_cfg
-
-    cfg = ref_cfg() if motion_engine() == "minimax" else motion_cfg()
-    return _optional_seconds(cfg.get("max_seconds"))
 
 
 def plan_motion(
@@ -544,15 +557,15 @@ def warn_short_clips(plan: MotionPlan) -> None:
     short = short_clips(plan)
     if not short:
         return
-    ceiling = clip_ceiling_seconds()
+    ceiling = clip_hardware_ceiling()
     worst = max(gap for _, gap in short)
     current_reporter().log(
         f"  WARNING: {len(short)} beat(s) are longer than one clip can cover "
         f"(worst {worst:.1f}s), so the assembler will hold a frozen frame for "
-        f"the difference. The active engine caps a clip at {ceiling}s. Either "
-        "switch to an engine with no cap (video.motion.engine: minimax) or set "
-        "scene_planner.max_hold_sec to that cap so long beats are split into "
-        "separate shots instead."
+        f"the difference. The active engine cannot render past {ceiling}s. "
+        "Lower scene_planner.max_hold_sec to that number so long beats are "
+        "split into separate shots, or switch to an engine with no such "
+        "limit (video.motion.engine: minimax)."
     )
 
 

@@ -376,3 +376,22 @@ def test_the_ltx_ceiling_is_untouched_by_the_minimax_one():
     motion = (load_config().get("video") or {}).get("motion") or {}
     assert float(motion["max_seconds"]) == 5.0
     assert float(motion["minimax"]["max_seconds"]) > 5.0
+
+
+def test_the_planner_uses_the_minimax_grid_when_the_engine_is_minimax(monkeypatch):
+    """The plan carries frame counts, so planning under the wrong engine bakes in
+    lengths the renderer will reject."""
+    from content_machine.motion_planner import clip_frames_for
+
+    monkeypatch.setattr("content_machine.ref_video_client.motion_engine", lambda: "minimax")
+    frames, seconds = clip_frames_for(3.0)
+    assert frames % _FRAME_MODULUS == _FRAME_REMAINDER
+    assert seconds == pytest.approx(frames / 24)
+
+
+def test_the_planner_still_uses_the_ltx_grid_by_default():
+    from content_machine.motion_planner import clip_frames_for
+
+    frames, seconds = clip_frames_for(3.0)
+    assert (frames - 1) % 8 == 0
+    assert seconds == pytest.approx((frames - 1) / 24)

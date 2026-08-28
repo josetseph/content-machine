@@ -97,9 +97,30 @@ def motion_source() -> str:
 
 
 def clip_frames_for(seconds: float) -> tuple[int, float]:
-    """(frames, actual seconds) for a beat that occupies ``seconds`` of timeline."""
-    cfg = motion_cfg()
+    """(frames, actual seconds) for a beat that occupies ``seconds`` of timeline.
+
+    Engine-aware, because the two grids do not overlap in any useful way: LTX
+    accepts ``n % 8 == 1`` and measures its length as ``(n - 1) / fps``, MiniMax
+    accepts ``n % 17 == 5`` and measures ``n / fps``. Of the eight lengths a
+    typical plan uses, exactly one is legal on both. A plan is therefore built
+    for one engine, and switching engines means re-planning — which is why
+    generate-clips refuses a plan on the wrong grid up front rather than
+    discovering it an hour into a render.
+    """
+    from content_machine.ref_video_client import motion_engine, ref_cfg, ref_frame_count
+
     fps = int((load_config().get("video") or {}).get("fps", 24))
+    if motion_engine() == "minimax":
+        cfg = ref_cfg()
+        frames = ref_frame_count(
+            seconds,
+            fps=fps,
+            min_seconds=float(cfg.get("min_seconds", 2.0)),
+            max_seconds=float(cfg.get("max_seconds", 5.17)),
+        )
+        return frames, frames / fps
+
+    cfg = motion_cfg()
     frames = motion_frame_count(
         seconds,
         fps=fps,

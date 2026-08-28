@@ -48,6 +48,16 @@ from content_machine.comfy_client import (
 )
 from content_machine.config import load_config, resolve_path
 from content_machine.models import MotionBeat, MotionPlan
+from content_machine.phase_batch import (
+    PhaseArtifacts,
+    clone_branch,
+    meta_path,
+    newest_artifact,
+    phase_timeout,
+    shared_nodes,
+    store_artifact,
+    stored_is_current,
+)
 from content_machine.progress import current_reporter
 from content_machine.project_log import log_event
 
@@ -112,29 +122,6 @@ def motion_scratch_dir(project_dir: Path) -> Path:
     return scoped_artifact_dir(project_comfy_root(Path(project_dir)) / "motion")
 
 
-def _meta_path(path: Path) -> Path:
-    return path.with_suffix(path.suffix + ".meta")
-
-
-def _stored_is_current(path: Path, signature: str) -> bool:
-    """True when ``path`` exists and was made from exactly this signature."""
-    meta = _meta_path(path)
-    try:
-        if not path.is_file() or path.stat().st_size == 0 or not meta.is_file():
-            return False
-        return meta.read_text().strip() == signature
-    except OSError:
-        return False
-
-
-def _store(src: Path, dest: Path, signature: str) -> Path:
-    """Copy a Comfy scratch artifact into the project and stamp it."""
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(src, dest)
-    _meta_path(dest).write_text(signature)
-    return dest
-
-
 def _text_signature(prompt: str) -> str:
     """Conditioning depends on its prompt and nothing else."""
     return hashlib.sha256(prompt.encode()).hexdigest()[:32]
@@ -159,109 +146,6 @@ def _workflow(name: str) -> dict[str, Any]:
     if not Path(path).exists():
         raise FileNotFoundError(f"Missing LTX {name} workflow: {path}")
     return json.loads(Path(path).read_text())
-
-
-def _branch(wf: dict[str, Any], ids: set[str], i: int) -> dict[str, Any]:
-    """Clone the per-clip nodes with an index suffix, rewiring internal links."""
-    out: dict[str, Any] = {}
-    for nid, node in wf.items():
-        if nid not in ids:
-            continue
-        clone = json.loads(json.dumps(node))
-        for field, value in clone["inputs"].items():
-            if isinstance(value, list) and len(value) == 2 and value[0] in ids:
-                clone["inputs"][field] = [f"{value[0]}_{i}", value[1]]
-        out[f"{nid}_{i}"] = clone
-    return out
-
-
-def _shared(wf: dict[str, Any], ids: set[str], phase: str) -> dict[str, Any]:
-    missing = sorted(ids - set(wf))
-    if missing:
-        raise RuntimeError(
-            f"LTX {phase} workflow is missing shared node(s) {missing}. "
-            "The phase workflows in comfy-ui/ use fixed node ids."
-        )
-    return {nid: json.loads(json.dumps(wf[nid])) for nid in ids}
-
-
-def _newest(directory: Path, stem: str) -> Path | None:
-    """Newest ComfyUI artifact for ``stem`` (it appends its own _00001_ counter)."""
-    if not directory.is_dir():
-        return None
-    files = sorted(directory.glob(f"{stem}_*"), key=lambda p: p.stat().st_mtime)
-    return files[-1] if files else None
-
-
-class _PhaseArtifacts:
-    """Watch one phase's outputs in Comfy scratch, ignoring older runs' files.
-
-    ComfyUI never overwrites: it appends a counter, so a failed clip from a
-    previous run leaves a file behind with the same stem. Resolving by "newest"
-    alone would happily decode a stale latent into the wrong clip, so every
-    stem is snapshotted at phase start and only a strictly newer file counts.
-    """
-
-    def __init__(
-        self,
-        directory: Path,
-        stems: list[str],
-        *,
-        progress_stems: list[str] | None = None,
-    ) -> None:
-        self.directory = directory
-        self.stems = stems
-        # What the progress bar counts, when one artifact stands for a clip
-        # (a sample branch writes a video and an audio latent together).
-        self.progress_stems = progress_stems or stems
-        self._baseline: dict[str, int] = {}
-        self._seen: set[str] = set()
-        stale = 0
-        for stem in stems:
-            found = _newest(directory, stem)
-            if found is None:
-                continue
-            try:
-                self._baseline[stem] = found.stat().st_mtime_ns
-            except OSError:
-                continue
-            stale += 1
-        if stale:
-            current_reporter().log(
-                f"    (ignoring {stale}/{len(stems)} pre-existing scratch "
-                "artifact(s) from earlier runs)"
-            )
-
-    def find(self, stem: str) -> Path | None:
-        found = _newest(self.directory, stem)
-        if found is None:
-            return None
-        baseline = self._baseline.get(stem)
-        try:
-            if baseline is not None and found.stat().st_mtime_ns <= baseline:
-                return None
-        except OSError:
-            return None
-        return found
-
-    def require(self, stem: str, what: str) -> Path:
-        found = self.find(stem)
-        if found is None:
-            raise FileNotFoundError(
-                f"No {what} for {stem!r} in {self.directory} "
-                "(nothing newer than this run's start)."
-            )
-        return found
-
-    def ready(self) -> tuple[int, int, str | None]:
-        latest: str | None = None
-        for stem in self.progress_stems:
-            if stem in self._seen:
-                continue
-            if self.find(stem) is not None:
-                self._seen.add(stem)
-                latest = stem
-        return len(self._seen), len(self.progress_stems), latest
 
 
 def clip_signature(
@@ -502,7 +386,7 @@ def _resolve_conditionings(
             raise RuntimeError(f"Empty prompt for {stem!r} — refusing to encode it.")
         signature = _text_signature(text)
         dest = store / f"{stem}.conditioning"
-        if _stored_is_current(dest, signature):
+        if stored_is_current(dest, signature):
             resolved[key] = dest
         else:
             todo.append((key, stem, text, signature, dest))
@@ -516,26 +400,26 @@ def _resolve_conditionings(
         return resolved
 
     wf = _workflow("text")
-    batch = _shared(wf, _TEXT_SHARED, "text")
+    batch = shared_nodes(wf, _TEXT_SHARED, "text")
     for i, (_key, stem, text, _sig, _dest) in enumerate(todo):
-        b = _branch(wf, _TEXT_BRANCH, i)
+        b = clone_branch(wf, _TEXT_BRANCH, i)
         b[f"20_{i}"]["inputs"]["text"] = text
         b[f"20_{i}"]["inputs"]["clip"] = ["149", 0]
         b[f"211_{i}"]["inputs"]["filename_prefix"] = f"cm/{slug}/motion/{stem}"
         batch.update(b)
 
     stems = [stem for _key, stem, _text, _sig, _dest in todo]
-    watch = _PhaseArtifacts(scratch, stems)
+    watch = PhaseArtifacts(scratch, stems)
     with reporter.task("motion: text (Gemma)", total=len(stems)):
         client._execute_prompt(
             batch,
             label="motion-text",
             ready_count=watch.ready,
-            timeout=_timeout(len(stems), _TEXT_MINUTES_PER_CLIP),
+            timeout=phase_timeout(len(stems), _TEXT_MINUTES_PER_CLIP),
         )
 
     for key, stem, _text, signature, dest in todo:
-        resolved[key] = _store(watch.require(stem, "conditioning"), dest, signature)
+        resolved[key] = store_artifact(watch.require(stem, "conditioning"), dest, signature)
     return resolved
 
 
@@ -563,7 +447,7 @@ def _resolve_latents(
         video = store / f"vlat_{beat.scene_id:04d}.latent"
         audio = store / f"alat_{beat.scene_id:04d}.latent"
         signature = signatures[beat.scene_id]
-        if _stored_is_current(video, signature) and _stored_is_current(audio, signature):
+        if stored_is_current(video, signature) and stored_is_current(audio, signature):
             resolved[beat.scene_id] = (video, audio)
         else:
             todo.append(beat)
@@ -583,7 +467,7 @@ def _resolve_latents(
     source = motion_source()
     branch_ids = _SAMPLE_BRANCH_T2V if source == "text" else _SAMPLE_BRANCH
     wf = _workflow("sample")
-    batch = _shared(wf, _SAMPLE_SHARED, "sample")
+    batch = shared_nodes(wf, _SAMPLE_SHARED, "sample")
     fps = int((load_config().get("video") or {}).get("fps", 24))
     strength = float(cfg.get("strength", 0.7))
     longer_side = int(cfg.get("image_longer_side", 1536))
@@ -600,7 +484,7 @@ def _resolve_latents(
     )
 
     for i, beat in enumerate(todo):
-        b = _branch(wf, branch_ids, i)
+        b = clone_branch(wf, branch_ids, i)
         b[f"209_{i}"]["inputs"]["path"] = _load_path_for_node(conds[beat.scene_id])
         b[f"210_{i}"]["inputs"]["path"] = _load_path_for_node(
             conds[-1000 - beat.scene_id] if source == "text" else conds[-1]
@@ -625,7 +509,7 @@ def _resolve_latents(
         batch.update(b)
 
     stems = [f"vlat_{b.scene_id:04d}" for b in todo]
-    watch = _PhaseArtifacts(
+    watch = PhaseArtifacts(
         scratch,
         [*stems, *(f"alat_{b.scene_id:04d}" for b in todo)],
         progress_stems=stems,
@@ -635,18 +519,18 @@ def _resolve_latents(
             batch,
             label="motion-sample",
             ready_count=watch.ready,
-            timeout=_timeout(len(todo), _SAMPLE_MINUTES_PER_CLIP),
+            timeout=phase_timeout(len(todo), _SAMPLE_MINUTES_PER_CLIP),
         )
 
     for beat in todo:
         signature = signatures[beat.scene_id]
         resolved[beat.scene_id] = (
-            _store(
+            store_artifact(
                 watch.require(f"vlat_{beat.scene_id:04d}", "video latent"),
                 store / f"vlat_{beat.scene_id:04d}.latent",
                 signature,
             ),
-            _store(
+            store_artifact(
                 watch.require(f"alat_{beat.scene_id:04d}", "audio latent"),
                 store / f"alat_{beat.scene_id:04d}.latent",
                 signature,
@@ -668,7 +552,7 @@ def _phase_decode(
     """Decode picture and foley to mp4 — no transformer resident, tiled decode."""
     cfg = _cfg()
     wf = _workflow("decode")
-    batch = _shared(wf, _DECODE_SHARED, "decode")
+    batch = shared_nodes(wf, _DECODE_SHARED, "decode")
     tiling = list(cfg.get("decode_tiling") or [1024, 32, 64, 8])
     if len(tiling) != 4:
         raise RuntimeError(
@@ -677,7 +561,7 @@ def _phase_decode(
         )
 
     for i, beat in enumerate(beats):
-        b = _branch(wf, _DECODE_BRANCH, i)
+        b = clone_branch(wf, _DECODE_BRANCH, i)
         video_lat, audio_lat = lats[beat.scene_id]
         b[f"216_{i}"]["inputs"]["path"] = _load_path_for_node(video_lat)
         b[f"217_{i}"]["inputs"]["path"] = _load_path_for_node(audio_lat)
@@ -695,13 +579,13 @@ def _phase_decode(
 
     reporter = current_reporter()
     stems = [f"clip_{b.scene_id:04d}" for b in beats]
-    watch = _PhaseArtifacts(scratch, stems)
+    watch = PhaseArtifacts(scratch, stems)
     with reporter.task("motion: decode (VAE + mux)", total=len(beats)):
         client._execute_prompt(
             batch,
             label="motion-decode",
             ready_count=watch.ready,
-            timeout=_timeout(len(beats), _DECODE_MINUTES_PER_CLIP),
+            timeout=phase_timeout(len(beats), _DECODE_MINUTES_PER_CLIP),
         )
 
     for beat in beats:
@@ -766,10 +650,3 @@ def _stage_start_frames(
             continue
         shutil.copy2(src, dest)
     return subfolder
-
-
-def _timeout(count: int, minutes_per_clip: float) -> float:
-    """Wall-clock budget for a phase. Deliberately loose: a timeout here throws
-    away hours of finished sampling, and every clip's artifact is already on
-    disk when the phase ends anyway."""
-    return max(3600.0, count * minutes_per_clip * 60.0 * 1.5 + 1800.0)

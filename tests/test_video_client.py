@@ -10,15 +10,15 @@ from content_machine.models import MotionBeat
 from content_machine.video_client import (
     _DECODE_BRANCH,
     _DECODE_SHARED,
-    _PhaseArtifacts,
+    PhaseArtifacts,
     _SAMPLE_BRANCH,
     _SAMPLE_BRANCH_T2V,
     _SAMPLE_SHARED,
     _TEXT_BRANCH,
     _TEXT_SHARED,
-    _branch,
+    clone_branch,
     _resolve_conditionings,
-    _shared,
+    shared_nodes,
     _stage_start_frames,
     clip_signature,
 )
@@ -77,18 +77,18 @@ def test_every_node_is_either_shared_or_cloned_per_clip(phase: str):
 @pytest.mark.parametrize("phase", list(PHASES), ids=list(PHASES))
 def test_shared_nodes_are_present(phase: str):
     branch, shared = PHASES[phase]
-    assert _shared(_wf(phase), shared, phase).keys() == shared
+    assert shared_nodes(_wf(phase), shared, phase).keys() == shared
 
 
 def test_missing_shared_node_is_a_clear_error():
     with pytest.raises(RuntimeError, match="missing shared node"):
-        _shared({"20": {"inputs": {}}}, {"149"}, "text")
+        shared_nodes({"20": {"inputs": {}}}, {"149"}, "text")
 
 
 def test_branch_rewires_internal_links_and_leaves_loaders_shared():
     """That loaders stay un-cloned IS the batching: one model load per phase."""
     wf = _wf("sample")
-    out = _branch(wf, _SAMPLE_BRANCH, 2)
+    out = clone_branch(wf, _SAMPLE_BRANCH, 2)
 
     assert out["357_2"]["inputs"]["latent"] == ["356_2", 0]   # clone → clone
     assert out["357_2"]["inputs"]["vae"] == ["385", 0]        # clone → shared VAE
@@ -99,14 +99,14 @@ def test_branch_rewires_internal_links_and_leaves_loaders_shared():
 def test_branch_leaves_the_source_workflow_untouched():
     wf = _wf("sample")
     before = json.dumps(wf, sort_keys=True)
-    _branch(wf, _SAMPLE_BRANCH, 0)
+    clone_branch(wf, _SAMPLE_BRANCH, 0)
     assert json.dumps(wf, sort_keys=True) == before
 
 
 def test_sample_phase_wires_both_passes_off_one_start_frame():
     """Pass 2 re-encodes the same preprocessed still — that is what folding the
     encode into this phase buys, and what makes the latent hand-off safe."""
-    out = _branch(_wf("sample"), _SAMPLE_BRANCH, 0)
+    out = clone_branch(_wf("sample"), _SAMPLE_BRANCH, 0)
     assert out["357_0"]["inputs"]["image"] == ["350_0", 0]
     assert out["349_0"]["inputs"]["image"] == ["350_0", 0]
     # Only plain (non-nested, mask-free) latents cross the phase boundary.
@@ -155,7 +155,7 @@ def test_pre_existing_scratch_from_an_earlier_run_is_ignored(tmp_path: Path):
     """ComfyUI never overwrites — it appends a counter — so 'newest' alone would
     happily decode a failed run's latent into the wrong clip."""
     (tmp_path / "vlat_0003_00001_.latent").write_bytes(b"old")
-    watch = _PhaseArtifacts(tmp_path, ["vlat_0003"])
+    watch = PhaseArtifacts(tmp_path, ["vlat_0003"])
 
     assert watch.find("vlat_0003") is None
     assert watch.ready() == (0, 1, None)
@@ -170,7 +170,7 @@ def test_pre_existing_scratch_from_an_earlier_run_is_ignored(tmp_path: Path):
 
 def test_scene_ids_do_not_collide_on_a_prefix(tmp_path: Path):
     (tmp_path / "clip_0031_00001_.mp4").write_bytes(b"other clip")
-    watch = _PhaseArtifacts(tmp_path, ["clip_0003"])
+    watch = PhaseArtifacts(tmp_path, ["clip_0003"])
     assert watch.find("clip_0003") is None
 
 

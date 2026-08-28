@@ -8,6 +8,7 @@ import click
 
 from content_machine.characters import plan_characters_from_script
 from content_machine.config import default_motion_mode
+from content_machine.plates import generate_plates, plates_dir
 from content_machine.pipeline import (
     align_project,
     assemble_video,
@@ -332,6 +333,24 @@ def plan_characters_cmd(project_dir: Path, force: bool) -> None:
     for path in sorted((project_dir / "characters").glob("*.yaml")):
         log_artifact(path)
     click.echo(f"Planned {len(chars)} characters in {project_dir / 'characters'}")
+
+
+@main.command("generate-plates")
+@click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.option("--force", is_flag=True, help="Re-render plates even if they are current")
+@click.option("--only", default=None, help="Regenerate one character's plate by name")
+@_with_project_log("generate-plates")
+def generate_plates_cmd(project_dir: Path, force: bool, only: str | None) -> None:
+    """Render one clean reference plate per character (reference-to-video).
+
+    Plates are shared by every clip and by both output profiles, so they are
+    generated once per project. A re-planned character sheet invalidates its
+    plate automatically.
+    """
+    plates = generate_plates(project_dir, force=force, only=only)
+    for path in plates.values():
+        log_artifact(path)
+    click.echo(f"{len(plates)} plate(s) ready in {plates_dir(project_dir)}")
 
 
 @main.command("plan-scenes")

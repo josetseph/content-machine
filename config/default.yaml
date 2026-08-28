@@ -125,6 +125,39 @@ character_planning:
   # Floor against sparse stubs; no upper length cap — sheets may be as long as needed.
   min_description_chars: 280
 
+# Clean reference plates for the reference-to-video pipeline (ref2v): one image
+# per character that EVERY clip conditions on, so identity is held for the whole
+# video instead of decaying clip by clip.
+#
+# Deliberately NOT profile-scoped. A plate answers "who is this", not "how is
+# this framed", so one plate serves both the landscape and shorts runs and the
+# profile's framing clause is not applied to it.
+character_plates:
+  # Square resizes cleanly into either 16:9 or 9:16, and a standing full figure
+  # fits it without the crop a landscape plate would force.
+  resolution: 1024x1024
+  # Measured: ANY set dressing in a plate bleeds into every shot that references
+  # it — a character plated in a kitchen drags that kitchen into the forest
+  # scene. Clean plates removed the bleed completely. This is the whole reason
+  # the prompt spends as many words on what is absent as on the character.
+  background: >-
+    against a completely empty, flat, evenly lit neutral grey backdrop
+  # Anatomy-neutral on purpose. "arms at their sides" is a human instruction; on
+  # an animal cast it either confuses the figure or grows it a pair of arms.
+  pose: >-
+    standing at full height in a relaxed, neutral pose, facing the viewer
+    directly, with the whole silhouette clearly readable
+  framing: >-
+    the entire figure from head to feet, centred in frame with even clearance on
+    all sides
+  # Phrased positively on purpose. The pipeline strips negation clauses out of
+  # every positive prompt (sanitize.sanitize_visual_text) because naming a thing
+  # to exclude tends to summon it. So the empty plate is described as an
+  # emptiness that IS there, rather than as a list of things that are not.
+  locks: >-
+    The figure stands alone in an otherwise empty frame, plain unbroken grey
+    filling the background from edge to edge. Flat, even, neutral studio lighting.
+
 llm:
   # In-process GGUF via llama-cpp-python (no LM Studio). Set provider: lmstudio to use the API.
   provider: llama_cpp

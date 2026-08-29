@@ -616,6 +616,9 @@ MOTION_PLANNING_RULES = (
 # Text-to-video adds the still's job to the prompt. Measured findings behind
 # these rules: docs/motion-plan.md.
 MOTION_CONTINUITY_RULES = (
+    "Return this EXTRA field as well:\n"
+    '{"continuity": "what is already true as this shot opens"}\n'
+    "\n"
     "continuity: one sentence naming what is ALREADY TRUE as this shot opens, "
     "carried from the shot before it. The things that carry across a cut and "
     "must be restated if they still hold: what each figure is holding or caught "

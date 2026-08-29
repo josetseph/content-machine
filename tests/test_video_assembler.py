@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from content_machine import paths
 from content_machine.thumbnail_generator import thumbnail_render_path
 from content_machine.video_assembler import (
     _caption_burn_vf,
@@ -9,6 +10,7 @@ from content_machine.video_assembler import (
 
 
 def test_ffmpeg_filter_path_escapes_specials(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     weird = tmp_path / "a,b[c].ass"
     weird.write_text("x")
     escaped = _ffmpeg_filter_path(weird)
@@ -18,6 +20,7 @@ def test_ffmpeg_filter_path_escapes_specials(tmp_path: Path):
 
 
 def test_ffmpeg_filter_path_double_escapes_option_level_specials(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     """Filter option values pass TWO parsers — `'` and `:` need double escaping
     (single-level escaping breaks O'Brien-style paths and C:\\ drives)."""
     quoted = tmp_path / "O'Brien story"
@@ -44,6 +47,7 @@ def test_caption_burn_vf_none_without_libass(monkeypatch):
 
 
 def test_caption_burn_vf_uses_filename_option(monkeypatch, tmp_path: Path):
+    paths.ensure_project(tmp_path)
     ass = tmp_path / "captions.ass"
     ass.write_text("x")
 
@@ -66,20 +70,22 @@ def test_ffmpeg_has_filter_smoke():
 
 
 def test_end_card_is_absent_without_a_scored_soundtrack(tmp_path):
+    paths.ensure_project(tmp_path)
     """Projects with no music assemble exactly as before."""
     from content_machine.video_assembler import _end_card_for
 
-    narration = tmp_path / "audio.mp3"
+    narration = paths.narration(tmp_path)
     narration.write_bytes(b"x")
     assert _end_card_for(tmp_path, narration) == (None, 0.0)
 
 
 def test_end_card_falls_back_when_the_plate_is_missing(tmp_path):
+    paths.ensure_project(tmp_path)
     from content_machine.models import MusicCue, MusicPlan
     from content_machine.music_mixer import soundtrack_path
     from content_machine.video_assembler import _end_card_for
 
-    (tmp_path / "music_plan.json").write_text(
+    (paths.music_plan(tmp_path)).write_text(
         MusicPlan(
             cues=[MusicCue(index=0, start=0, end=60, caption="x")],
             outro=MusicCue(index=1, start=60, end=72, caption="x"),
@@ -90,11 +96,12 @@ def test_end_card_falls_back_when_the_plate_is_missing(tmp_path):
 
 
 def test_end_card_uses_the_thumbnail_plate_and_outro_length(tmp_path):
+    paths.ensure_project(tmp_path)
     from content_machine.models import MusicCue, MusicPlan
     from content_machine.music_mixer import soundtrack_path
     from content_machine.video_assembler import _end_card_for
 
-    (tmp_path / "music_plan.json").write_text(
+    (paths.music_plan(tmp_path)).write_text(
         MusicPlan(
             cues=[MusicCue(index=0, start=0, end=60, caption="x")],
             outro=MusicCue(index=1, start=60, end=72, caption="x"),

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import yaml
 
+from content_machine import paths
 from content_machine.config import load_config, resolve_path
 from content_machine.llm_client import LLMClient
 from content_machine.llm_instructions import SPEAKER_GENDER_RULES
@@ -33,7 +34,7 @@ def voice_samples_dir() -> Path:
 
 
 def cast_path(project_dir: Path) -> Path:
-    return Path(project_dir) / "voices" / _CAST_NAME
+    return paths.voices_dir(project_dir) / _CAST_NAME
 
 
 def list_samples_by_gender(pool: Path | None = None) -> dict[str, list[Path]]:
@@ -58,7 +59,7 @@ def list_samples_by_gender(pool: Path | None = None) -> dict[str, list[Path]]:
 
 def read_pool_transcript(pool: Path | None = None) -> str:
     root = Path(pool) if pool is not None else voice_samples_dir()
-    path = root / "script.txt"
+    path = paths.script(root)
     if not path.is_file():
         raise FileNotFoundError(
             f"Missing {path}. Put the exact words spoken in every pool sample there."

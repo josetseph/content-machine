@@ -1,11 +1,13 @@
 from pathlib import Path
 from unittest.mock import patch
 
+from content_machine import paths
 from content_machine.align import align_script_proportional
 
 
 def test_proportional_packs_speech_but_keeps_full_audio_timeline(tmp_path: Path):
-    script = tmp_path / "script.txt"
+    paths.ensure_project(tmp_path)
+    script = paths.script(tmp_path)
     script.write_text("Short first sentence. Second one here.")
     audio = tmp_path / "audio.ogg"
     audio.write_bytes(b"fake")

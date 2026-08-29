@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from content_machine import paths
 from content_machine.captions import (
     CaptionSettings,
     build_captions,
@@ -161,6 +162,7 @@ def test_overlap_clamp():
 
 
 def test_render_ass_playres_and_srt_roundtrip(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     words = [
         _word(0, "Hello", 0.0, 1.0),
         _word(1, "world", 1.0, 2.0),
@@ -170,7 +172,7 @@ def test_render_ass_playres_and_srt_roundtrip(tmp_path: Path):
         sentences=[SentenceTiming(id=0, text="Hello world", start=0.0, end=2.0)],
         total_duration=2.0,
     )
-    (tmp_path / "aligned_timing.json").write_text(
+    (paths.aligned(tmp_path)).write_text(
         aligned.model_dump_json(indent=2), encoding="utf-8"
     )
     settings = _settings()
@@ -197,5 +199,6 @@ def test_empty_surface_falls_back_to_word():
 
 
 def test_build_captions_requires_aligned(tmp_path: Path):
-    with pytest.raises(FileNotFoundError, match="aligned_timing"):
+    paths.ensure_project(tmp_path)
+    with pytest.raises(FileNotFoundError, match="align"):
         build_captions(tmp_path)

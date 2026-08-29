@@ -6,6 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from content_machine import paths
 from content_machine.characters import (
     character_token,
     character_token_lookup,
@@ -244,14 +245,14 @@ def write_image_manifest(
             )
         )
     manifest = ImageManifest(motion_mode=motion_mode, images=entries)
-    out = project_dir / "image_manifests" / f"{motion_mode}.json"
+    out = paths.image_manifest(project_dir, motion_mode)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(manifest.model_dump_json(indent=2))
     return manifest
 
 
 def load_image_manifest(project_dir: Path, motion_mode: str) -> ImageManifest | None:
-    path = project_dir / "image_manifests" / f"{motion_mode}.json"
+    path = paths.image_manifest(project_dir, motion_mode)
     if not path.exists():
         return None
     return ImageManifest.model_validate_json(path.read_text())
@@ -313,7 +314,7 @@ def update_image_manifest_entry(
         if entry.scene_id == job.scene_id and entry.beat_id == job.beat_id:
             entry.filename = path.name
             break
-    out = project_dir / "image_manifests" / f"{motion_mode}.json"
+    out = paths.image_manifest(project_dir, motion_mode)
     out.write_text(manifest.model_dump_json(indent=2))
 
 

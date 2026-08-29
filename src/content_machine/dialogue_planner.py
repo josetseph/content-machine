@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from content_machine import paths
 from content_machine.characters import load_project_characters
 from content_machine.llm_client import LLMClient
 from content_machine.llm_instructions import DIALOGUE_SPEAKER_RULES
@@ -42,7 +43,7 @@ class QuoteSpan:
 
 
 def dialogue_script_path(project_dir: Path) -> Path:
-    return Path(project_dir) / DIALOGUE_SCRIPT_PATH
+    return paths.dialogue(project_dir)
 
 
 def load_dialogue_script(project_dir: Path) -> dict[str, Any]:

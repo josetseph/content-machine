@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
+from content_machine import paths
 from content_machine.punctuate import (
     _is_external_path,
     _peel_quotes,
@@ -121,6 +122,7 @@ def test_is_external_path_requires_volumes():
 
 
 def test_ensure_rejects_home_cache(monkeypatch, tmp_path: Path):
+    paths.ensure_project(tmp_path)
     from content_machine import punctuate as punct_mod
 
     monkeypatch.setattr(punct_mod, "punctuation_model_path", lambda: tmp_path / "model")
@@ -129,9 +131,10 @@ def test_ensure_rejects_home_cache(monkeypatch, tmp_path: Path):
 
 
 def test_generate_voice_punctuates_turns_before_tts(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     from content_machine.pipeline import generate_voice_for_project
 
-    (tmp_path / "script.txt").write_text("Hello world how are you\n")
+    (paths.script(tmp_path)).write_text("Hello world how are you\n")
     captured: dict = {}
 
     def fake_punctuate(texts: list[str]) -> list[str]:
@@ -152,7 +155,7 @@ def test_generate_voice_punctuates_turns_before_tts(tmp_path: Path):
 
     voice = SpeakerVoice(
         speaker="Narrator",
-        ref_cache_dir=tmp_path / "voices",
+        ref_cache_dir=paths.voices_dir(tmp_path),
         language="English",
         seed=1,
     )
@@ -177,15 +180,16 @@ def test_generate_voice_punctuates_turns_before_tts(tmp_path: Path):
     ):
         path = generate_voice_for_project(tmp_path, force=True)
 
-    assert path == tmp_path / "audio.mp3"
+    assert path == paths.narration(tmp_path)
     assert captured["in"] == ["Hello world how are you"]
     assert captured["tts"][0]["text"] == "Hello, world. How are you?"
 
 
 def test_generate_voice_skips_punctuation_when_disabled(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     from content_machine.pipeline import generate_voice_for_project
 
-    (tmp_path / "script.txt").write_text("Hello world how are you\n")
+    (paths.script(tmp_path)).write_text("Hello world how are you\n")
     captured: dict = {}
 
     class FakeClient:
@@ -202,7 +206,7 @@ def test_generate_voice_skips_punctuation_when_disabled(tmp_path: Path):
 
     voice = SpeakerVoice(
         speaker="Narrator",
-        ref_cache_dir=tmp_path / "voices",
+        ref_cache_dir=paths.voices_dir(tmp_path),
         language="English",
         seed=1,
     )

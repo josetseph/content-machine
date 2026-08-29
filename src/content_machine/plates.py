@@ -31,6 +31,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from content_machine import paths
 from content_machine.characters import load_character_prompt_map
 from content_machine.config import load_config
 from content_machine.models import ImageJob
@@ -78,15 +79,15 @@ def plate_cfg() -> dict[str, Any]:
 
 
 def plates_dir(project_dir: Path) -> Path:
-    return Path(project_dir) / "characters" / "plates"
+    return paths.plates_dir(project_dir)
 
 
 def plate_path(project_dir: Path, name: str) -> Path:
-    return plates_dir(project_dir) / f"{slugify(name)}.png"
+    return paths.plate(project_dir, slugify(name))
 
 
 def plate_manifest_path(project_dir: Path) -> Path:
-    return plates_dir(project_dir) / "plates.json"
+    return paths.plates_manifest(project_dir)
 
 
 def plate_resolution() -> tuple[int, int]:

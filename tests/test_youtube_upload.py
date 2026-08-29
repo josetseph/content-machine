@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from content_machine import paths
 from content_machine.youtube_upload import (
     collect_upload_payload,
     upload_project,
@@ -11,10 +12,10 @@ from content_machine.youtube_upload import (
 
 
 def _write_publish_pack(project: Path) -> None:
-    (project / "output.mp4").write_bytes(b"fake-mp4")
-    (project / "title.txt").write_text("A Catchy Fable Title\n")
-    (project / "description.txt").write_text("Hook.\n\nBody.\n\n#fables\n")
-    (project / "description.json").write_text(
+    (paths.video(project)).write_bytes(b"fake-mp4")
+    (paths.title_text(project)).write_text("A Catchy Fable Title\n")
+    (paths.description_text(project)).write_text("Hook.\n\nBody.\n\n#fables\n")
+    (paths.description_json(project)).write_text(
         json.dumps(
             {
                 "description": "Hook.\n\nBody.",
@@ -22,32 +23,37 @@ def _write_publish_pack(project: Path) -> None:
             }
         )
     )
-    (project / "thumbnail.png").write_bytes(b"png")
+    paths.thumbnail(project).parent.mkdir(parents=True, exist_ok=True)
+    paths.thumbnail(project).write_bytes(b"png")
 
 
 def test_collect_upload_payload_ok(tmp_path: Path) -> None:
+    paths.ensure_project(tmp_path)
     _write_publish_pack(tmp_path)
     payload = collect_upload_payload(tmp_path)
     assert payload.title == "A Catchy Fable Title"
     assert "Hook." in payload.description
     assert payload.tags == ["fables", "HareAndTortoise"]
-    assert payload.video_path.name == "output.mp4"
+    assert payload.video_path.name == "landscape.mp4"
     assert payload.thumbnail_path.name == "thumbnail.png"
 
 
 def test_collect_upload_payload_missing_files(tmp_path: Path) -> None:
+    paths.ensure_project(tmp_path)
     with pytest.raises(FileNotFoundError, match="Missing"):
         collect_upload_payload(tmp_path)
 
 
 def test_collect_upload_payload_empty_title(tmp_path: Path) -> None:
+    paths.ensure_project(tmp_path)
     _write_publish_pack(tmp_path)
-    (tmp_path / "title.txt").write_text("   \n")
+    (paths.title_text(tmp_path)).write_text("   \n")
     with pytest.raises(RuntimeError, match="empty"):
         collect_upload_payload(tmp_path)
 
 
 def test_upload_project_sets_public_and_thumbnail(tmp_path: Path) -> None:
+    paths.ensure_project(tmp_path)
     _write_publish_pack(tmp_path)
 
     mock_request = MagicMock()
@@ -87,7 +93,7 @@ def test_upload_project_sets_public_and_thumbnail(tmp_path: Path) -> None:
     thumb_kwargs = mock_youtube.thumbnails.return_value.set.call_args.kwargs
     assert thumb_kwargs["videoId"] == "abc123"
 
-    saved = json.loads((tmp_path / "youtube_upload.json").read_text())
+    saved = json.loads((paths.upload_result(tmp_path)).read_text())
     assert saved["video_id"] == "abc123"
     assert saved["url"] == result.url
 

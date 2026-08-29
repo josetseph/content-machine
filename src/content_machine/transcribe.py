@@ -56,15 +56,20 @@ def transcribe_audio(audio_path: Path, output_path: Path) -> WhisperRaw:
 
 
 # Prefer TTS output (audio.mp3) when present; recorded formats still supported.
-AUDIO_NAMES = ("audio.mp3", "audio.wav", "audio.ogg", "audio.m4a")
+# Narration lives at audio/narration.<ext>; the extension varies with what
+# ffmpeg could write, so the stem is fixed and the suffix is searched.
+AUDIO_SUFFIXES = (".mp3", ".wav", ".ogg", ".m4a")
 
 
 def find_audio(project_dir: Path) -> Path:
-    for name in AUDIO_NAMES:
-        p = project_dir / name
-        if p.exists():
-            return p
-    raise FileNotFoundError(f"No audio file found in {project_dir}")
+    from content_machine import paths
+
+    stem = paths.narration(project_dir)
+    for suffix in AUDIO_SUFFIXES:
+        candidate = stem.with_suffix(suffix)
+        if candidate.exists():
+            return candidate
+    raise FileNotFoundError(f"No narration audio in {stem.parent}")
 
 
 def _resolve_whisper_model(cfg: dict) -> str:

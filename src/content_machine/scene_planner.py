@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from content_machine import paths
 from content_machine.characters import (
     character_description,
     character_token,
@@ -114,7 +115,7 @@ def plan_scenes(
     unload_after: bool = True,
 ) -> SceneManifest:
     """Plan scene cues + labeled still prompts for ComfyUI (zimage / krea2)."""
-    out = project_dir / "scene_manifest.json"
+    out = paths.scenes(project_dir)
     # Cache hit never touches the LLM — return before the unload in `finally`.
     if out.exists() and not force:
         print(f"Skipping plan-scenes (exists): {out}", flush=True)
@@ -122,7 +123,7 @@ def plan_scenes(
     try:
         print("Planning scenes (cues + still prompts)...", flush=True)
         aligned = AlignedTiming.model_validate_json(
-            (project_dir / "aligned_timing.json").read_text()
+            (paths.aligned(project_dir)).read_text()
         )
         if not aligned.words:
             raise RuntimeError(
@@ -172,7 +173,7 @@ def regenerate_scene_prompt(
     unload_after: bool = True,
 ) -> Scene:
     """Re-run image-prompt LLM for ONE scene; keep timings/cue/narration."""
-    out = project_dir / "scene_manifest.json"
+    out = paths.scenes(project_dir)
     if not out.exists():
         raise FileNotFoundError(f"Missing {out}. Run plan-scenes first.")
 
@@ -398,17 +399,17 @@ def _plan_cue_based(
 
 
 def _cue_plan_path(project_dir: Path) -> Path:
-    return Path(project_dir) / _CUE_PLAN_FILENAME
+    return paths.cues(project_dir)
 
 
 def _scene_partial_path(project_dir: Path) -> Path:
-    return Path(project_dir) / _SCENE_PARTIAL_FILENAME
+    return paths.plan_dir(project_dir) / "scenes.partial.json"
 
 
 def _cue_plan_fingerprint(project_dir: Path, max_scenes: int | None) -> str:
     """Cache key: cue plans are only valid for the exact alignment + max_scenes
     they were built from — re-aligned audio or a different cap must replan."""
-    aligned_path = Path(project_dir) / "aligned_timing.json"
+    aligned_path = paths.aligned(project_dir)
     digest = (
         hashlib.sha256(aligned_path.read_bytes()).hexdigest()[:16]
         if aligned_path.exists()
@@ -525,7 +526,7 @@ def _full_script_text(sentences: list[SentenceTiming]) -> str:
 
 
 def story_bible_path(project_dir: Path) -> Path:
-    return Path(project_dir) / _STORY_BIBLE_FILENAME
+    return paths.story_bible(project_dir)
 
 
 def load_story_bible(project_dir: Path) -> dict[str, Any] | None:

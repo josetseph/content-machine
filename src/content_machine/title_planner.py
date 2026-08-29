@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 
+from content_machine import paths
 from content_machine.llm_client import LLMClient
 from content_machine.llm_instructions import TITLE_PLANNING_RULES
 from content_machine.models import VideoTitlePlan
@@ -15,15 +16,15 @@ TITLE_JSON_PATH = "title.json"
 
 
 def title_path(project_dir: Path) -> Path:
-    return project_dir / TITLE_PATH
+    return paths.title_text(project_dir)
 
 
 def title_json_path(project_dir: Path) -> Path:
-    return project_dir / TITLE_JSON_PATH
+    return paths.title_json(project_dir)
 
 
 def read_script(project_dir: Path) -> str:
-    path = project_dir / "script.txt"
+    path = paths.script(project_dir)
     if not path.exists():
         raise FileNotFoundError(f"Missing {path}")
     text = path.read_text().strip()

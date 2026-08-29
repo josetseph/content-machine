@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
+from content_machine import paths
 from content_machine.progress import bind_reporter
 
 _project_dir: ContextVar[Path | None] = ContextVar("project_log_dir", default=None)
@@ -41,9 +42,7 @@ def is_debug_logging() -> bool:
 
 
 def logs_dir(project_dir: Path) -> Path:
-    path = Path(project_dir) / "logs"
-    path.mkdir(parents=True, exist_ok=True)
-    return path
+    return paths.logs_dir(project_dir)
 
 
 def current_project_dir() -> Path | None:

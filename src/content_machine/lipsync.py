@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from content_machine import paths
 from content_machine.audio_utils import find_ffmpeg
 from content_machine.dialogue_planner import NARRATOR_SPEAKER, normalize_script_tokens
 from content_machine.models import MotionBeat
@@ -137,8 +138,8 @@ def _spans_from_alignment(project_dir: Path) -> list[SpeechSpan]:
     a fixed offset would drift further into the video the longer it ran.
     """
     project_dir = Path(project_dir)
-    script = _load_json(project_dir / "dialogue_script.json")
-    timing = _load_json(project_dir / "aligned_timing.json")
+    script = _load_json(paths.dialogue(project_dir))
+    timing = _load_json(paths.aligned(project_dir))
     if not isinstance(script, dict) or not isinstance(timing, dict):
         return []
     turns = script.get("turns") or []
@@ -241,14 +242,11 @@ def speaking_handles(beat: MotionBeat, spans: list[SpeechSpan]) -> dict[str, str
 
 
 def lipsync_dir(project_dir: Path) -> Path:
-    return Path(project_dir) / "comfy" / "lipsync"
+    return paths.lipsync_dir(project_dir)
 
 
 def voice_track_path(project_dir: Path, scene_id: int, handle: str = "") -> Path:
-    stem = f"voice_{int(scene_id):04d}"
-    if handle:
-        stem = f"{stem}_{handle.lower()}"
-    return lipsync_dir(project_dir) / f"{stem}.wav"
+    return paths.voice_track(project_dir, scene_id, handle)
 
 
 def beat_has_voice(project_dir: Path, scene_id: int) -> bool:

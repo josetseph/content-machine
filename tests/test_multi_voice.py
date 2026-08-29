@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from content_machine import paths
 from content_machine.dialogue_planner import (
     NARRATOR_SPEAKER,
     apply_structural_continuation,
@@ -317,8 +318,9 @@ def test_infer_speakers_llm_tolerates_off_by_one_array(monkeypatch):
 
 
 def test_speaker_ref_dir_narrator_vs_character(tmp_path: Path):
-    assert speaker_ref_dir(tmp_path, "Narrator") == tmp_path / "voices"
-    assert speaker_ref_dir(tmp_path, "Ananse") == tmp_path / "voices" / "ananse"
+    paths.ensure_project(tmp_path)
+    assert speaker_ref_dir(tmp_path, "Narrator") == paths.voices_dir(tmp_path)
+    assert speaker_ref_dir(tmp_path, "Ananse") == paths.voices_dir(tmp_path) / "ananse"
     assert is_narrator("Narrator")
     assert not is_narrator("Ananse")
 
@@ -334,13 +336,15 @@ def test_unique_speakers_preserves_order():
 
 
 def test_resolve_speaker_requires_voice_ref(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     with pytest.raises(RuntimeError, match="No voice_ref"):
         resolve_speaker_voice(tmp_path, "Fox")
 
 
 def test_resolve_speaker_with_ref(tmp_path: Path):
-    slug_dir = tmp_path / "voices" / "fox"
-    slug_dir.mkdir(parents=True)
+    paths.ensure_project(tmp_path)
+    slug_dir = paths.voices_dir(tmp_path) / "fox"
+    slug_dir.mkdir(parents=True, exist_ok=True)
     (slug_dir / "voice_ref.wav").write_bytes(b"RIFF")
     (slug_dir / "voice_ref.txt").write_text("Hello sample.\n", encoding="utf-8")
 
@@ -351,16 +355,17 @@ def test_resolve_speaker_with_ref(tmp_path: Path):
 
 
 def test_generate_voice_turns_switches_refs(tmp_path: Path, monkeypatch):
-    narr = tmp_path / "voices"
-    fox = tmp_path / "voices" / "fox"
-    narr.mkdir(parents=True)
-    fox.mkdir(parents=True)
+    paths.ensure_project(tmp_path)
+    narr = paths.voices_dir(tmp_path)
+    fox = paths.voices_dir(tmp_path) / "fox"
+    narr.mkdir(parents=True, exist_ok=True)
+    fox.mkdir(parents=True, exist_ok=True)
     (narr / "voice_ref.wav").write_bytes(b"RIFF")
     (narr / "voice_ref.txt").write_text("Narrator sample.\n", encoding="utf-8")
     (fox / "voice_ref.wav").write_bytes(b"RIFF")
     (fox / "voice_ref.txt").write_text("Fox sample.\n", encoding="utf-8")
 
-    dest = tmp_path / "audio.mp3"
+    dest = paths.narration(tmp_path)
     client = QwenTtsClient()
 
     prompts_created: list[str] = []

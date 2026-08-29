@@ -14,6 +14,7 @@ from unittest.mock import patch
 import pytest
 import yaml
 
+from content_machine import paths
 from content_machine import profiles
 from content_machine.models import FigureBlocking, MotionBeat, MotionPlan
 from content_machine.video_client import (
@@ -61,8 +62,10 @@ def _beat(scene_id: int, start: float = 0.0) -> MotionBeat:
 
 
 def _project(tmp_path: Path, n: int = 3) -> tuple[Path, MotionPlan]:
-    (tmp_path / "style.yaml").write_text(yaml.safe_dump(STYLE))
-    cdir = tmp_path / "characters"
+    paths.ensure_project(tmp_path)
+    paths.ensure_project(tmp_path)
+    (paths.style(tmp_path)).write_text(yaml.safe_dump(STYLE))
+    cdir = paths.characters_dir(tmp_path)
     cdir.mkdir(parents=True, exist_ok=True)
     (cdir / "the_stork.yaml").write_text(
         yaml.safe_dump({"name": "The Stork", "description": "A tall white bird." * 12})
@@ -88,6 +91,7 @@ def _finish(project: Path, beat: MotionBeat, signature: str) -> None:
 
 
 def test_a_finished_clip_is_current(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     project, plan = _project(tmp_path)
     beat = plan.beats[0]
     sig = _sig(project, beat)
@@ -96,6 +100,7 @@ def test_a_finished_clip_is_current(tmp_path: Path):
 
 
 def test_an_unstamped_clip_is_not_current(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     """A file with no stamp could have come from any prompt, seed or size."""
     project, plan = _project(tmp_path)
     beat = plan.beats[0]
@@ -106,6 +111,7 @@ def test_an_unstamped_clip_is_not_current(tmp_path: Path):
 
 
 def test_an_empty_clip_is_not_current(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     """A zero-byte file is what a killed ffmpeg leaves behind."""
     project, plan = _project(tmp_path)
     beat = plan.beats[0]
@@ -116,6 +122,7 @@ def test_an_empty_clip_is_not_current(tmp_path: Path):
 
 
 def test_a_stamp_from_a_different_render_is_not_current(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     project, plan = _project(tmp_path)
     beat = plan.beats[0]
     _finish(project, beat, "an-older-signature")
@@ -148,12 +155,14 @@ def _render(project: Path, plan: MotionPlan, **kw):
 
 
 def test_nothing_is_queued_when_every_clip_is_current(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     project, plan = _project(tmp_path)
     with patch("content_machine.video_client._clip_is_current", return_value=True):
         assert _render(project, plan) == []
 
 
 def test_only_the_unrendered_clips_are_queued(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     """The whole point: a run that died at clip two resumes at clip two."""
     project, plan = _project(tmp_path)
     done = {plan.beats[0].scene_id}
@@ -165,6 +174,7 @@ def test_only_the_unrendered_clips_are_queued(tmp_path: Path):
 
 
 def test_force_re_renders_everything(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     project, plan = _project(tmp_path)
     with patch("content_machine.video_client._clip_is_current", return_value=True):
         assert len(_render(project, plan, force=True)) == len(plan.beats)
@@ -187,6 +197,7 @@ def test_preview_never_asks_for_more_beats_than_exist():
 
 
 def test_preview_renders_only_the_sample(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     """A preview that quietly rendered everything would cost a night."""
     project, plan = _project(tmp_path, n=9)
     with patch("content_machine.video_client._clip_is_current", return_value=False):
@@ -197,6 +208,7 @@ def test_preview_renders_only_the_sample(tmp_path: Path):
 
 
 def test_a_plan_with_no_blocking_is_refused(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     """No start frame means the prompt has to place the figures itself."""
     project, plan = _project(tmp_path)
     plan.beats[1].blocking = []
@@ -205,6 +217,7 @@ def test_a_plan_with_no_blocking_is_refused(tmp_path: Path):
 
 
 def test_a_plan_on_the_wrong_frame_grid_is_refused_before_rendering(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     """MiniMax rejects these at sample time, which is an hour in."""
     project, plan = _project(tmp_path)
     plan.beats[0].frames = 49  # a valid LTX length, not a valid MiniMax one
@@ -214,6 +227,7 @@ def test_a_plan_on_the_wrong_frame_grid_is_refused_before_rendering(tmp_path: Pa
 
 
 def test_an_empty_plan_is_refused(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     project, _ = _project(tmp_path)
     with pytest.raises(RuntimeError, match="no beats"):
         _render(project, MotionPlan(fps=24, beats=[]))

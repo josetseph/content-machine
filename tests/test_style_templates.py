@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from content_machine import paths
 from content_machine import style_templates
 from content_machine.style_planner import read_style_brief
 from content_machine.style_templates import (
@@ -52,24 +53,28 @@ def test_listing_groups_by_family():
 
 
 def _write(tmp_path: Path, name: str, body: str) -> Path:
+    paths.ensure_project(tmp_path)
     p = tmp_path / name
     p.write_text(body)
     return p
 
 
 def test_bad_motion_value_is_rejected(tmp_path):
+    paths.ensure_project(tmp_path)
     p = _write(tmp_path, "x.md", "---\nlabel: X\nmotion: sideways\n---\nbody text\n")
     with pytest.raises(RuntimeError, match="motion"):
         style_templates._parse(p)
 
 
 def test_unterminated_frontmatter_is_rejected(tmp_path):
+    paths.ensure_project(tmp_path)
     p = _write(tmp_path, "x.md", "---\nlabel: X\nmotion: good\nbody with no close\n")
     with pytest.raises(RuntimeError, match="unterminated"):
         style_templates._parse(p)
 
 
 def test_empty_body_is_rejected(tmp_path):
+    paths.ensure_project(tmp_path)
     p = _write(tmp_path, "x.md", "---\nlabel: X\nmotion: good\n---\n   \n")
     with pytest.raises(RuntimeError, match="no brief body"):
         style_templates._parse(p)
@@ -79,12 +84,14 @@ def test_empty_body_is_rejected(tmp_path):
 
 
 def test_explicit_template_wins_over_brief_file(tmp_path):
-    (tmp_path / "style_brief.txt").write_text("hand written brief")
+    paths.ensure_project(tmp_path)
+    (paths.style_brief(tmp_path)).write_text("hand written brief")
     assert read_style_brief(tmp_path, template="neo-noir") == load_template("neo-noir").brief
 
 
 def test_config_template_used_when_no_explicit(tmp_path, monkeypatch):
-    (tmp_path / "style_brief.txt").write_text("hand written brief")
+    paths.ensure_project(tmp_path)
+    (paths.style_brief(tmp_path)).write_text("hand written brief")
     monkeypatch.setattr(
         "content_machine.style_planner.load_config",
         lambda: {"style": {"template": "cinematic-35mm"}},
@@ -93,7 +100,8 @@ def test_config_template_used_when_no_explicit(tmp_path, monkeypatch):
 
 
 def test_falls_back_to_brief_file_when_template_unset(tmp_path, monkeypatch):
-    (tmp_path / "style_brief.txt").write_text("hand written brief")
+    paths.ensure_project(tmp_path)
+    (paths.style_brief(tmp_path)).write_text("hand written brief")
     monkeypatch.setattr(
         "content_machine.style_planner.load_config", lambda: {"style": {"template": None}}
     )
@@ -101,6 +109,7 @@ def test_falls_back_to_brief_file_when_template_unset(tmp_path, monkeypatch):
 
 
 def test_missing_brief_and_no_template_mentions_both_routes(tmp_path, monkeypatch):
+    paths.ensure_project(tmp_path)
     monkeypatch.setattr("content_machine.style_planner.load_config", lambda: {})
     with pytest.raises(FileNotFoundError) as exc:
         read_style_brief(tmp_path)
@@ -132,6 +141,7 @@ def test_the_medium_matches_the_family_rather_than_a_blanket_2d_clause():
 
 
 def test_a_template_without_a_medium_is_rejected(tmp_path, monkeypatch):
+    paths.ensure_project(tmp_path)
     bad = tmp_path / "broken.md"
     bad.write_text("---\nlabel: Broken\nfamily: other\nmotion: good\n---\nA brief body long enough to pass.\n")
     monkeypatch.setattr(style_templates, "templates_dir", lambda: tmp_path)

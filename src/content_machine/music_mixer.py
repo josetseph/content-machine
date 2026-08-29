@@ -16,6 +16,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+from content_machine import paths
 from content_machine.audio_utils import find_ffmpeg, get_audio_duration
 from content_machine.config import load_config
 from content_machine.models import MusicPlan
@@ -30,7 +31,7 @@ _CROSSFADE_SECONDS = 3.0
 
 
 def soundtrack_path(project_dir: Path) -> Path:
-    return Path(project_dir) / SOUNDTRACK_NAME
+    return paths.soundtrack(project_dir)
 
 
 def _cfg() -> dict:
@@ -113,7 +114,7 @@ def sfx_enabled() -> bool:
 
 
 def sfx_bed_path(project_dir: Path) -> Path:
-    return Path(project_dir) / "music" / "_work" / "sfx.flac"
+    return paths.sfx_bed(project_dir)
 
 
 def build_sfx_bed(

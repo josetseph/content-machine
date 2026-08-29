@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from content_machine import paths
 from content_machine.voice_samples import (
     cast_path,
     ensure_voice_sample_cast,
@@ -20,7 +21,7 @@ def _make_pool(root: Path) -> Path:
     pool = root / "voice samples"
     (pool / "male").mkdir(parents=True)
     (pool / "female").mkdir(parents=True)
-    (pool / "script.txt").write_text(
+    (paths.script(pool)).write_text(
         "In a quiet village the sky brushed the fields.\n",
         encoding="utf-8",
     )
@@ -35,6 +36,7 @@ def _make_pool(root: Path) -> Path:
 
 
 def test_list_samples_by_gender_ignores_root_and_non_audio(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     pool = _make_pool(tmp_path)
     by_gender = list_samples_by_gender(pool)
     assert {p.name for p in by_gender["male"]} == {"adam.mp3", "brian.mp3"}
@@ -42,17 +44,19 @@ def test_list_samples_by_gender_ignores_root_and_non_audio(tmp_path: Path):
 
 
 def test_read_pool_transcript(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     pool = _make_pool(tmp_path)
     assert "quiet village" in read_pool_transcript(pool)
 
 
 def test_ensure_cast_keeps_user_supplied_voice_ref(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     """A voices/voice_ref.* not recorded in cast.yaml is pinned, never clobbered."""
     pool = _make_pool(tmp_path)
     project = tmp_path / "proj"
-    (project / "voices").mkdir(parents=True)
-    (project / "voices" / "voice_ref.wav").write_bytes(b"user-narrator")
-    (project / "voices" / "voice_ref.txt").write_text("my own words\n", encoding="utf-8")
+    (paths.voices_dir(project)).mkdir(parents=True)
+    (paths.voices_dir(project) / "voice_ref.wav").write_bytes(b"user-narrator")
+    (paths.voices_dir(project) / "voice_ref.txt").write_text("my own words\n", encoding="utf-8")
 
     ensure_voice_sample_cast(
         project,
@@ -62,18 +66,19 @@ def test_ensure_cast_keeps_user_supplied_voice_ref(tmp_path: Path):
         genders={"Narrator": "male"},
     )
 
-    assert (project / "voices" / "voice_ref.wav").read_bytes() == b"user-narrator"
-    assert (project / "voices" / "voice_ref.txt").read_text(
+    assert (paths.voices_dir(project) / "voice_ref.wav").read_bytes() == b"user-narrator"
+    assert (paths.voices_dir(project) / "voice_ref.txt").read_text(
         encoding="utf-8"
     ) == "my own words\n"
     assert "Narrator" not in load_cast(project)
 
 
 def test_ensure_cast_pinned_narrator_needs_no_pool(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     project = tmp_path / "proj"
-    (project / "voices").mkdir(parents=True)
-    (project / "voices" / "voice_ref.wav").write_bytes(b"user-narrator")
-    (project / "voices" / "voice_ref.txt").write_text("words\n", encoding="utf-8")
+    (paths.voices_dir(project)).mkdir(parents=True)
+    (paths.voices_dir(project) / "voice_ref.wav").write_bytes(b"user-narrator")
+    (paths.voices_dir(project) / "voice_ref.txt").write_text("words\n", encoding="utf-8")
 
     # Empty pool must not matter when every speaker is pinned.
     empty_pool = tmp_path / "empty-pool"
@@ -84,6 +89,7 @@ def test_ensure_cast_pinned_narrator_needs_no_pool(tmp_path: Path):
 
 
 def test_materialize_skips_unchanged_sample(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     pool = _make_pool(tmp_path)
     project = tmp_path / "proj"
     project.mkdir()
@@ -100,6 +106,7 @@ def test_materialize_skips_unchanged_sample(tmp_path: Path):
 
 
 def test_ensure_cast_assigns_unique_same_gender(tmp_path: Path, monkeypatch):
+    paths.ensure_project(tmp_path)
     pool = _make_pool(tmp_path)
     project = tmp_path / "proj"
     project.mkdir()
@@ -133,19 +140,20 @@ def test_ensure_cast_assigns_unique_same_gender(tmp_path: Path, monkeypatch):
     assert cast["Mia"]["sample"] == "female/jessa.mp3"
     assert cast["Narrator"]["sample"] != cast["Mia"]["sample"]
 
-    narr_ref = project / "voices" / "voice_ref.mp3"
-    mia_ref = project / "voices" / "mia" / "voice_ref.mp3"
+    narr_ref = paths.voices_dir(project) / "voice_ref.mp3"
+    mia_ref = paths.voices_dir(project) / "mia" / "voice_ref.mp3"
     assert narr_ref.read_bytes() == b"male-brian"
     assert mia_ref.read_bytes() == b"female-jessa"
-    assert "quiet village" in (project / "voices" / "voice_ref.txt").read_text(
+    assert "quiet village" in (paths.voices_dir(project) / "voice_ref.txt").read_text(
         encoding="utf-8"
     )
-    assert "quiet village" in (project / "voices" / "mia" / "voice_ref.txt").read_text(
+    assert "quiet village" in (paths.voices_dir(project) / "mia" / "voice_ref.txt").read_text(
         encoding="utf-8"
     )
 
 
 def test_ensure_cast_persists_and_reuses(tmp_path: Path, monkeypatch):
+    paths.ensure_project(tmp_path)
     pool = _make_pool(tmp_path)
     project = tmp_path / "proj"
     project.mkdir()
@@ -184,6 +192,7 @@ def test_ensure_cast_persists_and_reuses(tmp_path: Path, monkeypatch):
 
 
 def test_new_speaker_gets_unused_same_gender(tmp_path: Path, monkeypatch):
+    paths.ensure_project(tmp_path)
     pool = _make_pool(tmp_path)
     project = tmp_path / "proj"
     project.mkdir()
@@ -218,6 +227,7 @@ def test_new_speaker_gets_unused_same_gender(tmp_path: Path, monkeypatch):
 
 
 def test_gender_bucket_exhausted_errors(tmp_path: Path, monkeypatch):
+    paths.ensure_project(tmp_path)
     pool = _make_pool(tmp_path)
     # Only one female sample.
     for p in (pool / "female").iterdir():
@@ -240,9 +250,10 @@ def test_gender_bucket_exhausted_errors(tmp_path: Path, monkeypatch):
 
 
 def test_empty_pool_raises(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     pool = tmp_path / "empty_pool"
     pool.mkdir()
-    (pool / "script.txt").write_text("hi\n", encoding="utf-8")
+    (paths.script(pool)).write_text("hi\n", encoding="utf-8")
     project = tmp_path / "proj"
     project.mkdir()
     with pytest.raises(RuntimeError, match="empty or missing"):
@@ -253,6 +264,7 @@ def test_empty_pool_raises(tmp_path: Path):
 
 
 def test_materialize_and_sample_rel(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     pool = _make_pool(tmp_path)
     project = tmp_path / "proj"
     project.mkdir()
@@ -268,12 +280,13 @@ def test_materialize_and_sample_rel(tmp_path: Path):
     )
     assert dest.name == "voice_ref.mp3"
     assert dest.read_bytes() == b"female-ana"
-    assert (project / "voices" / "ana" / "voice_ref.txt").read_text(
+    assert (paths.voices_dir(project) / "ana" / "voice_ref.txt").read_text(
         encoding="utf-8"
     ).startswith("hello transcript")
 
 
 def test_force_reassign_rerolls(tmp_path: Path, monkeypatch):
+    paths.ensure_project(tmp_path)
     pool = _make_pool(tmp_path)
     project = tmp_path / "proj"
     project.mkdir()

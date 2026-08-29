@@ -226,56 +226,6 @@ def bind_project_profile(
     return profile
 
 
-def scoped_artifact_dir(
-    base: Path,
-    *,
-    legacy_patterns: tuple[str, ...] = (),
-    legacy_dir: Path | None = None,
-) -> Path:
-    """A per-profile subdirectory of ``base``, migrating a flat layout once.
-
-    Artifacts whose *pixels* depend on the profile — stills, clips, thumbnails —
-    cannot share a path across profiles. Every skip-if-exists check in the
-    pipeline is by filename, so a 9:16 run would find the 16:9 stills already
-    there, skip them, and feed centre-cropped first frames into hours of clips.
-    Nothing would report an error.
-
-    Artifacts that do NOT depend on the profile (audio, alignment, the scene and
-    motion plans) stay shared — a second profile reuses all of that untouched.
-
-    Files from before this layout are moved into the profile the project
-    recorded in ``profile.txt`` (or the config default), which is what they were
-    rendered as.
-    """
-    scoped = base / active_profile().name
-    if legacy_patterns:
-        _migrate_flat_layout(base, scoped, legacy_patterns, legacy_dir or base)
-    return scoped
-
-
-def _migrate_flat_layout(
-    base: Path,
-    scoped: Path,
-    patterns: tuple[str, ...],
-    legacy_dir: Path,
-) -> None:
-    if scoped.exists() or not legacy_dir.is_dir():
-        return
-    # ``base`` is always <project>/<kind>, so its parent is the project.
-    from content_machine.config import load_raw_config
-
-    owner = read_project_profile(base.parent) or _default_name(load_raw_config())
-    if owner != active_profile().name:
-        # These files were rendered as some other shape; leave them for it.
-        return
-    stray = [p for pattern in patterns for p in sorted(legacy_dir.glob(pattern)) if p.is_file()]
-    if not stray:
-        return
-    scoped.mkdir(parents=True, exist_ok=True)
-    for path in stray:
-        path.rename(scoped / path.name)
-
-
 def format_listing() -> str:
     """Human-readable table for ``content-machine list-profiles``."""
     rows = list_profiles()

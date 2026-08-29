@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from content_machine import paths
 from content_machine.lipsync import (
     SpeechSpan,
     VoiceCue,
@@ -52,7 +53,7 @@ def _narration(project: Path, seconds: float = 60.0) -> Path:
 
     from content_machine.audio_utils import find_ffmpeg
 
-    dest = project / "audio.mp3"
+    dest = paths.narration(project)
     subprocess.run(
         [find_ffmpeg(), "-y", "-loglevel", "error", "-f", "lavfi",
          "-i", f"anullsrc=r=24000:cl=mono", "-t", f"{seconds}", str(dest)],
@@ -62,8 +63,10 @@ def _narration(project: Path, seconds: float = 60.0) -> Path:
 
 
 def _project(tmp_path: Path) -> Path:
-    (tmp_path / "dialogue_script.json").write_text(json.dumps(SCRIPT))
-    (tmp_path / "aligned_timing.json").write_text(
+    paths.ensure_project(tmp_path)
+    paths.ensure_project(tmp_path)
+    (paths.dialogue(tmp_path)).write_text(json.dumps(SCRIPT))
+    (paths.aligned(tmp_path)).write_text(
         json.dumps({"words": _words(), "sentences": [], "total_duration": 60.0})
     )
     return tmp_path
@@ -92,6 +95,7 @@ def _beat(start: float, seconds: float, cast=(("A", "The Stork"),)) -> MotionBea
 
 
 def test_only_character_turns_become_spans(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     """The narrator is not in frame. A character mouthing a narrator's sentence
     is a worse artifact than a character that never opens its mouth."""
     spans = dialogue_spans(_project(tmp_path))
@@ -99,6 +103,7 @@ def test_only_character_turns_become_spans(tmp_path: Path):
 
 
 def test_a_line_lands_where_the_transcript_puts_it(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     spans = dialogue_spans(_project(tmp_path))
     stork = next(s for s in spans if s.speaker == "The Stork")
     # "A Stork stood in the field at dusk" is 8 tokens at 0.5 s each.
@@ -107,39 +112,44 @@ def test_a_line_lands_where_the_transcript_puts_it(tmp_path: Path):
 
 
 def test_the_lines_stay_in_script_order(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     spans = dialogue_spans(_project(tmp_path))
     assert [s.speaker for s in spans] == ["The Stork", "The Farmer"]
     assert spans[0].end <= spans[1].start
 
 
 def test_a_project_with_no_dialogue_yields_nothing(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     """Every project without character speech must render exactly as before."""
-    (tmp_path / "dialogue_script.json").write_text(
+    (paths.dialogue(tmp_path)).write_text(
         json.dumps({"turns": [{"speaker": "Narrator", "text": "All narration here."}]})
     )
-    (tmp_path / "aligned_timing.json").write_text(json.dumps({"words": _words()}))
+    (paths.aligned(tmp_path)).write_text(json.dumps({"words": _words()}))
     assert dialogue_spans(tmp_path) == []
 
 
 def test_missing_files_are_not_an_error(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     assert dialogue_spans(tmp_path) == []
 
 
 def test_a_corrupt_script_does_not_crash_a_render(tmp_path: Path):
-    (tmp_path / "dialogue_script.json").write_text("{ not json")
-    (tmp_path / "aligned_timing.json").write_text(json.dumps({"words": _words()}))
+    paths.ensure_project(tmp_path)
+    (paths.dialogue(tmp_path)).write_text("{ not json")
+    (paths.aligned(tmp_path)).write_text(json.dumps({"words": _words()}))
     assert dialogue_spans(tmp_path) == []
 
 
 def test_turns_are_aligned_not_assumed_to_match_token_for_token(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     """Punctuation restoration and Whisper both move boundaries, so a fixed
     offset would drift further into the video the longer it ran."""
     words = _words()
     words.insert(3, {"index": 3, "word": "um", "start": 1.5, "end": 1.6})
     for i, w in enumerate(words):
         w["index"] = i
-    (tmp_path / "dialogue_script.json").write_text(json.dumps(SCRIPT))
-    (tmp_path / "aligned_timing.json").write_text(json.dumps({"words": words}))
+    (paths.dialogue(tmp_path)).write_text(json.dumps(SCRIPT))
+    (paths.aligned(tmp_path)).write_text(json.dumps({"words": words}))
     spans = dialogue_spans(tmp_path)
     assert {s.speaker for s in spans} == {"The Stork", "The Farmer"}
 
@@ -233,6 +243,7 @@ def test_two_speakers_get_one_audio_each():
 
 
 def test_each_speaker_gets_their_own_track_on_a_real_beat(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     from content_machine.lipsync import prepare_lip_sync
 
     project = _project(tmp_path)
@@ -297,6 +308,7 @@ def test_a_silent_clip_wires_no_audio_reference():
 
 
 def test_recutting_the_narration_invalidates_the_clip(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     """The mouth was matched to a specific performance. A different one is a
     different clip, however similar it sounds."""
     from content_machine.video_client import ref_clip_signature
@@ -320,6 +332,7 @@ def test_recutting_the_narration_invalidates_the_clip(tmp_path: Path):
 
 
 def test_a_beat_catching_only_a_fragment_of_a_line_is_left_alone(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     """All of the cost of lip sync, none of the benefit: the mouth barely moves
     and the clip loses its foley to avoid an echo that is not there."""
     from content_machine.lipsync import min_speech_seconds, prepare_lip_sync
@@ -341,12 +354,13 @@ def test_the_fragment_floor_is_configured_not_hardcoded():
 
 
 def test_an_unusable_narration_costs_a_mouth_not_the_run(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     """Lip sync is an enhancement. A track that will not cut must not take a
     twenty-hour render down with it."""
     from content_machine.lipsync import build_voice_track
 
     project = _project(tmp_path)
-    broken = project / "audio.mp3"
+    broken = paths.narration(project)
     broken.write_bytes(b"not audio")
     got = build_voice_track(
         project, _beat(0.0, 3.0),
@@ -361,10 +375,11 @@ def test_an_unusable_narration_costs_a_mouth_not_the_run(tmp_path: Path):
 
 
 def _manifest(project: Path, turns: list[dict]) -> None:
-    (project / "turns.json").write_text(json.dumps({"sample_rate": 24000, "turns": turns}))
+    (paths.turns(project)).write_text(json.dumps({"sample_rate": 24000, "turns": turns}))
 
 
 def test_recorded_offsets_are_preferred_over_the_alignment(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     """The manifest is exact — computed from the sample counts that built the
     file. The alignment is an estimate, and word boundaries drift by tens of
     milliseconds, which is visible on a mouth."""
@@ -379,6 +394,7 @@ def test_recorded_offsets_are_preferred_over_the_alignment(tmp_path: Path):
 
 
 def test_the_alignment_still_carries_a_project_with_no_manifest(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     """Narration made before the manifest existed must still lip sync."""
     project = _project(tmp_path)
     _narration(project)
@@ -386,6 +402,7 @@ def test_the_alignment_still_carries_a_project_with_no_manifest(tmp_path: Path):
 
 
 def test_an_empty_manifest_falls_back_rather_than_losing_every_line(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     project = _project(tmp_path)
     _narration(project)
     _manifest(project, [])
@@ -407,7 +424,7 @@ def test_the_manifest_records_exact_turn_boundaries():
     import tempfile
 
     with tempfile.TemporaryDirectory() as d:
-        path = _write_turn_manifest(prepared, wavs, sr, Path(d) / "audio.mp3")
+        path = _write_turn_manifest(prepared, wavs, sr, paths.narration(d))
         data = json.loads(Path(path).read_text())
     stork = data["turns"][1]
     # 1.0 s of narration + one 120 ms gap.

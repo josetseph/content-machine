@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from content_machine import paths
 from content_machine.booknlp_attribution import (
     BookNLPQuote,
     align_speakers_to_spans,
@@ -127,6 +128,7 @@ def _write_fixture_artifacts(artifact_dir: Path, script: str) -> None:
 
 
 def test_load_speakers_from_artifacts(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     script = (
         "Maya checked the clock.\n\n"
         "‘Are you ready?’ asked Maya.\n\n"
@@ -141,6 +143,7 @@ def test_load_speakers_from_artifacts(tmp_path: Path):
 
 
 def test_parse_tokens_and_entities(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     script = "A said, ‘Hi.’ B said, ‘Yo.’"
     artifact_dir = tmp_path / "booknlp"
     _write_fixture_artifacts(artifact_dir, script)
@@ -173,6 +176,7 @@ def test_require_booknlp_missing(monkeypatch):
 
 
 def test_build_booknlp_params_joint_defaults(monkeypatch, tmp_path: Path):
+    paths.ensure_project(tmp_path)
     monkeypatch.setattr(
         "content_machine.booknlp_attribution.dialogue_config",
         lambda: {
@@ -191,6 +195,7 @@ def test_build_booknlp_params_joint_defaults(monkeypatch, tmp_path: Path):
 
 
 def test_apply_nas_model_env_patches_modern_qa(monkeypatch, tmp_path: Path):
+    paths.ensure_project(tmp_path)
     weights = tmp_path / "booknlp"
     hf = tmp_path / "hf"
     monkeypatch.setattr(
@@ -221,7 +226,7 @@ def test_apply_nas_model_env_patches_modern_qa(monkeypatch, tmp_path: Path):
 
 
 def test_run_booknlp_process_passes_modern_qa(monkeypatch, tmp_path: Path):
-    artifact_dir = tmp_path / "out"
+    artifact_dir = tmp_path / "booknlp"
     script_path = artifact_dir / "script.txt"
     artifact_dir.mkdir()
     script_path.write_text('She said, "Hi."\n', encoding="utf-8")
@@ -276,6 +281,7 @@ def test_merge_seed_speakers():
 
 
 def test_plan_dialogue_booknlp_then_llm_gap(monkeypatch, tmp_path: Path):
+    paths.ensure_project(tmp_path)
     script = (
         "On the bridge.\n\n"
         "‘Seal the bay,’ ordered Captain Ruiz.\n\n"
@@ -323,6 +329,7 @@ def test_plan_dialogue_booknlp_then_llm_gap(monkeypatch, tmp_path: Path):
 
 
 def test_plan_dialogue_booknlp_complete_skips_llm(monkeypatch, tmp_path: Path):
+    paths.ensure_project(tmp_path)
     script = 'Maya said, "Go." Jordan said, "Stay."'
     llm_calls = {"n": 0}
 

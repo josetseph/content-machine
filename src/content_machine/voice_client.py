@@ -314,6 +314,7 @@ def _write_turn_manifest(
         return None
     path = turn_manifest_path(dest)
     try:
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"sample_rate": sr, "turns": turns}, indent=2))
     except OSError:
         return None

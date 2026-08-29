@@ -5,12 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from content_machine import paths
 from content_machine.config import load_config
 from content_machine.models import AlignedTiming, ScriptWordTiming
 
 CAPTIONS_SRT = "captions.srt"
 CAPTIONS_ASS = "captions.ass"
-ALIGNED_TIMING_PATH = "aligned_timing.json"
+
 
 # Defaults match config/default.yaml video.captions
 @dataclass(frozen=True)
@@ -335,7 +336,7 @@ def render_ass(cues: list[CaptionCue], settings: CaptionSettings) -> str:
 
 
 def load_aligned_timing(project_dir: Path) -> AlignedTiming:
-    path = Path(project_dir) / ALIGNED_TIMING_PATH
+    path = paths.aligned(project_dir)
     if not path.exists():
         raise FileNotFoundError(
             f"Missing {path}. Run: content-machine align {project_dir}"

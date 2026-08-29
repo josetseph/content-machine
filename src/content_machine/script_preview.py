@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from content_machine import paths
 from content_machine.config import load_config
 from content_machine.timing import estimate_speech_duration
 from content_machine.transcribe import split_sentences
@@ -9,7 +10,7 @@ from content_machine.transcribe import split_sentences
 
 def preview_script_duration(project_dir: Path) -> dict[str, float | int]:
     """Estimate narration duration from script word count (does not write alignment output)."""
-    script_path = project_dir / "script.txt"
+    script_path = paths.script(project_dir)
     if not script_path.exists():
         raise FileNotFoundError(f"Missing {script_path}")
 

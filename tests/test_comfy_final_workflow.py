@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from content_machine import paths
 from content_machine.comfy_client import (
     COMFYUI_MAX_SEED,
     DEFAULT_CLIP_PATCH,
@@ -182,6 +183,7 @@ def test_patch_rejects_reference_image():
 
 
 def test_generate_images_batch_requires_project_dir(tmp_path, monkeypatch):
+    paths.ensure_project(tmp_path)
     client = _client_with_zimage()
     client.output_dir = tmp_path / "comfy-out"
     client.base_url = "http://127.0.0.1:8188"
@@ -194,6 +196,7 @@ def test_generate_images_batch_three_phases_harvests_into_project(tmp_path, monk
     client = _client_with_zimage()
     project_dir = tmp_path / "current"
     project_dir.mkdir()
+    paths.ensure_project(project_dir)
     client.output_dir = tmp_path / "comfy-out"
     client.input_dir = tmp_path / "input"
     client.base_url = "http://127.0.0.1:8188"
@@ -269,12 +272,12 @@ def test_generate_images_batch_three_phases_harvests_into_project(tmp_path, monk
         ImageJob(scene_id=0, prompt="a", seed=1, filename="scene_000"),
         ImageJob(scene_id=1, prompt="b", seed=2, filename="scene_001"),
     ]
-    paths = client.generate_images_batch(
+    outputs = client.generate_images_batch(
         jobs, project_dir / "images", force=True, project_dir=project_dir
     )
     assert phases == [("clip", 2), ("diffusion", 2), ("vae", 2)]
-    assert len(paths) == 2
-    assert all(p.exists() for p in paths)
+    assert len(outputs) == 2
+    assert all(p.exists() for p in outputs)
     assert project_conditioning_path(project_dir, "scene_000").is_file()
     assert project_latent_path(project_dir, "scene_001").is_file()
 
@@ -283,6 +286,7 @@ def test_generate_images_batch_resume_from_project_scratch(tmp_path, monkeypatch
     client = _client_with_zimage()
     project_dir = tmp_path / "current"
     project_dir.mkdir()
+    paths.ensure_project(project_dir)
     client.output_dir = tmp_path / "comfy-out"
     client.base_url = "http://127.0.0.1:8188"
     slug = project_slug(project_dir)
@@ -327,8 +331,8 @@ def test_generate_images_batch_resume_from_project_scratch(tmp_path, monkeypatch
     monkeypatch.setattr(client, "wait_for_prompt", fake_wait)
 
     jobs = [ImageJob(scene_id=0, prompt="a", seed=1, filename="scene_000")]
-    paths = client.generate_images_batch(
+    outputs = client.generate_images_batch(
         jobs, project_dir / "images", force=False, project_dir=project_dir
     )
     assert phases == ["vae"]
-    assert paths[0].exists()
+    assert outputs[0].exists()

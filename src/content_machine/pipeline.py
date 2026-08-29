@@ -4,6 +4,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from content_machine import paths
 from content_machine.align import align_script_to_whisper
 from content_machine.characters import plan_characters_from_script
 from content_machine.image_client import get_image_client, resolve_image_backend
@@ -33,12 +34,12 @@ from content_machine.video_assembler import assemble_video, images_dir_for
 
 
 def align_project(project_dir: Path, force: bool = False, proportional: bool = False) -> AlignedTiming:
-    script = project_dir / "script.txt"
+    script = paths.script(project_dir)
     if not script.exists():
         raise FileNotFoundError(f"Missing {script}")
     audio = find_audio(project_dir)
-    whisper_path = project_dir / "whisper_raw.json"
-    aligned_path = project_dir / "aligned_timing.json"
+    whisper_path = paths.whisper_raw(project_dir)
+    aligned_path = paths.aligned(project_dir)
     log = current_reporter().log
 
     requested_method = "proportional" if proportional else "whisper_sequence"
@@ -109,7 +110,7 @@ def load_scene_manifest(project_dir: Path):
     from content_machine.models import SceneManifest
 
     return SceneManifest.model_validate_json(
-        (project_dir / "scene_manifest.json").read_text()
+        (paths.scenes(project_dir)).read_text()
     )
 
 
@@ -158,10 +159,11 @@ def regenerate_image(
 
 def existing_audio(project_dir: Path) -> Path | None:
     """Return an existing project audio file, if any."""
-    from content_machine.transcribe import AUDIO_NAMES
+    from content_machine.transcribe import AUDIO_SUFFIXES
 
-    for name in AUDIO_NAMES:
-        path = project_dir / name
+    stem = paths.narration(project_dir)
+    for suffix in AUDIO_SUFFIXES:
+        path = stem.with_suffix(suffix)
         if path.exists():
             return path
     return None
@@ -189,13 +191,13 @@ def generate_voice_for_project(
     )
     from content_machine.voice_samples import ensure_voice_sample_cast
 
-    dest = project_dir / "audio.mp3"
+    dest = paths.narration(project_dir)
     existing = existing_audio(project_dir)
     if existing is not None and not force:
         print(f"Skipping generate-voice (audio exists): {existing}", flush=True)
         return existing
 
-    script_path = project_dir / "script.txt"
+    script_path = paths.script(project_dir)
     if not script_path.exists():
         raise FileNotFoundError(f"Missing {script_path}")
     script = script_path.read_text().strip()
@@ -467,7 +469,7 @@ def run_pipeline(
     motion_mode: str | None = None,
     max_scenes: int | None = None,
     force: bool = False,
-    output_name: str = "output.mp4",
+    output_name: str | None = None,
 ) -> Path:
     motion_mode = motion_mode or default_motion_mode()
     backend_name = resolve_image_backend()

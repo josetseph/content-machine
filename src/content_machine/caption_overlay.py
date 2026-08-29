@@ -24,6 +24,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+from content_machine import paths
 from content_machine.captions import CaptionCue, CaptionSettings
 from content_machine.progress import current_reporter
 
@@ -143,7 +144,7 @@ def build_caption_overlay(
         )
         return None
 
-    work = Path(project_dir) / "captions_overlay"
+    work = paths.captions_overlay_dir(project_dir)
     work.mkdir(parents=True, exist_ok=True)
 
     # ASS sizes against PlayRes; scale to the real frame so a config tuned for

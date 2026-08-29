@@ -2,6 +2,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from content_machine import paths
 from content_machine.llm_client import _unload_llama
 from content_machine.memory import release_accelerator_memory
 from content_machine.transcribe import transcribe_audio
@@ -42,9 +43,10 @@ def test_unload_llama_closes_and_releases_memory() -> None:
 
 
 def test_transcribe_audio_unloads_whisper(tmp_path: Path, monkeypatch) -> None:
-    audio = tmp_path / "audio.mp3"
+    paths.ensure_project(tmp_path)
+    audio = paths.narration(tmp_path)
     audio.write_bytes(b"fake")
-    out = tmp_path / "whisper_raw.json"
+    out = paths.whisper_raw(tmp_path)
     released: list[bool] = []
 
     word = SimpleNamespace(word=" hello ", start=0.0, end=0.4)

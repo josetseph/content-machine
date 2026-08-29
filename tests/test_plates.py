@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from content_machine import paths
 from content_machine import profiles
 from content_machine.plates import (
     build_plate_jobs,
@@ -52,9 +53,11 @@ def _restore_active_profile():
 
 
 def _project(tmp_path: Path, characters: dict[str, str] | None = None) -> Path:
+    paths.ensure_project(tmp_path)
+    paths.ensure_project(tmp_path)
     characters = characters if characters is not None else {"The Stork": STORK, "The Cranes": CRANES}
-    (tmp_path / "style.yaml").write_text(yaml.safe_dump(STYLE))
-    cdir = tmp_path / "characters"
+    (paths.style(tmp_path)).write_text(yaml.safe_dump(STYLE))
+    cdir = paths.characters_dir(tmp_path)
     cdir.mkdir(parents=True, exist_ok=True)
     for name, description in characters.items():
         slug = name.lower().replace(" ", "_")
@@ -147,17 +150,20 @@ def test_the_plate_is_square():
 
 
 def test_one_job_per_character_in_stable_order(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     jobs = build_plate_jobs(_project(tmp_path))
     assert [j.filename for j in jobs] == ["plate_the_cranes", "plate_the_stork"]
 
 
 def test_job_ids_are_negative_so_a_plate_is_never_read_as_a_scene(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     """Plates share the batch client with scene stills; a plate logged as scene 0
     would be indistinguishable from a real beat."""
     assert all(j.scene_id < 0 for j in build_plate_jobs(_project(tmp_path)))
 
 
 def test_each_job_carries_its_own_character(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     jobs = {j.filename: j.prompt for j in build_plate_jobs(_project(tmp_path))}
     assert "peach beak" in jobs["plate_the_stork"]
     assert "peach beak" not in jobs["plate_the_cranes"]
@@ -165,6 +171,7 @@ def test_each_job_carries_its_own_character(tmp_path: Path):
 
 
 def test_jobs_carry_the_plate_size_not_the_profile_size(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     profiles.set_active_profile("shorts")
     w, h = plate_resolution()
     for job in build_plate_jobs(_project(tmp_path)):
@@ -205,18 +212,21 @@ def _write_plate(project: Path, name: str, signature: str | None) -> None:
 
 
 def test_a_plate_with_a_matching_signature_is_current(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     project = _project(tmp_path)
     _write_plate(project, "The Stork", "abc123")
     assert plate_is_current(project, "The Stork", "abc123")
 
 
 def test_a_plate_with_a_stale_signature_is_not_current(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     project = _project(tmp_path)
     _write_plate(project, "The Stork", "abc123")
     assert not plate_is_current(project, "The Stork", "different")
 
 
 def test_a_missing_file_is_not_current_even_with_a_manifest_entry(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     """The manifest is a claim; the file is the evidence."""
     project = _project(tmp_path)
     _write_plate(project, "The Stork", "abc123")
@@ -225,6 +235,7 @@ def test_a_missing_file_is_not_current_even_with_a_manifest_entry(tmp_path: Path
 
 
 def test_a_corrupt_manifest_does_not_crash_the_run(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     project = _project(tmp_path)
     _write_plate(project, "The Stork", "abc123")
     plate_manifest_path(project).write_text("{ not json")
@@ -235,18 +246,21 @@ def test_a_corrupt_manifest_does_not_crash_the_run(tmp_path: Path):
 
 
 def test_load_plate_map_reports_only_plates_that_exist(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     project = _project(tmp_path)
     _write_plate(project, "The Stork", "abc123")
     assert set(load_plate_map(project)) == {"The Stork"}
 
 
 def test_missing_plates_lists_the_uncovered_characters(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     project = _project(tmp_path)
     _write_plate(project, "The Stork", "abc123")
     assert missing_plates(project) == ["The Cranes"]
 
 
 def test_a_hand_made_plate_is_adopted_not_overwritten(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     """The plates that proved the clean-plate rule were made by hand. Generating
     over them would destroy working assets whose only fault is that this module
     did not write them."""
@@ -257,16 +271,21 @@ def test_a_hand_made_plate_is_adopted_not_overwritten(tmp_path: Path):
 
 
 def test_a_generated_plate_is_not_treated_as_unmanaged(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     project = _project(tmp_path)
     _write_plate(project, "The Stork", "abc123")
     assert not plate_is_unmanaged(project, "The Stork")
 
 
 def test_an_absent_plate_is_not_unmanaged(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     assert not plate_is_unmanaged(_project(tmp_path), "The Stork")
 
 
 def test_plates_live_outside_the_profile_scoped_directories(tmp_path: Path):
-    """Sibling of characters/, not of images/landscape/ — one plate, both runs."""
+    """Under render/, beside the profile directories rather than inside one —
+    a plate answers who a character is, so one serves every profile."""
     project = _project(tmp_path)
-    assert plates_dir(project) == project / "characters" / "plates"
+    assert plates_dir(project) == paths.plates_dir(project)
+    for prof in profiles.list_profiles():
+        assert plates_dir(project) != paths.profile_render_dir(project, prof.name)

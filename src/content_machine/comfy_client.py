@@ -14,6 +14,7 @@ from typing import Any
 
 import httpx
 
+from content_machine import paths
 from content_machine.config import load_config, resolve_path
 from content_machine.models import BenchmarkEntry, ImageJob
 from content_machine.progress import current_reporter, format_duration, format_eta
@@ -85,7 +86,7 @@ def project_slug(project_dir: Path) -> str:
 
 def project_comfy_root(project_dir: Path) -> Path:
     """Per-project scratch for CLIP/diffusion intermediates (visible in the project)."""
-    return Path(project_dir) / "comfy"
+    return paths.cache_dir(project_dir)
 
 
 def project_conditioning_path(project_dir: Path, filename: str) -> Path:

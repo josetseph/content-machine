@@ -1,17 +1,19 @@
 from __future__ import annotations
 
 from pathlib import Path
+
+from content_machine import paths
 from typing import Any
 
 import yaml
 
 
 def project_style_path(project_dir: Path) -> Path:
-    return project_dir / "style.yaml"
+    return paths.style(project_dir)
 
 
 def style_brief_path(project_dir: Path) -> Path:
-    return project_dir / "style_brief.txt"
+    return paths.style_brief(project_dir)
 
 
 def save_project_style(project_dir: Path, data: dict[str, Any]) -> Path:

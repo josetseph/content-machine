@@ -1,6 +1,7 @@
 from pathlib import Path
 from unittest.mock import patch
 
+from content_machine import paths
 from content_machine.models import ImageJob, ThumbnailPlan
 from content_machine.pipeline import (
     generate_all_images,
@@ -11,6 +12,7 @@ from content_machine.pipeline import (
 
 
 def test_initialize_project_keeps_llm_loaded_then_unloads(tmp_path: Path) -> None:
+    paths.ensure_project(tmp_path)
     with (
         patch("content_machine.pipeline.ensure_project_style") as style,
         patch("content_machine.pipeline.unload_llm_models") as unload,
@@ -22,6 +24,7 @@ def test_initialize_project_keeps_llm_loaded_then_unloads(tmp_path: Path) -> Non
 
 
 def test_initialize_project_unloads_even_if_style_fails(tmp_path: Path) -> None:
+    paths.ensure_project(tmp_path)
     with (
         patch(
             "content_machine.pipeline.ensure_project_style",
@@ -38,6 +41,7 @@ def test_initialize_project_unloads_even_if_style_fails(tmp_path: Path) -> None:
 
 
 def test_prepare_project_batches_llm_stages(tmp_path: Path) -> None:
+    paths.ensure_project(tmp_path)
     with (
         patch("content_machine.pipeline.plan_characters_from_script") as chars,
         patch("content_machine.pipeline.plan_scenes") as scenes,
@@ -66,6 +70,7 @@ def test_prepare_project_batches_llm_stages(tmp_path: Path) -> None:
 
 
 def test_prepare_project_plans_motion_in_motion_mode(tmp_path: Path) -> None:
+    paths.ensure_project(tmp_path)
     """Motion shares the warm LLM with the other planning stages."""
     with (
         patch("content_machine.pipeline.plan_characters_from_script"),
@@ -85,12 +90,13 @@ def test_prepare_project_plans_motion_in_motion_mode(tmp_path: Path) -> None:
 
 
 def test_generate_all_images_batches_scenes_and_thumbnail(tmp_path: Path) -> None:
+    paths.ensure_project(tmp_path)
     images_dir = tmp_path / "images"
     images_dir.mkdir()
-    (tmp_path / "scene_manifest.json").write_text(
+    (paths.scenes(tmp_path)).write_text(
         '{"scenes": [], "characters": {}, "style": "x"}'
     )
-    (tmp_path / "thumbnail_plan.json").write_text(
+    (paths.thumbnail_plan(tmp_path)).write_text(
         ThumbnailPlan(
             overlay_text="HE SLEPT",
             image_prompt="thumb",
@@ -103,8 +109,8 @@ def test_generate_all_images_batches_scenes_and_thumbnail(tmp_path: Path) -> Non
     scene_job = ImageJob(scene_id=0, prompt="scene", seed=1, filename="scene_000")
     thumb_job = ImageJob(scene_id=0, prompt="thumb", seed=2, filename="thumbnail")
     scene_path = images_dir / "scene_000.png"
-    thumb_path = tmp_path / "thumbnails" / "landscape" / "thumbnail.png"
-    thumb_render = tmp_path / "thumbnails" / "landscape" / "thumbnail_raw.png"
+    thumb_path = paths.profile_render_dir(tmp_path) / "landscape" / "thumbnail.png"
+    thumb_render = paths.profile_render_dir(tmp_path) / "landscape" / "thumbnail_raw.png"
     thumb_path.parent.mkdir(parents=True, exist_ok=True)
     scene_path.write_bytes(b"s")
     thumb_render.write_bytes(b"t")
@@ -150,7 +156,8 @@ def test_generate_all_images_batches_scenes_and_thumbnail(tmp_path: Path) -> Non
 
 
 def test_run_pipeline_uses_batched_helpers(tmp_path: Path) -> None:
-    video = tmp_path / "output.mp4"
+    paths.ensure_project(tmp_path)
+    video = paths.video(tmp_path)
     order: list[str] = []
 
     def track(name: str):

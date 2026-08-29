@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
+from content_machine import paths
 from content_machine.audio_utils import find_ffmpeg, get_audio_duration
 from content_machine.models import MusicCue, MusicPlan
 from content_machine.models import MotionBeat, MotionPlan
@@ -47,12 +48,14 @@ def test_outro_seconds_reads_the_plan():
 
 
 def test_trim_cuts_a_long_cue_to_length(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     src = _tone(tmp_path / "long.flac", 10.0)
     out = _trim_to(src, tmp_path / "out.flac", 4.0)
     assert get_audio_duration(out) == pytest.approx(4.0, abs=0.15)
 
 
 def test_trim_loops_a_short_cue_rather_than_leaving_a_hole(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     """Cues routinely come back shorter than requested — duration is a container
     the model fills as it likes."""
     src = _tone(tmp_path / "short.flac", 2.0)
@@ -62,10 +65,11 @@ def test_trim_loops_a_short_cue_rather_than_leaving_a_hole(tmp_path: Path):
 
 @pytest.mark.parametrize("duck", [True, False])
 def test_soundtrack_runs_narration_plus_outro_exactly_once(tmp_path: Path, duck: bool):
+    paths.ensure_project(tmp_path)
     narration = _tone(tmp_path / "audio.flac", 12.0, freq=300)
     plan = _plan(cue_seconds=5.0, n=2, outro=3.0)
     for cue in plan.all_cues():
-        _tone(tmp_path / "music" / f"cue_{cue.index:03d}.flac", 6.0)
+        _tone(paths.music_dir(tmp_path) / f"cue_{cue.index:03d}.flac", 6.0)
 
     with patch(
         "content_machine.music_mixer._cfg",
@@ -81,6 +85,7 @@ def test_soundtrack_runs_narration_plus_outro_exactly_once(tmp_path: Path, duck:
 
 
 def test_soundtrack_is_skipped_when_it_already_exists(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     narration = _tone(tmp_path / "audio.flac", 4.0)
     dest = _tone(soundtrack_path(tmp_path), 1.0)
     before = dest.read_bytes()
@@ -92,6 +97,7 @@ def test_soundtrack_is_skipped_when_it_already_exists(tmp_path: Path):
 
 
 def test_missing_cue_is_a_clear_error(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     narration = _tone(tmp_path / "audio.flac", 4.0)
     with patch("content_machine.video_assembler._find_audio", return_value=narration):
         with pytest.raises(FileNotFoundError, match="cue"):
@@ -130,6 +136,7 @@ def _silent_clip(path: Path, seconds: float) -> Path:
 
 
 def _motion_plan(tmp_path: Path, starts: list[float]) -> MotionPlan:
+    paths.ensure_project(tmp_path)
     plan = MotionPlan(
         beats=[
             MotionBeat(
@@ -140,28 +147,31 @@ def _motion_plan(tmp_path: Path, starts: list[float]) -> MotionPlan:
             for i, s in enumerate(starts)
         ]
     )
-    (tmp_path / "motion_plan.json").write_text(plan.model_dump_json())
+    (paths.motion_plan(tmp_path)).write_text(plan.model_dump_json())
     return plan
 
 
 def test_no_foley_bed_without_a_motion_plan(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     """Projects with no motion mix exactly as they did before."""
     assert build_sfx_bed(tmp_path, tmp_path / "sfx.flac", duration=10.0) is None
 
 
 def test_no_foley_bed_when_no_clip_has_rendered(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     _motion_plan(tmp_path, [0.0, 4.0])
     assert build_sfx_bed(tmp_path, tmp_path / "sfx.flac", duration=10.0) is None
 
 
 def test_foley_bed_places_each_clip_at_its_own_cut_in(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     """LTX foley is already sub-frame accurate inside its clip, so placement is
     the only thing the mixer has to get right."""
     _motion_plan(tmp_path, [0.0, 6.0])
-    _clip_with_audio(tmp_path / "motion" / "clip_0000.mp4", 3.0)
-    _clip_with_audio(tmp_path / "motion" / "clip_0001.mp4", 3.0)
+    _clip_with_audio(paths.clip(tmp_path, 0), 3.0)
+    _clip_with_audio(paths.clip(tmp_path, 1), 3.0)
 
-    bed = build_sfx_bed(tmp_path, tmp_path / "music" / "_work" / "sfx.flac", duration=12.0)
+    bed = build_sfx_bed(tmp_path, paths.music_dir(tmp_path) / "_work" / "sfx.flac", duration=12.0)
 
     assert bed is not None
     # Second clip starts at 6s and runs 3s: the bed has to reach at least 9s.
@@ -169,24 +179,26 @@ def test_foley_bed_places_each_clip_at_its_own_cut_in(tmp_path: Path):
 
 
 def test_a_clip_that_came_back_silent_is_skipped_not_fatal(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     """A clip whose audio pass failed still plays; referencing its missing
     stream would abort the whole mix."""
     _motion_plan(tmp_path, [0.0, 6.0])
-    _silent_clip(tmp_path / "motion" / "clip_0000.mp4", 3.0)
-    _clip_with_audio(tmp_path / "motion" / "clip_0001.mp4", 3.0)
+    _silent_clip(paths.clip(tmp_path, 0), 3.0)
+    _clip_with_audio(paths.clip(tmp_path, 1), 3.0)
 
-    bed = build_sfx_bed(tmp_path, tmp_path / "music" / "_work" / "sfx.flac", duration=12.0)
+    bed = build_sfx_bed(tmp_path, paths.music_dir(tmp_path) / "_work" / "sfx.flac", duration=12.0)
     assert bed is not None
 
 
 def test_soundtrack_mixes_foley_through_the_same_ducking_chain(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     narration = _tone(tmp_path / "audio.flac", 12.0, freq=300)
     plan = _plan(cue_seconds=5.0, n=2, outro=3.0)
     for cue in plan.all_cues():
-        _tone(tmp_path / "music" / f"cue_{cue.index:03d}.flac", 6.0)
+        _tone(paths.music_dir(tmp_path) / f"cue_{cue.index:03d}.flac", 6.0)
     _motion_plan(tmp_path, [0.0, 6.0])
-    _clip_with_audio(tmp_path / "motion" / "clip_0000.mp4", 3.0)
-    _clip_with_audio(tmp_path / "motion" / "clip_0001.mp4", 3.0)
+    _clip_with_audio(paths.clip(tmp_path, 0), 3.0)
+    _clip_with_audio(paths.clip(tmp_path, 1), 3.0)
 
     with patch(
         "content_machine.music_mixer._cfg",
@@ -200,12 +212,13 @@ def test_soundtrack_mixes_foley_through_the_same_ducking_chain(tmp_path: Path):
 
 
 def test_foley_can_be_turned_off(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     narration = _tone(tmp_path / "audio.flac", 8.0, freq=300)
     plan = _plan(cue_seconds=4.0, n=2, outro=2.0)
     for cue in plan.all_cues():
-        _tone(tmp_path / "music" / f"cue_{cue.index:03d}.flac", 5.0)
+        _tone(paths.music_dir(tmp_path) / f"cue_{cue.index:03d}.flac", 5.0)
     _motion_plan(tmp_path, [0.0])
-    _clip_with_audio(tmp_path / "motion" / "clip_0000.mp4", 3.0)
+    _clip_with_audio(paths.clip(tmp_path, 0), 3.0)
 
     with patch(
         "content_machine.music_mixer._cfg",

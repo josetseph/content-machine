@@ -29,6 +29,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from content_machine import paths
 from content_machine.config import load_config
 from content_machine.llm_client import LLMClient
 from content_machine.llm_instructions import MOTION_BLOCKING_RULES, MOTION_PLANNING_RULES
@@ -65,11 +66,11 @@ _NEGATIONS = (" no ", " not ", " never ", "without ", "avoid ", "free of ")
 
 
 def motion_plan_path(project_dir: Path) -> Path:
-    return Path(project_dir) / MOTION_PLAN_PATH
+    return paths.motion_plan(project_dir)
 
 
 def _partial_path(project_dir: Path) -> Path:
-    return Path(project_dir) / _PARTIAL_PATH
+    return paths.motion_plan_partial(project_dir)
 
 
 def load_motion_plan(project_dir: Path) -> MotionPlan:
@@ -143,7 +144,7 @@ def plan_motion(
         print(f"Skipping plan-motion (exists): {out}", flush=True)
         return load_motion_plan(project_dir)
 
-    manifest_path = project_dir / "scene_manifest.json"
+    manifest_path = paths.scenes(project_dir)
     if not manifest_path.exists():
         raise FileNotFoundError(
             f"Missing {manifest_path}. Run plan-scenes first — motion is a second "

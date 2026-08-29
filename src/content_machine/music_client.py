@@ -23,6 +23,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from content_machine import paths
 from content_machine.comfy_client import (
     ComfyClient,
     clamp_comfy_seed,
@@ -43,7 +44,7 @@ _DECODE_BRANCH = {"216", "11", "151"}
 
 
 def music_dir(project_dir: Path) -> Path:
-    return Path(project_dir) / "music"
+    return paths.music_dir(project_dir)
 
 
 def cue_audio_path(project_dir: Path, index: int) -> Path:

@@ -42,6 +42,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from content_machine import paths
 from content_machine.comfy_client import (
     ComfyClient,
     _load_path_for_node,
@@ -86,20 +87,15 @@ def motion_dir(project_dir: Path) -> Path:
     worth of them is hours — and because the signature includes the render size,
     so an unscoped layout would overwrite one profile's clips with the other's.
     """
-    from content_machine.profiles import scoped_artifact_dir
-
-    return scoped_artifact_dir(
-        Path(project_dir) / "motion",
-        legacy_patterns=("clip_*.mp4", "clip_*.meta"),
-    )
+    return paths.clips_dir(project_dir)
 
 
 def clip_path(project_dir: Path, scene_id: int) -> Path:
-    return motion_dir(project_dir) / f"clip_{int(scene_id):04d}.mp4"
+    return paths.clip(project_dir, scene_id)
 
 
 def clip_meta_path(project_dir: Path, scene_id: int) -> Path:
-    return motion_dir(project_dir) / f"clip_{int(scene_id):04d}.meta"
+    return paths.clip_meta(project_dir, scene_id)
 
 
 def motion_scratch_dir(project_dir: Path) -> Path:
@@ -111,9 +107,7 @@ def motion_scratch_dir(project_dir: Path) -> Path:
     stamped with the signature it was made from, so a re-run reuses only what is
     still valid and re-derives the rest.
     """
-    from content_machine.profiles import scoped_artifact_dir
-
-    return scoped_artifact_dir(project_comfy_root(Path(project_dir)) / "motion")
+    return paths.motion_cache_dir(project_dir)
 
 
 def _clip_is_current(project_dir: Path, beat: MotionBeat, signature: str) -> bool:

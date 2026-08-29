@@ -22,6 +22,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from content_machine import paths
 from content_machine.llm_client import LLMClient
 from content_machine.llm_instructions import MUSIC_PLANNING_RULES
 from content_machine.models import MusicCue, MusicPlan, SceneManifest
@@ -51,7 +52,7 @@ _KEYSCALE_RE = re.compile(
 
 
 def music_plan_path(project_dir: Path) -> Path:
-    return Path(project_dir) / MUSIC_PLAN_PATH
+    return paths.music_plan(project_dir)
 
 
 def load_music_plan(project_dir: Path) -> MusicPlan:
@@ -145,7 +146,7 @@ def plan_music(
         print(f"Skipping plan-music (exists): {out}", flush=True)
         return load_music_plan(project_dir)
     try:
-        manifest_path = project_dir / "scene_manifest.json"
+        manifest_path = paths.scenes(project_dir)
         if not manifest_path.exists():
             raise FileNotFoundError(
                 f"Missing {manifest_path}. Run plan-scenes first so cues can land "

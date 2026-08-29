@@ -1,3 +1,4 @@
+from content_machine import paths
 from content_machine.characters import characters_in_text
 from content_machine.models import Scene, SceneManifest, SentenceTiming
 from content_machine.scene_planner import (
@@ -264,8 +265,9 @@ def test_normalize_and_validate_story_bible():
 
 
 def test_plan_story_bible_cache_hit(tmp_path, monkeypatch):
+    paths.ensure_project(tmp_path)
     bible = _sample_bible()
-    (tmp_path / "story_bible.json").write_text(__import__("json").dumps(bible))
+    (paths.story_bible(tmp_path)).write_text(__import__("json").dumps(bible))
     called: list[bool] = []
 
     def boom(*_a, **_k):
@@ -289,8 +291,9 @@ def test_plan_story_bible_cache_hit(tmp_path, monkeypatch):
 
 
 def test_plan_story_bible_force_rebuilds(tmp_path, monkeypatch):
+    paths.ensure_project(tmp_path)
     old = _sample_bible()
-    (tmp_path / "story_bible.json").write_text(__import__("json").dumps(old))
+    (paths.story_bible(tmp_path)).write_text(__import__("json").dumps(old))
     fresh = dict(old)
     fresh["acts"] = [{"name": "New", "summary": "x", "approx_start_sec": 0, "approx_end_sec": 1}]
 
@@ -448,6 +451,7 @@ def _partial_scene(i: int, cue: str, start: float, end: float) -> Scene:
 
 
 def test_detail_scenes_rejects_partial_diverging_from_beats(tmp_path, monkeypatch):
+    paths.ensure_project(tmp_path)
     """Stale partial scenes checkpointed against an older cue plan must be
     re-detailed, not silently stitched into the new manifest."""
     from content_machine.scene_planner import _detail_scenes, _save_partial_scenes
@@ -485,6 +489,7 @@ def test_detail_scenes_rejects_partial_diverging_from_beats(tmp_path, monkeypatc
 
 
 def test_detail_scenes_resumes_matching_partial(tmp_path, monkeypatch):
+    paths.ensure_project(tmp_path)
     from content_machine.scene_planner import _detail_scenes, _save_partial_scenes
 
     beat_specs = [_beat(0, "cue zero", 0.0, 3.0), _beat(1, "cue one", 3.0, 6.0)]
@@ -514,6 +519,7 @@ def test_detail_scenes_resumes_matching_partial(tmp_path, monkeypatch):
 
 
 def test_cue_plan_cache_invalidated_by_fingerprint(tmp_path):
+    paths.ensure_project(tmp_path)
     from content_machine.scene_planner import (
         _load_cue_plan,
         _save_cue_plan,

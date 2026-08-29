@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from content_machine import paths
 from content_machine.models import FigureBlocking, MotionBeat, MotionPlan, Scene
 from content_machine.motion_planner import (
     _load_partial,
@@ -78,12 +79,14 @@ def _scene(i: int, start: float) -> Scene:
 
 
 def test_partial_resume_keeps_a_matching_prefix(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     scenes = [_scene(0, 0.0), _scene(1, 3.0), _scene(2, 6.0)]
     _save_partial(tmp_path, [_beat(scene_id=0, start=0.0), _beat(scene_id=1, start=3.0)])
     assert len(_load_partial(tmp_path, scenes)) == 2
 
 
 def test_partial_resume_drops_a_checkpoint_from_an_older_scene_plan(tmp_path: Path):
+    paths.ensure_project(tmp_path)
     """Re-planned cues move the windows, which moves the clip lengths — a stale
     checkpoint must not be stitched into the new plan."""
     _save_partial(tmp_path, [_beat(scene_id=0, start=0.0), _beat(scene_id=1, start=3.0)])
@@ -92,7 +95,8 @@ def test_partial_resume_drops_a_checkpoint_from_an_older_scene_plan(tmp_path: Pa
 
 
 def test_partial_resume_survives_a_corrupt_checkpoint(tmp_path: Path):
-    (tmp_path / "motion_plan.partial.json").write_text("{ not json")
+    paths.ensure_project(tmp_path)
+    (paths.motion_plan_partial(tmp_path)).write_text("{ not json")
     assert _load_partial(tmp_path, [_scene(0, 0.0)]) == []
 
 

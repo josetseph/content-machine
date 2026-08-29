@@ -6,6 +6,7 @@ import json
 import subprocess
 from pathlib import Path
 
+from content_machine import paths
 from content_machine.audio_utils import find_ffmpeg, get_audio_duration
 from content_machine.config import default_motion_mode, load_config
 from content_machine.progress import current_reporter
@@ -26,17 +27,13 @@ AUDIO_ARGS = ["-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2"]
 
 def images_dir_for(project_dir: Path) -> Path:
     """Stills for the active profile — a 16:9 still is not a 9:16 still."""
-    from content_machine.profiles import scoped_artifact_dir
-
-    return scoped_artifact_dir(
-        Path(project_dir) / "images", legacy_patterns=("*.png",)
-    )
+    return paths.images_dir(project_dir)
 
 
 def assemble_video(
     project_dir: Path,
     motion_mode: str | None = None,
-    output_name: str = "output.mp4",
+    output_name: str | None = None,
     *,
     captions: bool | None = None,
 ) -> Path:
@@ -50,9 +47,10 @@ def assemble_video(
 
     motion_mode = motion_mode or default_motion_mode()
     reporter = current_reporter()
-    reporter.log(f"Assembling video ({motion_mode}) → {output_name}...")
+    output = (project_dir / output_name) if output_name else paths.video(project_dir)
+    reporter.log(f"Assembling video ({motion_mode}) → {output.name}...")
     scenes = SceneManifest.model_validate_json(
-        (project_dir / "scene_manifest.json").read_text()
+        (paths.scenes(project_dir)).read_text()
     )
     audio = _soundtrack_or_narration(project_dir)
     audio_duration = get_audio_duration(audio)
@@ -128,7 +126,6 @@ def assemble_video(
 
     concat_list = clips_dir / "concat_list.txt"
     concat_list.write_text("".join(_concat_line(p) for p in segment_files))
-    output = project_dir / output_name
 
     # Base mux: concat stream-copies the video (segments share codec/size/fps/
     # pixfmt — no second encode pass). Explicit -t locks length to the audio
@@ -221,7 +218,7 @@ def assemble_video(
         audio_duration=audio_duration,
         burn=burn_filter is not None,
     )
-    meta = clips_dir / f"{output_name}.meta"
+    meta = clips_dir / f"{output.name}.meta"
     if output.exists() and meta.exists() and meta.read_text() == signature:
         reporter.log(f"Skipping mux (unchanged): {output}")
         return output
@@ -454,7 +451,7 @@ def _assemble_absolute_timeline(
 
 
 def _manifest_mode_hint(project_dir: Path, motion_mode: str) -> str:
-    manifest_dir = project_dir / "image_manifests"
+    manifest_dir = paths.plan_dir(project_dir) / "images"
     if not manifest_dir.is_dir():
         return ""
     alt_modes = [
@@ -566,13 +563,14 @@ def _hold_image(
 
 
 def _find_audio(project_dir: Path) -> Path:
-    from content_machine.transcribe import AUDIO_NAMES
+    from content_machine.transcribe import AUDIO_SUFFIXES
 
-    for name in AUDIO_NAMES:
-        path = project_dir / name
+    stem = paths.narration(project_dir)
+    for suffix in AUDIO_SUFFIXES:
+        path = stem.with_suffix(suffix)
         if path.exists():
             return path
-    raise FileNotFoundError(f"No audio file in {project_dir}")
+    raise FileNotFoundError(f"No narration audio in {stem.parent}")
 
 
 def _end_card_for(project_dir: Path, audio: Path) -> tuple[Path | None, float]:

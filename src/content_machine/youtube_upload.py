@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from content_machine import paths
 from content_machine.config import load_config, resolve_path
 from content_machine.description_planner import description_path, description_json_path
 from content_machine.progress import current_reporter
@@ -74,7 +75,7 @@ def token_path() -> Path:
 
 
 def upload_result_path(project_dir: Path) -> Path:
-    return project_dir / UPLOAD_RESULT_PATH
+    return paths.upload_result(project_dir)
 
 
 def _require_youtube_libs() -> None:
@@ -181,10 +182,10 @@ def _tags_from_project(project_dir: Path) -> list[str]:
 def collect_upload_payload(
     project_dir: Path,
     *,
-    output_name: str = "output.mp4",
+    output_name: str | None = None,
 ) -> YoutubeUploadPayload:
     """Validate assemble + publish artifacts before contacting YouTube."""
-    video = project_dir / output_name
+    video = (project_dir / output_name) if output_name else paths.video(project_dir)
     title_file = title_path(project_dir)
     desc_file = description_path(project_dir)
     thumb = thumbnail_image_path(project_dir)
@@ -252,7 +253,7 @@ def _media_file_upload(path: Path, *, mimetype: str, resumable: bool = False) ->
 def upload_project(
     project_dir: Path,
     *,
-    output_name: str = "output.mp4",
+    output_name: str | None = None,
     force_reauth: bool = False,
 ) -> YoutubeUploadResult:
     """Upload output.mp4 as a public YouTube video and set the custom thumbnail."""

@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from content_machine import paths
 from content_machine import profiles
 from content_machine.config import load_config, load_raw_config
 from content_machine.profiles import (
@@ -101,49 +102,6 @@ def test_listing_marks_the_active_profile():
 # --- per-profile artifact scoping -----------------------------------------
 
 
-def test_stills_and_clips_are_kept_apart_by_profile(tmp_path: Path):
-    """Every skip-if-exists check in the pipeline is by filename, so a shared
-    path would make a 9:16 run silently reuse the 16:9 stills."""
-    from content_machine.thumbnail_generator import thumbnail_render_path
-    from content_machine.video_assembler import images_dir_for
-    from content_machine.video_client import clip_path
-
-    set_active_profile("landscape")
-    land = (images_dir_for(tmp_path), clip_path(tmp_path, 3), thumbnail_render_path(tmp_path))
-    set_active_profile("shorts")
-    short = (images_dir_for(tmp_path), clip_path(tmp_path, 3), thumbnail_render_path(tmp_path))
-
-    for a, b in zip(land, short):
-        assert a != b, f"{a} collides across profiles"
-    assert land[0].name == "landscape" and short[0].name == "shorts"
-
-
-def test_profile_independent_artifacts_are_not_scoped(tmp_path: Path):
-    """Audio, alignment and the plans do not depend on aspect — a second
-    profile must reuse them rather than redo hours of work."""
-    from content_machine.motion_planner import motion_plan_path
-    from content_machine.music_mixer import soundtrack_path
-
-    set_active_profile("landscape")
-    before = (motion_plan_path(tmp_path), soundtrack_path(tmp_path))
-    set_active_profile("shorts")
-    assert (motion_plan_path(tmp_path), soundtrack_path(tmp_path)) == before
-
-
-def test_a_flat_legacy_layout_migrates_into_the_profile_that_rendered_it(tmp_path: Path):
-    from content_machine.video_assembler import images_dir_for
-
-    (tmp_path / "images").mkdir()
-    (tmp_path / "images" / "scene_000.png").write_bytes(b"img")
-    (tmp_path / "profile.txt").write_text("landscape\n")
-
-    set_active_profile("landscape")
-    scoped = images_dir_for(tmp_path)
-
-    assert (scoped / "scene_000.png").read_bytes() == b"img"
-    assert not (tmp_path / "images" / "scene_000.png").exists()
-
-
 def test_another_profile_does_not_claim_legacy_files(tmp_path: Path):
     """Files rendered as 16:9 must not be adopted by a 9:16 run."""
     from content_machine.video_assembler import images_dir_for
@@ -157,3 +115,29 @@ def test_another_profile_does_not_claim_legacy_files(tmp_path: Path):
 
     assert not (scoped / "scene_000.png").exists()
     assert (tmp_path / "images" / "scene_000.png").exists()
+
+
+# --- what the layout keeps apart ------------------------------------------
+
+
+def test_renders_are_kept_apart_by_profile(tmp_path):
+    """A shorts run must not overwrite the landscape stills, clips, captions or
+    soundtrack. The old layout scoped images and clips but not the rest, so it
+    did exactly that."""
+    for fn in (paths.images_dir, paths.clips_dir, paths.thumbnail,
+               paths.soundtrack, paths.captions_ass, paths.segments_dir):
+        assert fn(tmp_path, "landscape") != fn(tmp_path, "shorts")
+
+
+def test_the_deliverables_are_named_by_profile(tmp_path):
+    assert paths.video(tmp_path, "landscape").name == "landscape.mp4"
+    assert paths.video(tmp_path, "shorts").name == "shorts.mp4"
+
+
+def test_profile_independent_work_is_shared_not_duplicated(tmp_path):
+    """Plates, narration, the plan and the score do not depend on frame shape,
+    so scoping them would pay for each of them twice."""
+    for fn in (paths.plates_dir, paths.music_dir, paths.plan_dir,
+               paths.narration, paths.scenes):
+        got = fn(tmp_path)
+        assert "landscape" not in got.parts and "shorts" not in got.parts

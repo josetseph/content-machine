@@ -6,6 +6,7 @@ from typing import Any, Callable, TypeVar
 
 import click
 
+from content_machine import paths
 from content_machine.characters import plan_characters_from_script
 from content_machine.config import default_motion_mode
 from content_machine.plates import generate_plates, plates_dir
@@ -84,6 +85,7 @@ def _with_project_log(stage: str) -> Callable[[F], F]:
                 click.echo(f"Profile: {profile.name} ({profile.resolution})", err=True)
             if project_dir is None:
                 return fn(*args, **kwargs)
+            paths.ensure_project(project_dir)
             with project_logging(Path(project_dir), stage) as session:
                 result = fn(*args, **kwargs)
                 click.echo(f"Log: {session}", err=True)
@@ -119,8 +121,8 @@ def main(ctx: click.Context, debug: bool) -> None:
 def align(project_dir: Path, proportional: bool, force: bool) -> None:
     """Align script timing with Whisper (default) or proportional word-count mode."""
     align_project(project_dir, force=force, proportional=proportional)
-    log_artifact(project_dir / "aligned_timing.json")
-    click.echo(f"Wrote {project_dir / 'aligned_timing.json'}")
+    log_artifact(paths.aligned(project_dir))
+    click.echo(f"Wrote {paths.aligned(project_dir)}")
 
 
 @main.command("preview-duration")
@@ -170,7 +172,7 @@ def fetch_wattpad_cmd(project_dir: Path, url: str, output_name: str) -> None:
 def initialize_project_cmd(project_dir: Path, force: bool, template: str | None) -> None:
     """Load the LLM once: plan-style (skips existing outputs)."""
     initialize_project(project_dir, force=force, template=template)
-    log_artifact(project_dir / "style.yaml")
+    log_artifact(paths.style(project_dir))
     click.echo(f"Initialized style for {project_dir}")
 
 
@@ -186,10 +188,10 @@ def prepare_project_cmd(
 ) -> None:
     """Load the LLM once: characters, scenes, title, description, thumbnail plan."""
     prepare_project(project_dir, force=force, max_scenes=max_scenes)
-    log_artifact(project_dir / "scene_manifest.json")
-    log_artifact(project_dir / "title.txt")
-    log_artifact(project_dir / "description.txt")
-    log_artifact(project_dir / "thumbnail_plan.json")
+    log_artifact(paths.scenes(project_dir))
+    log_artifact(paths.title_text(project_dir))
+    log_artifact(paths.description_text(project_dir))
+    log_artifact(paths.thumbnail_plan(project_dir))
     click.echo(f"Prepared characters / scenes / publish plans for {project_dir}")
 
 
@@ -249,7 +251,7 @@ def plan_style_cmd(
         force=force,
         template=template,
     )
-    log_artifact(project_dir / "style.yaml", note=f"style name={style.get('name')}")
+    log_artifact(paths.style(project_dir), note=f"style name={style.get('name')}")
     click.echo(
         f"Wrote {project_dir / 'style.yaml'} (name={style.get('name')})"
     )
@@ -267,10 +269,10 @@ def plan_dialogue_cmd(project_dir: Path, force: bool) -> None:
     turns = plan.get("turns") or []
     speakers = sorted({t.get("speaker", "?") for t in turns})
     log_artifact(
-        project_dir / "dialogue_script.json",
+        paths.dialogue(project_dir),
         note=f"{len(turns)} turns, speakers={speakers}",
     )
-    click.echo(f"Wrote {project_dir / 'dialogue_script.json'} ({len(turns)} turns)")
+    click.echo(f"Wrote {paths.dialogue(project_dir)} ({len(turns)} turns)")
     for t in turns[:12]:
         preview = " ".join(str(t.get("text", "")).split())[:72]
         click.echo(f"  [{t.get('speaker')}] {preview}")
@@ -295,7 +297,7 @@ def punctuate_script_cmd(project_dir: Path, write: bool) -> None:
     restored = punctuate_text(original)
     click.echo(restored)
     if write:
-        dest = project_dir / "script.spoken.txt"
+        dest = paths.spoken_script(project_dir)
         dest.write_text(restored.rstrip() + "\n", encoding="utf-8")
         log_artifact(dest)
         click.echo(f"Wrote {dest}", err=True)
@@ -330,7 +332,7 @@ def generate_voice_cmd(
 def plan_characters_cmd(project_dir: Path, force: bool) -> None:
     """Extract characters from script.txt into project/characters/*.yaml."""
     chars = plan_characters_from_script(project_dir, force=force)
-    for path in sorted((project_dir / "characters").glob("*.yaml")):
+    for path in sorted((paths.characters_dir(project_dir)).glob("*.yaml")):
         log_artifact(path)
     click.echo(f"Planned {len(chars)} characters in {project_dir / 'characters'}")
 
@@ -362,10 +364,10 @@ def plan_scenes_cmd(project_dir: Path, max_scenes: int | None, force: bool) -> N
     """Plan visual scenes + image prompts (see comfyui.image_backend in config)."""
     manifest = plan_scenes(project_dir, max_scenes=max_scenes, force=force)
     log_artifact(
-        project_dir / "scene_manifest.json",
+        paths.scenes(project_dir),
         note=f"{len(manifest.scenes)} scenes",
     )
-    click.echo(f"Planned {len(manifest.scenes)} scenes -> {project_dir / 'scene_manifest.json'}")
+    click.echo(f"Planned {len(manifest.scenes)} scenes -> {paths.scenes(project_dir)}")
 
 
 @main.command("plan")
@@ -451,7 +453,7 @@ def regenerate_scene_prompt_cmd(
     """
     scene = regenerate_scene_prompt(project_dir, scene_name, note=note)
     log_artifact(
-        project_dir / "scene_manifest.json",
+        paths.scenes(project_dir),
         note=f"scene {scene.id} prompt refreshed",
     )
     click.echo(f"Updated scene {scene.id} positive_prompt ({len(scene.positive_prompt)} chars)")
@@ -482,7 +484,7 @@ def list_scenes_cmd(project_dir: Path) -> None:
         click.echo("No scenes found. Run plan-scenes first.")
         return
     cues: dict[int, str] = {}
-    manifest_path = project_dir / "scene_manifest.json"
+    manifest_path = paths.scenes(project_dir)
     if manifest_path.exists():
         sm = SceneManifest.model_validate_json(manifest_path.read_text())
         cues = {s.id: s.cue_text for s in sm.scenes}
@@ -521,7 +523,7 @@ def show_prompt_cmd(project_dir: Path, image_name: str) -> None:
 def plan_title_cmd(project_dir: Path, force: bool) -> None:
     """LLM pass: catchy YouTube title from script.txt."""
     plan = plan_title(project_dir, force=force)
-    log_artifact(project_dir / "title.txt", note=plan.title)
+    log_artifact(paths.title_text(project_dir), note=plan.title)
     click.echo(f"Title: {plan.title}")
     click.echo(f"Wrote {project_dir / 'title.txt'}")
 
@@ -534,7 +536,7 @@ def plan_description_cmd(project_dir: Path, force: bool) -> None:
     """LLM pass: YouTube description + hashtags (chapters from LLM story beats)."""
     plan = plan_description(project_dir, force=force)
     log_artifact(
-        project_dir / "description.txt",
+        paths.description_text(project_dir),
         note=f"{len(plan.description)} chars, {len(plan.hashtags)} hashtags",
     )
     click.echo(plan.description)
@@ -549,11 +551,11 @@ def plan_thumbnail_cmd(project_dir: Path, force: bool) -> None:
     """LLM pass: thumbnail overlay text + image prompt (run plan-title first)."""
     plan = plan_thumbnail(project_dir, force=force)
     log_artifact(
-        project_dir / "thumbnail_plan.json",
+        paths.thumbnail_plan(project_dir),
         note=f"overlay={plan.overlay_text!r}",
     )
     click.echo(
-        f"Overlay: {plan.overlay_text!r} -> {project_dir / 'thumbnail_plan.json'}"
+        f"Overlay: {plan.overlay_text!r} -> {paths.thumbnail_plan(project_dir)}"
     )
 
 
@@ -581,12 +583,12 @@ def plan_music_cmd(project_dir: Path, force: bool) -> None:
     """LLM pass: scored music cues (run plan-scenes first)."""
     plan = plan_music(project_dir, force=force)
     log_artifact(
-        project_dir / "music_plan.json",
+        paths.music_plan(project_dir),
         note=f"{len(plan.cues)} cues @ {plan.bpm}bpm {plan.keyscale}",
     )
     click.echo(
         f"{len(plan.cues)} cues + outro @ {plan.bpm} bpm {plan.keyscale} "
-        f"-> {project_dir / 'music_plan.json'}"
+        f"-> {paths.music_plan(project_dir)}"
     )
 
 
@@ -747,7 +749,7 @@ def upload(
             output_name=output_name,
             force_reauth=reauth,
         )
-        log_artifact(project_dir / "youtube_upload.json", note=result.url)
+        log_artifact(paths.upload_result(project_dir), note=result.url)
         click.echo(f"Public: {result.url}")
         click.echo(f"Log: {session}", err=True)
 

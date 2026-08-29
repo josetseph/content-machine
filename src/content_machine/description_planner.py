@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from content_machine import paths
 from content_machine.llm_client import LLMClient
 from content_machine.llm_instructions import DESCRIPTION_PLANNING_RULES
 from content_machine.models import SceneManifest, VideoDescriptionPlan
@@ -24,11 +25,11 @@ _MAX_TITLE_LEN = 48
 
 
 def description_path(project_dir: Path) -> Path:
-    return project_dir / DESCRIPTION_PATH
+    return paths.description_text(project_dir)
 
 
 def description_json_path(project_dir: Path) -> Path:
-    return project_dir / DESCRIPTION_JSON_PATH
+    return paths.description_json(project_dir)
 
 
 def load_description_plan(project_dir: Path) -> VideoDescriptionPlan:
@@ -139,7 +140,7 @@ def plan_description(
 
 def _chapter_anchors(project_dir: Path) -> list[dict[str, Any]]:
     """Compact timed outline from scene_manifest for the LLM to pick from."""
-    path = project_dir / "scene_manifest.json"
+    path = paths.scenes(project_dir)
     if not path.exists():
         return []
     try:

@@ -5,6 +5,7 @@ import json
 import re
 from pathlib import Path
 
+from content_machine import paths
 from content_machine.characters import character_token, load_character_prompt_map
 from content_machine.config import load_config
 from content_machine.llm_client import LLMClient
@@ -123,7 +124,7 @@ def renders_text_in_image() -> bool:
 
 
 def thumbnail_plan_path(project_dir: Path) -> Path:
-    return project_dir / THUMBNAIL_PLAN_PATH
+    return paths.thumbnail_plan(project_dir)
 
 
 def load_thumbnail_plan(project_dir: Path) -> ThumbnailPlan:

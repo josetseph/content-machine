@@ -6,6 +6,7 @@ import secrets
 from dataclasses import dataclass
 from pathlib import Path
 
+from content_machine import paths
 from content_machine.dialogue_planner import NARRATOR_SPEAKER
 from content_machine.timing import slugify
 from content_machine.voice_client import resolve_voice_ref
@@ -32,7 +33,7 @@ def is_narrator(speaker: str) -> bool:
 def speaker_ref_dir(project_dir: Path, speaker: str) -> Path:
     """Narrator uses ``voices/``; characters use ``voices/<slug>/``."""
     project_dir = Path(project_dir)
-    voices = project_dir / "voices"
+    voices = paths.voices_dir(project_dir)
     if is_narrator(speaker):
         return voices
     return voices / slugify(speaker)

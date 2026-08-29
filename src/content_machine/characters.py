@@ -7,6 +7,7 @@ from typing import Any
 
 import yaml
 
+from content_machine import paths
 from content_machine.config import load_config
 from content_machine.llm_client import LLMClient
 from content_machine.llm_instructions import (
@@ -51,7 +52,7 @@ _STOPWORDS = frozenset(
 
 
 def characters_dir(project_dir: Path) -> Path:
-    return project_dir / "characters"
+    return paths.characters_dir(project_dir)
 
 
 def character_path(project_dir: Path, name: str) -> Path:
@@ -169,7 +170,7 @@ def plan_characters_from_script(
     unload_after: bool = True,
 ) -> dict[str, dict[str, Any]]:
     """LLM reads script.txt and writes one YAML file per character (editable)."""
-    script_path = project_dir / "script.txt"
+    script_path = paths.script(project_dir)
     if not script_path.exists():
         raise FileNotFoundError(f"Missing {script_path}")
 

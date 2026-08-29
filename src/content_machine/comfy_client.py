@@ -168,12 +168,12 @@ class ComfyClient:
         self.output_dir = Path(cfg["output_dir"])
         self.input_dir = Path(cfg["input_dir"])
         self.cfg = cfg
-        self.backend = (backend or cfg.get("image_backend") or "zimage").strip().lower()
+        self.backend = (backend or cfg.get("image_backend") or "krea2").strip().lower()
 
     def _ensure_backend(self) -> str:
         backend = getattr(self, "backend", None)
         if not backend:
-            backend = self.cfg.get("image_backend") or "zimage"
+            backend = self.cfg.get("image_backend") or "krea2"
             self.backend = str(backend).strip().lower()
         return self.backend
 

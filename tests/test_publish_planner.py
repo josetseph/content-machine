@@ -444,7 +444,7 @@ def test_build_thumbnail_job_uses_thumbnail_dimensions(monkeypatch):
     )
     monkeypatch.setattr(
         "content_machine.thumbnail_generator.resolve_image_backend",
-        lambda: "zimage",
+        lambda: "krea2",
     )
 
     job = build_thumbnail_job(object(), plan)

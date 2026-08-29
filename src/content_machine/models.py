@@ -62,7 +62,7 @@ class Scene(BaseModel):
     camera: str = ""
     objects: list[str] = Field(default_factory=list)
     emotion: str = ""
-    # Labeled 6-part still prompt for ComfyUI (zimage / krea2).
+    # Labeled 6-part still prompt for the ComfyUI stills backend.
     positive_prompt: str = ""
 
 

@@ -114,7 +114,7 @@ def plan_scenes(
     force: bool = False,
     unload_after: bool = True,
 ) -> SceneManifest:
-    """Plan scene cues + labeled still prompts for ComfyUI (zimage / krea2)."""
+    """Plan scene cues + labeled still prompts for the ComfyUI stills backend."""
     out = paths.scenes(project_dir)
     # Cache hit never touches the LLM — return before the unload in `finally`.
     if out.exists() and not force:

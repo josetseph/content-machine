@@ -20,15 +20,15 @@ from content_machine.config import repo_root
 from content_machine.models import ImageJob
 
 
-def _client_with_zimage() -> ComfyClient:
+def _client_with_backend() -> ComfyClient:
     client = ComfyClient.__new__(ComfyClient)
     client.cfg = {
-        "image_backend": "zimage",
+        "image_backend": "krea2",
         "backends": {
-            "zimage": {
-                "clip_workflow": "comfy-ui/zimage_clip.json",
-                "diffusion_workflow": "comfy-ui/zimage_diffusion.json",
-                "vae_workflow": "comfy-ui/zimage_vae.json",
+            "krea2": {
+                "clip_workflow": "comfy-ui/krea2_clip.json",
+                "diffusion_workflow": "comfy-ui/krea2_diffusion.json",
+                "vae_workflow": "comfy-ui/krea2_vae.json",
                 "clip_patch": dict(DEFAULT_CLIP_PATCH),
                 "diffusion_patch": dict(DEFAULT_DIFFUSION_PATCH),
                 "vae_patch": dict(DEFAULT_VAE_PATCH),
@@ -40,7 +40,7 @@ def _client_with_zimage() -> ComfyClient:
             },
         },
     }
-    client.backend = "zimage"
+    client.backend = "krea2"
     client.output_dir = repo_root() / "tmp-out"
     client.input_dir = repo_root() / "tmp-in"
     return client
@@ -64,7 +64,7 @@ def test_project_slug_unique_per_path():
 
 
 def test_phase_paths_resolve_backend():
-    client = _client_with_zimage()
+    client = _client_with_backend()
     client.backend = "krea2"
     assert client._phase_workflow_path("clip") == repo_root() / "comfy-ui" / "krea2_clip.json"
     assert (
@@ -75,7 +75,7 @@ def test_phase_paths_resolve_backend():
 
 
 def test_templates_are_three_phase():
-    for prefix in ("zimage", "krea2"):
+    for prefix in ("krea2", "krea2"):
         clip = json.loads((repo_root() / "comfy-ui" / f"{prefix}_clip.json").read_text())
         diff = json.loads(
             (repo_root() / "comfy-ui" / f"{prefix}_diffusion.json").read_text()
@@ -100,8 +100,8 @@ def test_templates_are_three_phase():
 
 
 def test_build_clip_n3_uses_project_prefix():
-    client = _client_with_zimage()
-    template = json.loads((repo_root() / "comfy-ui" / "zimage_clip.json").read_text())
+    client = _client_with_backend()
+    template = json.loads((repo_root() / "comfy-ui" / "krea2_clip.json").read_text())
     jobs = [
         ImageJob(scene_id=i, prompt=f"P{i}", seed=i, filename=f"scene_{i:03d}")
         for i in range(3)
@@ -116,9 +116,9 @@ def test_build_clip_n3_uses_project_prefix():
 
 
 def test_build_diffusion_loads_project_conditionings():
-    client = _client_with_zimage()
+    client = _client_with_backend()
     template = json.loads(
-        (repo_root() / "comfy-ui" / "zimage_diffusion.json").read_text()
+        (repo_root() / "comfy-ui" / "krea2_diffusion.json").read_text()
     )
     jobs = [
         ImageJob(scene_id=0, prompt="a", seed=1, filename="scene_000", width=1280, height=720),
@@ -146,8 +146,8 @@ def test_build_diffusion_loads_project_conditionings():
 
 
 def test_build_vae_uses_project_image_prefix():
-    client = _client_with_zimage()
-    template = json.loads((repo_root() / "comfy-ui" / "zimage_vae.json").read_text())
+    client = _client_with_backend()
+    template = json.loads((repo_root() / "comfy-ui" / "krea2_vae.json").read_text())
     jobs = [
         ImageJob(scene_id=0, prompt="a", seed=1, filename="scene_000"),
         ImageJob(scene_id=1, prompt="b", seed=2, filename="scene_001"),
@@ -169,8 +169,8 @@ def test_build_vae_uses_project_image_prefix():
 
 
 def test_patch_rejects_reference_image():
-    client = _client_with_zimage()
-    template = json.loads((repo_root() / "comfy-ui" / "zimage_clip.json").read_text())
+    client = _client_with_backend()
+    template = json.loads((repo_root() / "comfy-ui" / "krea2_clip.json").read_text())
     job = ImageJob(
         scene_id=1,
         prompt="pos",
@@ -184,7 +184,7 @@ def test_patch_rejects_reference_image():
 
 def test_generate_images_batch_requires_project_dir(tmp_path, monkeypatch):
     paths.ensure_project(tmp_path)
-    client = _client_with_zimage()
+    client = _client_with_backend()
     client.output_dir = tmp_path / "comfy-out"
     client.base_url = "http://127.0.0.1:8188"
     jobs = [ImageJob(scene_id=0, prompt="a", seed=1, filename="scene_000")]
@@ -193,7 +193,7 @@ def test_generate_images_batch_requires_project_dir(tmp_path, monkeypatch):
 
 
 def test_generate_images_batch_three_phases_harvests_into_project(tmp_path, monkeypatch):
-    client = _client_with_zimage()
+    client = _client_with_backend()
     project_dir = tmp_path / "current"
     project_dir.mkdir()
     paths.ensure_project(project_dir)
@@ -283,7 +283,7 @@ def test_generate_images_batch_three_phases_harvests_into_project(tmp_path, monk
 
 
 def test_generate_images_batch_resume_from_project_scratch(tmp_path, monkeypatch):
-    client = _client_with_zimage()
+    client = _client_with_backend()
     project_dir = tmp_path / "current"
     project_dir.mkdir()
     paths.ensure_project(project_dir)

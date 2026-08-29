@@ -130,7 +130,7 @@ def test_generate_all_images_batches_scenes_and_thumbnail(tmp_path: Path) -> Non
             return_value=thumb_render,
         ),
         patch("content_machine.thumbnail_generator.apply_overlay_text") as overlay,
-        patch("content_machine.pipeline.resolve_image_backend", return_value="zimage"),
+        patch("content_machine.pipeline.resolve_image_backend", return_value="krea2"),
         patch("content_machine.pipeline.default_motion_mode", return_value="scene"),
         patch("content_machine.pipeline.get_image_client") as get_client,
         patch("content_machine.pipeline.write_image_manifest") as write_manifest,
@@ -172,7 +172,7 @@ def test_run_pipeline_uses_batched_helpers(tmp_path: Path) -> None:
         return _fn
 
     with (
-        patch("content_machine.pipeline.resolve_image_backend", return_value="zimage"),
+        patch("content_machine.pipeline.resolve_image_backend", return_value="krea2"),
         patch("content_machine.pipeline.default_motion_mode", return_value="scene"),
         patch("content_machine.pipeline.initialize_project", side_effect=track("init")),
         patch(

@@ -5,24 +5,23 @@ from content_machine.config import load_config
 
 # Plain txt2img backends (same prompt shape; different Comfy workflows).
 _BACKEND_ALIASES = {
-    "zimage": "zimage",
-    "z": "zimage",
     "krea2": "krea2",
     "krea": "krea2",
 }
 
 
 def resolve_image_backend(backend: str | None = None) -> str:
-    """Normalize backend name. None → config image_backend (default zimage)."""
+    """Normalize backend name. None → config image_backend."""
     if backend and str(backend).strip():
         key = str(backend).strip().lower().replace("-", "").replace("_", "")
         if key in _BACKEND_ALIASES:
             return _BACKEND_ALIASES[key]
         raise ValueError(
-            f"Unknown image backend {backend!r}. Use 'zimage' or 'krea2'."
+            f"Unknown image backend {backend!r}. Known: "
+            + ", ".join(sorted(set(_BACKEND_ALIASES.values())))
         )
     cfg = load_config().get("comfyui") or {}
-    raw = str(cfg.get("image_backend") or "zimage").strip().lower() or "zimage"
+    raw = str(cfg.get("image_backend") or "krea2").strip().lower() or "krea2"
     key = raw.replace("-", "").replace("_", "")
     return _BACKEND_ALIASES.get(key, raw)
 

@@ -33,11 +33,14 @@ cost = p.get("costPerHr")
 if not (ip and port):
     print(f"booting|{p['id']}|{cost}"); raise SystemExit
 cmd = (
-    "du -sm /workspace/ComfyUI/models 2>/dev/null | cut -f1; "
+    # Every probe must emit exactly one line, always. A silent one shifts every
+    # field after it, which is how "models runningMB, provision=000" happens —
+    # and a misread field is a stall detector that cannot detect stalls.
+    "s=$(du -sm /workspace/ComfyUI/models 2>/dev/null | cut -f1); echo ${s:-0}; "
     "cat /workspace/.provision-state 2>/dev/null || echo running; "
     "curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8188/system_stats 2>/dev/null; echo; "
-    "ls /workspace/ComfyUI/output/cm 2>/dev/null | wc -l; "
-    "grep -cE 'FAILED|cannot drive|Traceback|Error' /var/log/cm-provision.log 2>/dev/null || echo 0; "
+    "ls -1 /workspace/ComfyUI/output/cm/*/motion/clip_*.mp4 2>/dev/null | wc -l; "
+    "e=$(grep -cE 'FAILED|cannot drive|refusing' /var/log/cm-provision.log 2>/dev/null); echo ${e:-0}; "
     "tail -n 1 /var/log/cm-provision.log 2>/dev/null | cut -c1-140"
 )
 try:
@@ -47,7 +50,10 @@ try:
          "-o", "ConnectTimeout=20", f"root@{ip}", cmd],
         capture_output=True, text=True, timeout=70)
     lines = [l.strip() for l in (r.stdout or "").splitlines()]
-    size, alive, http, clips, errs = (lines + ["0"] * 5)[:5]
+    lines += ["0"] * 6
+    size, alive, http, clips, errs = lines[0], lines[1], lines[2], lines[3], lines[4]
+    if not size.isdigit():
+        print(f"ssh-error|{p['id']}|{cost}|probe misaligned: {lines[:5]}"); raise SystemExit
     tail = lines[5] if len(lines) > 5 else ""
     print(f"up|{p['id']}|{cost}|{size}|{alive}|{http}|{clips}|{errs}|{tail}")
 except Exception as exc:

@@ -219,7 +219,7 @@ def _ssh_key() -> Path:
 
 
 @contextmanager
-def tunnel(pod: Pod, local_port: int = 8188) -> Iterator[int]:
+def tunnel(pod: Pod, local_port: int | None = None) -> Iterator[int]:
     """Forward ComfyUI to localhost for the life of the block.
 
     Tunnelled rather than reached at the pod's public proxy URL because ComfyUI
@@ -227,6 +227,10 @@ def tunnel(pod: Pod, local_port: int = 8188) -> Iterator[int]:
     remote-execution endpoint for anyone who finds it. This way the client keeps
     talking to 127.0.0.1 and nothing downstream changes.
     """
+    # NOT 8188. Local ComfyUI listens there, and a tunnel that loses the race
+    # for it leaves the client happily talking to the wrong machine — one
+    # without the bf16 weights this target exists to use.
+    local_port = int(local_port or runpod_cfg().get("tunnel_port") or 8189)
     endpoint = pod.ssh()
     if endpoint is None:
         raise RemoteError(f"Pod {pod.id} has no SSH port yet.")
@@ -244,9 +248,17 @@ def tunnel(pod: Pod, local_port: int = 8188) -> Iterator[int]:
     ]
     current_reporter().log(f"  tunnelling {host}:{port} → 127.0.0.1:{local_port}")
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    before = (os.environ.get("COMFY_HOST"), os.environ.get("COMFY_PORT"))
+    os.environ["COMFY_HOST"] = "127.0.0.1"
+    os.environ["COMFY_PORT"] = str(local_port)
     try:
         yield local_port
     finally:
+        for key, value in zip(("COMFY_HOST", "COMFY_PORT"), before):
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
         proc.terminate()
         try:
             proc.wait(timeout=10)
@@ -254,8 +266,9 @@ def tunnel(pod: Pod, local_port: int = 8188) -> Iterator[int]:
             proc.kill()
 
 
-def wait_comfy(port: int = 8188, timeout: float = 2400.0) -> None:
+def wait_comfy(port: int | None = None, timeout: float = 2400.0) -> None:
     """Block until ComfyUI answers. Long, because provisioning pulls the weights."""
+    port = int(port or os.environ.get("COMFY_PORT") or 8189)
     reporter = current_reporter()
     deadline = time.time() + timeout
     started = time.time()

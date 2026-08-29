@@ -74,6 +74,11 @@ runpod:
   # free tonight.
   data_center_ids: null
   cloud_type: SECURE
+  # The local end of the SSH tunnel. Deliberately not 8188: local ComfyUI
+  # listens there, and a tunnel that loses the race for that port leaves the
+  # client talking to the wrong machine — one without the weights this target
+  # exists to use, which fails confusingly rather than loudly.
+  tunnel_port: 8189
   # Holds ~117 GB of weights plus ComfyUI plus room to work.
   container_disk_gb: 200
   image: runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04

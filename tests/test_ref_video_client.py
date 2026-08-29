@@ -603,3 +603,35 @@ def test_a_remote_render_gives_the_pod_back_even_when_the_work_raises(_restore_t
         with _pytest.raises(RuntimeError, match="render died"):
             pipeline.render_clips(Path("/tmp/nope"))
     assert torn == ["down"], "the pod must be released on the failure path too"
+
+
+def test_the_tunnel_does_not_use_the_port_local_comfyui_is_on():
+    """If the tunnel loses the race for 8188, the client talks to the local
+    machine instead — one without the bf16 weights this target exists for, so
+    it fails confusingly rather than loudly."""
+    from content_machine.config import load_config
+
+    cfg = load_config()
+    assert int(cfg["runpod"]["tunnel_port"]) != int(cfg["comfyui"]["port"])
+
+
+def test_a_tunnel_redirects_the_client_and_restores_it_after(monkeypatch):
+    """Set as environment rather than config because the port is chosen at
+    runtime, and must not leak into a later local run in the same process."""
+    import os as _os
+    from unittest.mock import patch
+
+    from content_machine.comfy_client import ComfyClient
+    from content_machine.remote import Pod, tunnel
+
+    monkeypatch.delenv("COMFY_PORT", raising=False)
+    monkeypatch.delenv("COMFY_HOST", raising=False)
+    local = ComfyClient().base_url
+    pod = Pod(id="p", name="p", raw={"publicIp": "1.2.3.4",
+                                     "portMappings": [{"privatePort": 22, "publicPort": 2222}]})
+    with patch("content_machine.remote.subprocess.Popen"), patch(
+        "content_machine.remote._ssh_key", return_value=Path("/dev/null")
+    ):
+        with tunnel(pod, local_port=8189):
+            assert ComfyClient().base_url.endswith(":8189")
+    assert ComfyClient().base_url == local, "the override must not outlive the tunnel"

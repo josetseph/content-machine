@@ -164,7 +164,12 @@ def _load_path_for_node(path: Path) -> str:
 class ComfyClient:
     def __init__(self, backend: str | None = None) -> None:
         cfg = load_config()["comfyui"]
-        self.base_url = f"http://{cfg['host']}:{cfg['port']}"
+        # COMFY_HOST / COMFY_PORT let a rented pod redirect this at runtime
+        # without touching config: the tunnel picks a free local port, and it
+        # must not be the one local ComfyUI already occupies.
+        host = os.environ.get("COMFY_HOST") or cfg["host"]
+        port = os.environ.get("COMFY_PORT") or cfg["port"]
+        self.base_url = f"http://{host}:{port}"
         self.output_dir = Path(cfg["output_dir"])
         self.input_dir = Path(cfg["input_dir"])
         self.cfg = cfg

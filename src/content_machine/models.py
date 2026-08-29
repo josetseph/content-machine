@@ -173,6 +173,12 @@ class MotionBeat(BaseModel):
     blocking: list[FigureBlocking] = Field(default_factory=list)
     shot: str = ""      # shot size and camera height
     lighting: str = ""  # direction and quality
+    # What is already true when this shot opens, carried from the shot before:
+    # who is holding what, what is caught in what, what has already been done.
+    # Without it every shot is planned in isolation and the model re-invents the
+    # situation — a bird tangled in a net in one shot stands free in the next,
+    # because nothing ever said it was still caught.
+    continuity: str = ""
 
     def handles(self) -> set[str]:
         return {b.handle for b in self.blocking}

@@ -443,6 +443,28 @@ class RefShot(NamedTuple):
     audios: list[Path] = []
 
 
+def identity_anchor(sheet: str, limit: int = 200) -> str:
+    """A few named details, not a description.
+
+    MiniMax asks for identity to be reinforced by repeating "a few recognizable
+    details" per shot, which is not the same as pasting the character sheet:
+    long prose beside a reference image competes with it. The sheets are written
+    with a pinned marking in them, so the opening clause plus that marking carry
+    the identity in a phrase rather than a paragraph.
+    """
+    text = " ".join(str(sheet or "").split())
+    if not text:
+        return ""
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    picked = [sentences[0]] if sentences else []
+    for sentence in sentences[1:]:
+        if "anchor" in sentence.lower() or "marking" in sentence.lower():
+            picked.append(sentence)
+            break
+    out = " ".join(picked).strip()
+    return out if len(out) <= limit else out[: limit - 1].rsplit(" ", 1)[0] + "."
+
+
 def build_ref_prompt(
     beat: "MotionBeat",
     *,
@@ -452,71 +474,97 @@ def build_ref_prompt(
     voice: "list[Any] | None" = None,
     fps: int = 24,
 ) -> RefShot:
-    """Assemble one reference-to-video document and its ordered plate list.
+    """Assemble one reference-to-video document and its ordered reference list.
 
-    Figures with a plate are named by picture and carry no prose: a description
-    competes with the reference it sits beside and degrades it. Figures without
-    one fall back to the sheet, which is the text-to-video behaviour and the
-    reason a partly-plated cast still renders.
+    Follows the structure MiniMax documents rather than one of our own: every
+    reference is given an explicit role, the action is written in playback
+    order, dialogue is written out verbatim against a speaker id, and ambient
+    sound is separated from score. The previous version did none of that — it
+    named pictures without saying what they defined, described the action as one
+    block, and passed dialogue as audio alone, which is the documented way to
+    get a mouth that moves at the wrong time.
     """
-    blocks: list[str] = [_style_block(style)]
     ordered: list[Path] = []
-
-    if beat.blocking:
-        picture_of: dict[str, int] = {}
-        cast: list[str] = []
-        for fig in beat.blocking:
-            label = fig.character or "the figure"
-            plate = plates.get(fig.character) if fig.character else None
-            if plate is not None:
-                # A character staged twice in one shot is one picture, not two.
-                if fig.character not in picture_of:
-                    ordered.append(Path(plate))
-                    picture_of[fig.character] = len(ordered)
-                cast.append(f"{fig.handle} — {label}: <Picture {picture_of[fig.character]}>")
-            else:
-                sheet = sanitize_visual_text(str(characters.get(fig.character, "")).strip())
-                cast.append(f"{fig.handle} — {label}: {sheet}" if sheet else f"{fig.handle} — {label}")
-
-        header = "CAST\n" + (f"{_REF_LOCK}\n" if ordered else "")
-        blocks.append(header + "\n".join(cast))
-
-        blocks.append(f"FIRST FRAME\n{_FIRST_FRAME_LOCK}")
-        blocks.append("BLOCKING\n" + "\n".join(f.line() for f in beat.blocking))
-
     audios: list[Path] = []
-    lock = _NO_SPEECH_LOCK
-    if voice:
-        # One track per speaker, so two figures sharing a shot get one reference
-        # each. Only handles staged in THIS shot reach here, so the model is
-        # never told about a voice it cannot see a body for.
-        audios = [Path(cue.track) for cue in voice]
-        lock = _lip_sync_lock([cue.handle for cue in voice])
+    blocks: list[str] = []
 
-    blocks.extend(_shot_blocks(beat, audio_lock=lock))
+    # --- who is who, and what each reference is for -------------------------
+    picture_of: dict[str, int] = {}
+    speaker_of: dict[str, str] = {}
+    subjects: list[str] = []
+    for fig in beat.blocking:
+        label = fig.character or "the figure"
+        speaker_of[fig.handle] = f"S{len(speaker_of) + 1}"
+        anchor = identity_anchor(sanitize_visual_text(str(characters.get(fig.character, ""))))
+        plate = plates.get(fig.character) if fig.character else None
+        if plate is not None:
+            if fig.character not in picture_of:
+                ordered.append(Path(plate))
+                picture_of[fig.character] = len(ordered)
+            n = picture_of[fig.character]
+            subjects.append(
+                f"<Picture {n}> defines {label} ({speaker_of[fig.handle]}): {anchor} "
+                "Preserve that build, marking, colouring and wardrobe exactly."
+            )
+        elif anchor:
+            subjects.append(f"{label} ({speaker_of[fig.handle]}): {anchor}")
+    if subjects:
+        blocks.append("SUBJECTS\n" + "\n".join(subjects))
+
+    # --- the shot, in the order it plays ------------------------------------
+    def _sentence(text: str) -> str:
+        text = " ".join(str(text or "").split()).strip()
+        return text if not text or text[-1] in ".!?" else text + "."
+
+    described: list[str] = [_style_block(style).split("\n", 1)[1]]
+    if beat.continuity:
+        described.append(
+            _sentence(f"Already true as this shot opens: {beat.continuity}")
+        )
+    if beat.blocking:
+        described.append(
+            "The first frame already contains every figure, in position: "
+            + " ".join(_sentence(f.line()) for f in beat.blocking)
+        )
+    camera = ". ".join(x.rstrip(". ") for x in (beat.shot, beat.camera) if x)
+    framing = framing_clause()
+    if camera or framing:
+        described.append(" ".join(x for x in (f"{camera}." if camera else "", framing) if x))
+    if beat.lighting:
+        described.append(f"Lighting: {beat.lighting}.")
+
+    action = beat.subject_motion.strip()
+    for handle, sid in speaker_of.items():
+        action = re.sub(rf"\b{re.escape(handle)}\b", f"{handle} ({sid})", action, count=1)
+    described.append(_sentence(f"Then, over {beat.seconds:.2f} seconds: {action}"))
+    if beat.hold:
+        described.append(_sentence(beat.hold))
+
+    if voice:
+        for i, cue in enumerate(voice, start=1):
+            audios.append(Path(cue.track))
+            sid = speaker_of.get(cue.handle, f"S{i}")
+            line = " ".join(str(getattr(cue, "line", "") or "").split()).strip(' "')
+            spoken = f" <d>[English] {line}</d>" if line else ""
+            described.append(
+                f"{cue.handle} ({sid}) speaks with natural lip movement, matching "
+                f"<Audio {i}> in timbre and pace, beginning at the very start of "
+                f"the shot:{spoken}"
+            )
+        described.append("No other figure speaks, and no other voice is heard.")
+    else:
+        described.append(_NO_SPEECH_LOCK)
+
+    described.append(_PHYSICS_LOCK)
+    described.append(_EYES_SAFETY)
+    described.append(_FORMAT_LOCK)
+    blocks.append("DESCRIPTION\n" + " ".join(x for x in described if x))
+
+    ambient = ", ".join(x for x in (beat.ambience, beat.effects) if x)
+    blocks.append(f"SOUNDSCAPE\n{ambient}." if ambient else "SOUNDSCAPE\nRoom tone only.")
+    # Scored separately and mixed under the finished video; asking for music here
+    # produces a second, unrelated piece fighting it.
+    blocks.append("MUSIC\nN/A")
 
     del fps  # timing is expressed in seconds; frame count lives in the workflow
     return RefShot(prompt="\n\n".join(blocks), plates=ordered, audios=audios)
-
-
-def _lip_sync_lock(handles: list[str]) -> str:
-    """Permit exactly the recorded lines, each bound to the figure who says it.
-
-    The permissive half has to be as tight as the forbidding half. Told only
-    that someone speaks, the model adds its own voices around them; told which
-    audio belongs to which figure and that there is no other speech, it matches
-    the mouths and leaves the rest of the track to foley.
-
-    Each figure gets its own numbered audio for the same reason each gets its
-    own picture: one shared reference for two speakers gives the model no way to
-    tell who is talking, and it syncs both mouths to all of it.
-    """
-    lines = [
-        f"{handle} speaks the line in <Audio {i}>, and {handle}'s mouth matches "
-        "that audio exactly, starting and stopping where it does."
-        for i, handle in enumerate(handles, start=1)
-    ]
-    return " ".join(lines) + (
-        " Those recordings are the only speech in the shot: no other voices, no "
-        "singing, no crowd chatter. Everything else is ambient sound and foley."
-    )

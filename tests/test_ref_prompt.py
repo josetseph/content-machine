@@ -64,117 +64,103 @@ def _beat(**overrides) -> MotionBeat:
     return MotionBeat(**base)
 
 
-def _shot(plates=PLATES, **overrides):
+def _shot(plates=PLATES, voice=None, **overrides):
     return build_ref_prompt(
-        _beat(**overrides), style=STYLE, characters=SHEETS, plates=plates
+        _beat(**overrides), style=STYLE, characters=SHEETS, plates=plates, voice=voice
     )
 
 
-# --- the substitution ------------------------------------------------------
+# --- references have stated roles ------------------------------------------
 
 
-def test_a_plated_figure_is_named_by_picture():
-    assert "A — The Stork: <Picture 1>" in _shot().prompt
-
-
-def test_a_plated_figure_carries_no_prose():
-    """Higgsfield's rule, and the inverse of what text-to-video does here: a
-    description sitting beside a reference competes with it and degrades it."""
+def test_a_reference_says_what_it_defines():
+    """MiniMax's first rule is that every reference gets an explicit role. The
+    old document named pictures without saying what they were for."""
     prompt = _shot().prompt
-    assert "crisp stark white plumage" not in prompt
-    assert "dusty rose beaks" not in prompt
+    assert "<Picture 1> defines The Stork (S1)" in prompt
+    assert "Preserve that build, marking, colouring and wardrobe exactly" in prompt
 
 
-def test_an_unplated_figure_falls_back_to_its_sheet():
-    """A partly-plated cast must still render rather than losing a character."""
+def test_identity_is_reinforced_by_anchors_not_by_the_whole_sheet():
+    """The guide asks for "a few recognizable details" repeated per shot. The
+    full sheet beside a reference competes with it; nothing at all lets the
+    cast drift."""
+    from content_machine.prompt_builder import identity_anchor
+
+    long_sheet = (
+        "A tall elegant bird with crisp white plumage. It has spindly legs and a "
+        "long neck and a habit of standing very still for long periods of time. "
+        "A single distinct identity anchor is a heart-shaped lavender patch at "
+        "the throat. It prefers wet ground."
+    )
+    anchor = identity_anchor(long_sheet)
+    assert "crisp white plumage" in anchor
+    assert "heart-shaped lavender patch" in anchor
+    assert "prefers wet ground" not in anchor, "an anchor is not the whole sheet"
+    assert len(anchor) < len(long_sheet)
+
+
+def test_figures_get_speaker_ids():
+    prompt = _shot().prompt
+    assert "(S1)" in prompt and "(S2)" in prompt
+
+
+def test_a_character_staged_twice_is_one_picture_not_two():
+    shot = _shot(
+        blocking=[_fig("A", "The Stork"), _fig("B", "The Stork", position="screen-right")],
+        subject_motion="A turns toward B and blinks once slowly.",
+    )
+    assert shot.plates == [PLATES["The Stork"]]
+
+
+def test_plate_order_follows_blocking_order():
+    shot = _shot(
+        blocking=[_fig("A", "The Cranes"), _fig("B", "The Stork", position="screen-right")],
+        subject_motion="A lifts its head toward B and settles again.",
+    )
+    assert shot.plates[0] == PLATES["The Cranes"]
+    assert "<Picture 1> defines The Cranes" in shot.prompt
+
+
+def test_an_unplated_figure_still_gets_named_with_its_anchor():
     shot = _shot(
         blocking=[_fig("A", "The Stork"), _fig("B", "The Farmer", position="screen-right")],
         subject_motion="A turns his head toward B and blinks once.",
     )
-    assert "A — The Stork: <Picture 1>" in shot.prompt
-    assert "faded olive tunic" in shot.prompt
+    assert "<Picture 1> defines The Stork" in shot.prompt
+    assert "The Farmer (S2): A stout" in shot.prompt
 
 
-def test_an_unplated_cast_produces_no_pictures_at_all():
-    shot = _shot(plates={})
-    assert "<Picture" not in shot.prompt
-    assert shot.plates == []
+# --- the shot reads in playback order ---------------------------------------
 
 
-# --- numbering -------------------------------------------------------------
+def test_the_medium_still_leads_the_description():
+    """A plate fixes the cast, not the world."""
+    body = _shot().prompt.split("DESCRIPTION\n", 1)[1]
+    assert body.startswith("2D hand-drawn cel animation")
 
 
-def test_picture_numbers_are_one_indexed_and_the_plate_list_is_zero_indexed():
-    """The off-by-one that binds an action to the wrong character."""
-    shot = _shot()
-    assert "<Picture 1>" in shot.prompt
-    assert shot.plates[0] == PLATES["The Stork"]
-    assert "<Picture 2>" in shot.prompt
-    assert shot.plates[1] == PLATES["The Cranes"]
+def test_state_carried_from_the_previous_shot_is_stated():
+    """Every shot is generated independently, so anything not restated is
+    re-invented — a bird tangled in a net stands free in the next shot."""
+    shot = _shot(continuity="the cranes are tangled in the net, wings pinned")
+    assert "Already true as this shot opens: the cranes are tangled in the net" in shot.prompt
 
 
-def test_plate_order_follows_blocking_order_not_dictionary_order():
-    shot = _shot(
-        blocking=[
-            _fig("A", "The Cranes"),
-            _fig("B", "The Stork", position="screen-right"),
-        ],
-        subject_motion="A lifts its head toward B and settles again.",
-    )
-    assert "A — The Cranes: <Picture 1>" in shot.prompt
-    assert shot.plates[0] == PLATES["The Cranes"]
+def test_a_beat_with_no_carried_state_says_nothing_about_it():
+    assert "Already true as this shot opens" not in _shot().prompt
 
 
-def test_a_character_staged_twice_is_one_picture_not_two():
-    """Two handles on one character must not send the same plate twice — the
-    second slot would be spent on a duplicate instead of a second character."""
-    shot = _shot(
-        blocking=[
-            _fig("A", "The Stork"),
-            _fig("B", "The Stork", position="screen-right"),
-        ],
-        subject_motion="A turns toward B and blinks once slowly.",
-    )
-    assert shot.plates == [PLATES["The Stork"]]
-    assert "A — The Stork: <Picture 1>" in shot.prompt
-    assert "B — The Stork: <Picture 1>" in shot.prompt
-
-
-def test_every_picture_referenced_in_the_prompt_has_a_plate():
-    """The invariant, stated directly: no prompt may name a picture that the
-    workflow will not be given."""
-    import re
-
-    shot = _shot()
-    referenced = {int(n) for n in re.findall(r"<Picture (\d+)>", shot.prompt)}
-    assert referenced == set(range(1, len(shot.plates) + 1))
-
-
-# --- what survives from text-to-video --------------------------------------
-
-
-def test_the_medium_still_leads():
-    """A plate fixes the cast, not the world. Backgrounds, props and unplated
-    figures still come back as 3D CGI unless the medium is named."""
+def test_the_action_is_timed_and_bound_to_speaker_ids():
     prompt = _shot().prompt
-    assert prompt.startswith("STYLE\n")
-    assert "2D hand-drawn cel animation" in prompt.splitlines()[1]
+    assert "Then, over 3.04 seconds:" in prompt
+    assert "A (S1) turns his head toward B (S2)" in prompt
 
 
-def test_a_style_with_no_medium_is_still_refused():
-    with pytest.raises(RuntimeError, match="plan-style"):
-        build_ref_prompt(
-            _beat(), style={"style_prompt": "anime"}, characters=SHEETS, plates=PLATES
-        )
-
-
-def test_blocking_and_the_locks_are_unchanged():
+def test_the_locks_survive():
     prompt = _shot().prompt
     for fragment in (
-        "FIRST FRAME",
-        "already contains every figure",
-        "BLOCKING",
-        "positioned screen-left",
+        "first frame already contains every figure",
         "Single continuous take",
         "Real weight and momentum",
         "natural blink",
@@ -182,40 +168,62 @@ def test_blocking_and_the_locks_are_unchanged():
         assert fragment in prompt, fragment
 
 
-def test_the_reference_lock_appears_only_when_there_are_plates():
-    assert "numbered reference image" in _shot().prompt
-    assert "numbered reference image" not in _shot(plates={}).prompt
+# --- dialogue ---------------------------------------------------------------
 
 
-def test_the_action_block_states_the_clip_length():
-    assert "ACTION 0:00–3.04" in _shot().prompt
+def _cue(handle="A", speaker="The Stork", line="Please spare me."):
+    from content_machine.lipsync import VoiceCue
+
+    return VoiceCue(handle=handle, speaker=speaker, track=Path("/v/a.wav"), line=line)
 
 
-def test_the_music_lock_survives():
-    """MiniMax scores the scene against the bed we mix under it otherwise. We
-    want its foley, not its score."""
-    assert "no music." in _shot().prompt
+def test_dialogue_is_written_out_not_only_supplied_as_audio():
+    """The documented failure is the model reading reference audio from 0 s
+    regardless of where the silence says the line starts. The text is what
+    actually drives the mouth, so it has to be in the prompt."""
+    shot = _shot(voice=[_cue()])
+    assert "<d>[English] Please spare me.</d>" in shot.prompt
+    assert "A (S1) speaks with natural lip movement" in shot.prompt
+    assert shot.audios == [Path("/v/a.wav")]
+
+
+def test_dialogue_is_told_to_begin_at_the_start_of_the_shot():
+    """Padding the track with leading silence does not move the mouth — the
+    model starts at 0 s anyway — so the shot is cut to the line instead."""
+    assert "beginning at the very start of the shot" in _shot(voice=[_cue()]).prompt
+
+
+def test_a_speaking_shot_still_forbids_every_other_voice():
+    assert "No other figure speaks" in _shot(voice=[_cue()]).prompt
+
+
+def test_a_silent_shot_keeps_the_blanket_speech_ban():
+    shot = _shot()
+    assert shot.audios == []
+    assert "no speech" in shot.prompt.lower()
+    assert "<d>" not in shot.prompt
+
+
+# --- sound ------------------------------------------------------------------
+
+
+def test_ambience_and_score_are_separate_sections():
+    """MiniMax separates diegetic sound from score. Asking for music here gets a
+    second, unrelated piece fighting the one we mix under the video."""
+    prompt = _shot().prompt
+    assert "SOUNDSCAPE\nsoft wind through the field" in prompt
+    assert prompt.rstrip().endswith("MUSIC\nN/A")
 
 
 def test_a_beat_with_no_blocking_still_produces_a_usable_document():
     shot = _shot(blocking=[])
     assert shot.plates == []
-    assert "BLOCKING" not in shot.prompt
-    assert shot.prompt.startswith("STYLE\n")
+    assert "SUBJECTS" not in shot.prompt
+    assert shot.prompt.startswith("DESCRIPTION\n")
 
 
-# --- audio -----------------------------------------------------------------
-
-
-def test_the_document_forbids_generated_speech():
-    """MiniMax generates speech unprompted — it is an audio-video model trained
-    on people talking. Every clip's audio is extracted and laid under the
-    finished video, so an invented voice arrives as a second person talking over
-    the narration."""
-    prompt = _shot().prompt
-    assert "no speech" in prompt.lower()
-    assert "Narration is recorded separately" in prompt
-
-
-def test_the_audio_block_still_ends_the_document():
-    assert _shot().prompt.rstrip().endswith("mixed over this.")
+def test_a_style_with_no_medium_is_still_refused():
+    with pytest.raises(RuntimeError, match="plan-style"):
+        build_ref_prompt(
+            _beat(), style={"style_prompt": "anime"}, characters=SHEETS, plates=PLATES
+        )

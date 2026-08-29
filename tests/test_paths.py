@@ -189,3 +189,20 @@ def test_no_local_variable_shadows_the_paths_module(module: str):
         if isinstance(t, ast.Name) and t.id == "paths"
     ]
     assert not bad, f"{module}: local `paths` assigned at line(s) {bad}"
+
+
+def test_the_deliverable_defaults_to_the_profile_named_path():
+    """A stale --output default put the finished video at the project root,
+    outside out/ and not named by profile — so a shorts run would overwrite the
+    landscape one, which is what this layout exists to prevent."""
+    import re
+
+    from click.testing import CliRunner  # noqa: F401  (import proves click is present)
+
+    from content_machine import cli
+
+    src = pathlib.Path(cli.__file__).read_text()
+    block = src[src.index('@main.command()\n@click.argument("project_dir"'):]
+    block = block[: block.index("def assemble(")]
+    m = re.search(r'"--output",\s*"output_name",\s*default=(\w+)', block)
+    assert m and m.group(1) == "None", "must default to None so paths.video() applies"

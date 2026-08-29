@@ -225,8 +225,10 @@ def _doc(voice):
 
 
 def test_a_speaking_shot_names_the_audio_and_the_handle():
-    shot = _doc([VoiceCue("A", "The Stork", Path("/p/voice_0001_a.wav"))])
-    assert "A speaks the line in <Audio 1>" in shot.prompt
+    shot = _doc([VoiceCue("A", "The Stork", Path("/p/voice_0001_a.wav"), "Please spare me.")])
+    assert "A (S1) speaks with natural lip movement" in shot.prompt
+    assert "<Audio 1>" in shot.prompt
+    assert "<d>[English] Please spare me.</d>" in shot.prompt
     assert shot.audios == [Path("/p/voice_0001_a.wav")]
 
 
@@ -234,11 +236,12 @@ def test_two_speakers_get_one_audio_each():
     """One shared reference gives the model no way to tell who is talking, and
     it syncs both mouths to all of it."""
     shot = _doc([
-        VoiceCue("A", "The Stork", Path("/p/v_a.wav")),
-        VoiceCue("B", "The Farmer", Path("/p/v_b.wav")),
+        VoiceCue("A", "The Stork", Path("/p/v_a.wav"), "Please spare me."),
+        VoiceCue("B", "The Farmer", Path("/p/v_b.wav"), "You were caught."),
     ])
-    assert "A speaks the line in <Audio 1>" in shot.prompt
-    assert "B speaks the line in <Audio 2>" in shot.prompt
+    assert "A (S1) speaks with natural lip movement" in shot.prompt
+    assert "B (S2) speaks with natural lip movement" in shot.prompt
+    assert "<Audio 1>" in shot.prompt and "<Audio 2>" in shot.prompt
     assert shot.audios == [Path("/p/v_a.wav"), Path("/p/v_b.wav")]
 
 
@@ -257,9 +260,8 @@ def test_each_speaker_gets_their_own_track_on_a_real_beat(tmp_path: Path):
 def test_a_speaking_shot_still_forbids_every_other_voice():
     """The permissive half has to be as tight as the forbidding half: told only
     that someone speaks, the model adds its own voices around them."""
-    prompt = _doc([VoiceCue("A", "The Stork", Path("/p/v.wav"))]).prompt
-    assert "only speech in the shot" in prompt
-    assert "no other voices" in prompt
+    prompt = _doc([VoiceCue("A", "The Stork", Path("/p/v.wav"), "Hello.")]).prompt
+    assert "No other figure speaks, and no other voice is heard." in prompt
 
 
 def test_a_silent_shot_keeps_the_blanket_speech_ban():

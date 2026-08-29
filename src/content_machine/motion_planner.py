@@ -32,7 +32,11 @@ from typing import Any
 from content_machine import paths
 from content_machine.config import load_config
 from content_machine.llm_client import LLMClient
-from content_machine.llm_instructions import MOTION_BLOCKING_RULES, MOTION_PLANNING_RULES
+from content_machine.llm_instructions import (
+    MOTION_BLOCKING_RULES,
+    MOTION_CONTINUITY_RULES,
+    MOTION_PLANNING_RULES,
+)
 from content_machine.models import (
     DEPTH_PLANES,
     SCREEN_POSITIONS,
@@ -171,7 +175,10 @@ def plan_motion(
         client.require_configured_model()
         # Reference-to-video has no start frame, so the prompt owns the whole
         # shot and every beat must stage its figures explicitly.
-        system = f"{MOTION_PLANNING_RULES}\n{MOTION_BLOCKING_RULES} {_JSON_ONLY}"
+        system = (
+            f"{MOTION_PLANNING_RULES}\n{MOTION_BLOCKING_RULES}\n"
+            f"{MOTION_CONTINUITY_RULES} {_JSON_ONLY}"
+        )
 
         for i in range(len(beats), len(scenes)):
             scene = scenes[i]

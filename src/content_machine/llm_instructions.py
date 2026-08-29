@@ -615,6 +615,17 @@ MOTION_PLANNING_RULES = (
 
 # Text-to-video adds the still's job to the prompt. Measured findings behind
 # these rules: docs/motion-plan.md.
+MOTION_CONTINUITY_RULES = (
+    "continuity: one sentence naming what is ALREADY TRUE when this shot opens, "
+    "carried from the shot before it — who is holding what, what is caught in "
+    "what, what has already happened. Write the state, not the story: 'the "
+    "cranes are tangled in the net, wings pinned' rather than 'the farmer has "
+    "caught them'. Every shot is generated independently, so anything you do "
+    "not restate is re-invented: a bird tangled in a net in one shot stands "
+    "free in the next because nothing said it was still caught. For the first "
+    "shot, or where nothing carries over, use an empty string.\n"
+)
+
 MOTION_BLOCKING_RULES = (
     "THIS CLIP HAS NO START IMAGE. Nothing exists until you describe it, so you are also "
     "staging the shot — who stands where, pointed which way. Return these EXTRA fields:\n"

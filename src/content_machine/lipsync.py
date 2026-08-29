@@ -53,6 +53,12 @@ class VoiceCue:
     handle: str
     speaker: str
     track: Path
+    # The words, verbatim. MiniMax wants dialogue written out and tagged with a
+    # speaker id — the audio alone is a timbre and timing hint, and its
+    # documented failure mode is reading the reference from 0 s regardless of
+    # where the silence says the line starts. The text is what actually drives
+    # the mouth.
+    line: str = ""
 
 
 @dataclass(frozen=True)
@@ -375,7 +381,10 @@ def prepare_lip_sync(
                 voice_track_path(project_dir, beat.scene_id, handle),
             )
             if track is not None:
-                cues.append(VoiceCue(handle=handle, speaker=speaker, track=track))
+                spoken = " ".join(s.text for s in mine).strip()
+                cues.append(
+                    VoiceCue(handle=handle, speaker=speaker, track=track, line=spoken)
+                )
         if cues:
             out[beat.scene_id] = cues
 

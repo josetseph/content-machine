@@ -32,7 +32,7 @@ from content_machine.project_log import (
 )
 from content_machine.profiles import bind_project_profile
 from content_machine.profiles import format_listing as format_profile_listing
-from content_machine.project_cleanup import cleanup_project
+from content_machine.project_cleanup import KEEP_FILES, cleanup_project
 from content_machine.style_planner import plan_style_from_brief
 from content_machine.style_templates import format_listing
 from content_machine.music_client import generate_music
@@ -866,13 +866,21 @@ def cleanup_project_cmd(project_dir: Path) -> None:
         click.echo("Nothing to clean.")
         return
     click.echo(f"Removed: {', '.join(removed)}")
-    click.echo("Kept: script.txt, style.yaml, style_brief.txt")
+    click.echo("Kept: " + ", ".join(sorted(KEEP_FILES)))
 
 
 @main.command()
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
 @_profile_option
-@click.option("--output", "output_name", default="output.mp4")
+@click.option(
+    "--output",
+    "output_name",
+    default=None,
+    help=(
+        "Filename under the project. Default is out/<profile>.mp4, so the two "
+        "shapes coexist instead of overwriting each other."
+    ),
+)
 @click.option(
     "--captions/--no-captions",
     "captions_flag",

@@ -35,6 +35,7 @@ from content_machine.llm_client import LLMClient
 from content_machine.llm_instructions import (
     MOTION_BLOCKING_RULES,
     MOTION_CONTINUITY_RULES,
+    MOTION_STAGING_RULES,
     MOTION_PLANNING_RULES,
 )
 from content_machine.models import (
@@ -177,7 +178,7 @@ def plan_motion(
         # shot and every beat must stage its figures explicitly.
         system = (
             f"{MOTION_PLANNING_RULES}\n{MOTION_BLOCKING_RULES}\n"
-            f"{MOTION_CONTINUITY_RULES} {_JSON_ONLY}"
+            f"{MOTION_CONTINUITY_RULES}\n{MOTION_STAGING_RULES} {_JSON_ONLY}"
         )
 
         for i in range(len(beats), len(scenes)):
@@ -215,6 +216,26 @@ def plan_motion(
             LLMClient().unload_models()
 
 
+def _staging(scene: Scene) -> str:
+    """The scene's composed still description, for the motion planner to read.
+
+    This is the six-part still prompt the scene planner wrote: who is where,
+    what they are doing, how the shot is framed and lit. The Style and
+    Constraints blocks are dropped — style arrives separately as
+    `style_prompt`, and a still's constraints ("no watermark", an aspect ratio)
+    are not this stage's business and only invite the model to echo them.
+    """
+    text = " ".join(str(scene.positive_prompt or "").split()).strip()
+    if not text:
+        return ""
+    for marker in ("5. Style:", "5. Style", "6. Constraints:", "6. Constraints"):
+        head, sep, _ = text.partition(marker)
+        if sep:
+            text = head.strip()
+            break
+    return text.strip()
+
+
 def _plan_one_beat(
     client: LLMClient,
     system: str,
@@ -237,8 +258,16 @@ def _plan_one_beat(
                 "completes inside it — a longer action will be cut off mid-movement."
             ),
         },
+        # `staging` is where the detail actually lives. The scene planner is
+        # instructed to return only `characters` and `positive_prompt`, so
+        # location/action/camera/emotion/objects come back empty on every scene
+        # — this block used to be five empty strings and a narration line, and
+        # every clip was planned without ever seeing how its shot was composed.
+        # That is how a bird ends one shot tangled in a net and opens the next
+        # standing free: nothing downstream was ever told about the net.
         "still": {
             "narration": scene.narration,
+            "staging": _staging(scene),
             "location": scene.location,
             "action": scene.action,
             "camera": scene.camera,

@@ -702,3 +702,27 @@ def _thumbnail_size(profile) -> str:
     width = int(thumb.get("width") or profile.still_width)
     height = int(thumb.get("height") or profile.still_height)
     return f"{width}\u00d7{height}"
+
+
+# The scene planner writes a full still description per shot; before this the
+# motion stage never received it and planned from narration alone.
+MOTION_STAGING_RULES = (
+    "STAGING (still.staging):\n"
+    "- still.staging is how THIS shot was composed: who is present, where each "
+    "figure is, what they are doing and holding, how the frame is set and lit. "
+    "It is the picture this clip must open on. Read it before anything else.\n"
+    "- Take the arrangement from it. Every figure it places, place in `blocking` "
+    "in the same relation to each other and to the frame. Do not restage the "
+    "shot, move someone to the other side, or drop a figure it names.\n"
+    "- Take physical state from it and carry it into `continuity`: what each "
+    "figure is caught in, holding, wearing, standing on. A figure the staging "
+    "describes as trapped is still trapped when the clip opens.\n"
+    "- Take `shot` and `lighting` from its framing and lighting, restated as "
+    "camera language. Where it is silent, choose — never leave them empty.\n"
+    "- It describes ONE frozen frame. Your job is the movement that happens "
+    "from there, so never copy its wording into the motion description, and "
+    "never treat its framing as forbidding camera movement.\n"
+    "- Where staging and narration disagree, narration wins on what happens and "
+    "staging wins on what it looks like.\n"
+    "- If still.staging is empty, plan from narration and characters as before.\n"
+)

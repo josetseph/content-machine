@@ -710,3 +710,31 @@ def test_ssh_still_tolerates_a_list_shape():
         "portMappings": [{"privatePort": 22, "publicPort": 2222}],
     })
     assert pod.ssh() == ("1.2.3.4", 2222)
+
+
+def test_the_provisioning_script_is_actually_shipped():
+    """It was written and never delivered: the pod booted a bare image and idled
+    until a timeout, because nothing copied or ran it."""
+    from pathlib import Path as _P
+
+    import content_machine.remote as rm
+
+    script = _P(rm.__file__).resolve().parents[2] / "scripts" / "provision_pod.sh"
+    assert script.is_file(), "remote.provision() uploads this path"
+    body = script.read_text()
+    assert body.startswith("#!"), "must be executable as a script"
+    for needed in ("ComfyUI", "model-phase-sync", "nvidia-smi", "cm-watchdog"):
+        assert needed in body, needed
+
+
+def test_a_provisioning_timeout_reports_what_the_pod_said(monkeypatch):
+    """A bare "did not answer in 40 min" is the least useful thing to learn
+    after renting a GPU for forty minutes."""
+    import pytest as _pytest
+
+    import content_machine.remote as rm
+
+    pod = rm.Pod(id="p", name="p", raw={"publicIp": "1.2.3.4", "portMappings": {"22": 22}})
+    monkeypatch.setattr(rm, "provision_log", lambda *a, **k: "FAILED minimax_h3_ref2va_bf16")
+    with _pytest.raises(rm.RemoteError, match="FAILED minimax"):
+        rm.wait_comfy(port=1, timeout=0.01, pod=pod)

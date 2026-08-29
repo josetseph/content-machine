@@ -279,7 +279,83 @@ def tunnel(pod: Pod, local_port: int | None = None) -> Iterator[int]:
             proc.kill()
 
 
-def wait_comfy(port: int | None = None, timeout: float = 2400.0) -> None:
+def _ssh_base(pod: Pod) -> list[str]:
+    endpoint = pod.ssh()
+    if endpoint is None:
+        raise RemoteError(f"Pod {pod.id} has no SSH port yet.")
+    host, port = endpoint
+    return [
+        "-i", str(_ssh_key()),
+        "-o", "StrictHostKeyChecking=no",
+        "-o", "UserKnownHostsFile=/dev/null",
+        "-o", "ConnectTimeout=20",
+        "-p", str(port), f"root@{host}",
+    ]
+
+
+def provision(pod: Pod) -> None:
+    """Copy the provisioning script onto the pod and start it.
+
+    This is the step that turns a bare PyTorch image into something that can
+    render: it installs ComfyUI and the one custom pack the remote graph needs,
+    then pulls the weights. Nothing runs it for us — the pod boots the image and
+    waits — so leaving it undelivered means renting a GPU and watching it idle
+    until a timeout that says nothing about why.
+
+    Started detached: the script ends by exec'ing ComfyUI in the foreground, so
+    a synchronous run would never return. Its output goes to a log the client
+    can read back, which is how a failed download becomes a message instead of a
+    forty-minute silence.
+    """
+    script = Path(__file__).resolve().parents[2] / "scripts" / "provision_pod.sh"
+    if not script.is_file():
+        raise RemoteError(f"Provisioning script not found: {script}")
+    endpoint = pod.ssh()
+    if endpoint is None:
+        raise RemoteError(f"Pod {pod.id} has no SSH port yet.")
+    host, port = endpoint
+    reporter = current_reporter()
+
+    reporter.log("  uploading the provisioning script…")
+    scp = subprocess.run(
+        ["scp", "-i", str(_ssh_key()), "-P", str(port),
+         "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+         "-o", "ConnectTimeout=20",
+         str(script), f"root@{host}:/root/provision.sh"],
+        capture_output=True, text=True, timeout=180,
+    )
+    if scp.returncode != 0:
+        raise RemoteError(f"Could not upload provisioning script: {scp.stderr.strip()[:300]}")
+
+    cfg = runpod_cfg()
+    env = (
+        f"CM_IDLE_MINUTES={int(cfg.get('idle_shutdown_minutes') or 20)} "
+        f"CM_MAX_HOURS={int(cfg.get('max_hours') or 12)}"
+    )
+    started = subprocess.run(
+        ["ssh", *_ssh_base(pod),
+         f"chmod +x /root/provision.sh && {env} nohup /root/provision.sh "
+         "> /var/log/cm-provision.log 2>&1 & echo started"],
+        capture_output=True, text=True, timeout=120,
+    )
+    if started.returncode != 0:
+        raise RemoteError(f"Could not start provisioning: {started.stderr.strip()[:300]}")
+    reporter.log("  provisioning started (ComfyUI + ~117 GB of weights)")
+
+
+def provision_log(pod: Pod, lines: int = 25) -> str:
+    """The tail of the pod's provisioning log, for when something went wrong."""
+    try:
+        out = subprocess.run(
+            ["ssh", *_ssh_base(pod), f"tail -n {int(lines)} /var/log/cm-provision.log"],
+            capture_output=True, text=True, timeout=60,
+        )
+        return (out.stdout or out.stderr or "").strip()
+    except Exception as exc:  # noqa: BLE001 - diagnostics must not raise
+        return f"(could not read the provisioning log: {exc})"
+
+
+def wait_comfy(port: int | None = None, timeout: float = 2400.0, pod: Pod | None = None) -> None:
     """Block until ComfyUI answers. Long, because provisioning pulls the weights."""
     port = int(port or os.environ.get("COMFY_PORT") or 8189)
     reporter = current_reporter()
@@ -298,9 +374,11 @@ def wait_comfy(port: int | None = None, timeout: float = 2400.0) -> None:
                 reporter.log("    waiting for provisioning (weights are ~117 GB)…")
                 told = True
             time.sleep(15)
+    detail = provision_log(pod) if pod is not None else ""
     raise RemoteError(
-        f"ComfyUI did not answer within {timeout / 60:.0f} min. The pod is still "
-        "rented — run: content-machine remote down"
+        f"ComfyUI did not answer within {timeout / 60:.0f} min.\n"
+        + (f"Last lines from the pod:\n{detail}\n" if detail else "")
+        + "The pod is being released; nothing is left billing."
     )
 
 
@@ -349,8 +427,9 @@ def rented_gpu(keep: bool = False) -> Iterator[Pod]:
             pass
     try:
         running = wait_running(pod.id)
+        provision(running)
         with tunnel(running):
-            wait_comfy()
+            wait_comfy(pod=running)
             adopt_weights()
             yield running
     finally:

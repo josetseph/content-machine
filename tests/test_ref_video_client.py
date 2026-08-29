@@ -23,7 +23,7 @@ from content_machine import profiles
 from content_machine.config import resolve_path
 from content_machine.models import FigureBlocking, MotionBeat
 from content_machine.prompt_builder import RefShot
-from content_machine.ref_video_client import (
+from content_machine.video_client import (
     _ENCODE_BRANCH,
     _ENCODE_SHARED,
     _FRAME_MODULUS,
@@ -33,7 +33,6 @@ from content_machine.ref_video_client import (
     _encode_batch,
     _ref_resolution,
     _render_batch,
-    motion_engine,
     ref_clip_signature,
     ref_frame_count,
 )
@@ -317,33 +316,7 @@ def test_an_unchanged_clip_keeps_its_signature():
     assert _sig() == _sig()
 
 
-def test_the_engine_is_part_of_the_signature():
-    """Both engines write clip_NNNN.mp4 to the same profile-scoped directory, so
-    the signature is the only thing stopping a switch from serving the other
-    model's clip."""
-    from content_machine.video_client import clip_signature
-
-    beat = _beat()
-    ltx = clip_signature(beat, None, width=1024, height=576, prompt="p", source="text")
-    assert _sig(prompt="p") != ltx
-
-
 # --- dispatch --------------------------------------------------------------
-
-
-def test_the_shipped_default_is_ltx():
-    """MiniMax is opt-in: it costs roughly 2.5x per second of output."""
-    assert motion_engine() == "ltx"
-
-
-def test_an_unknown_engine_is_a_clear_error(monkeypatch):
-    from content_machine import pipeline
-
-    monkeypatch.setattr(
-        "content_machine.ref_video_client.motion_engine", lambda: "wan"
-    )
-    with pytest.raises(RuntimeError, match="Unknown video.motion.engine"):
-        pipeline.render_clips(Path("/nope"))
 
 
 def test_an_uncapped_clip_always_covers_its_beat():
@@ -386,18 +359,6 @@ def test_a_short_beat_gets_a_short_clip():
 # --- one editorial limit ---------------------------------------------------
 
 
-def test_shot_length_is_decided_in_exactly_one_place():
-    """scene_planner.max_hold_sec is THE limit. If an engine block grows its own
-    min_seconds or max_seconds again, there are two answers to how long a shot
-    is and they will disagree."""
-    from content_machine.config import load_config
-
-    motion = (load_config().get("video") or {}).get("motion") or {}
-    for block in (motion, motion.get("minimax") or {}):
-        assert "min_seconds" not in block
-        assert "max_seconds" not in block
-
-
 def test_the_scene_limit_is_set_in_config_not_defaulted_in_code():
     """It was defaulting to 7.0 from a fallback in scene_planner, so the number
     governing every shot in the pipeline was invisible in config."""
@@ -415,36 +376,32 @@ def test_clip_length_follows_the_beat_with_no_floor():
     assert clip_frames_for(0.9)[0] < clip_frames_for(3.0)[0]
 
 
-def test_the_hardware_ceiling_is_a_net_not_a_preference():
-    """LTX has one because its second pass exceeds the MPS single-allocation cap
-    at 193 frames. MiniMax has no analogue, so it has no number."""
+def test_there_is_no_hardware_ceiling_by_default():
+    """Cost tracks total frames, so a long clip costs what the short ones it
+    replaces would have. Nothing to cap unless a render proves otherwise."""
     from content_machine.motion_planner import clip_hardware_ceiling
 
-    assert clip_hardware_ceiling() == 5.0
-
-
-def test_minimax_has_no_hardware_ceiling(monkeypatch):
-    from content_machine.motion_planner import clip_hardware_ceiling
-
-    monkeypatch.setattr(
-        "content_machine.ref_video_client.motion_engine", lambda: "minimax"
-    )
     assert clip_hardware_ceiling() is None
 
 
-def test_a_beat_past_the_hardware_ceiling_is_clamped_and_reported():
-    """The clamp has to happen — the alternative is an OOM seven hours in — but
-    it must never happen quietly, because the result is a frozen frame."""
-    from content_machine.models import MotionPlan
-    from content_machine.motion_planner import clip_frames_for, short_clips
+def test_shot_length_is_decided_in_exactly_one_place():
+    """scene_planner.max_hold_sec is THE limit. An engine block growing its own
+    min_seconds or max_seconds gives two answers to how long a shot is."""
+    from content_machine.config import load_config
+
+    motion = (load_config().get("video") or {}).get("motion") or {}
+    assert "min_seconds" not in motion
+    assert "max_seconds" not in motion
+
+
+def test_a_clip_covers_the_scene_limit_with_no_ceiling_set():
+    """At the configured 7 s scene limit the clip covers the beat outright, so
+    nothing is left for the assembler to freeze."""
+    from content_machine.motion_planner import clip_frames_for
 
     frames, seconds = clip_frames_for(7.0)
-    assert seconds == 5.0
-    plan = MotionPlan(
-        fps=24,
-        beats=[_beat().model_copy(update={"end": 7.0, "seconds": seconds, "frames": frames})],
-    )
-    assert short_clips(plan)[0][1] == pytest.approx(2.0, abs=0.01)
+    assert seconds >= 7.0
+    assert frames % _FRAME_MODULUS == _FRAME_REMAINDER
 
 
 # --- getting the clip ------------------------------------------------------
@@ -468,7 +425,7 @@ class _Reporter:
 def test_every_clip_that_landed_is_harvested_even_after_a_gap(tmp_path: Path):
     """Stopping at the first gap abandons clips that already rendered, and each
     one costs about ninety minutes to make again."""
-    from content_machine.ref_video_client import _harvest
+    from content_machine.video_client import _harvest
 
     project = tmp_path / "p"
     project.mkdir()
@@ -487,7 +444,7 @@ def test_every_clip_that_landed_is_harvested_even_after_a_gap(tmp_path: Path):
 
 
 def test_a_harvested_clip_is_stamped_so_a_rerun_skips_it(tmp_path: Path):
-    from content_machine.ref_video_client import _harvest
+    from content_machine.video_client import _harvest
     from content_machine.video_client import clip_meta_path
 
     project = tmp_path / "p"
@@ -501,7 +458,7 @@ def test_a_harvested_clip_is_stamped_so_a_rerun_skips_it(tmp_path: Path):
 
 def test_a_clip_that_never_landed_is_not_stamped(tmp_path: Path):
     """A stamp on a clip that does not exist would make the resume skip it."""
-    from content_machine.ref_video_client import _harvest
+    from content_machine.video_client import _harvest
     from content_machine.video_client import clip_meta_path
 
     project = tmp_path / "p"

@@ -3,8 +3,8 @@
 Several stages here run the same trick: take a workflow, split it so each heavy
 model loads ONCE per phase rather than once per item, clone the per-item nodes
 into numbered branches, and harvest what each phase produced. Stills do it
-(``comfy_client``), music does it (``music_client``), LTX clips do it
-(``video_client``), and MiniMax clips do it (``ref_video_client``).
+(``comfy_client``), music does it (``music_client``), and clips do it
+(``video_client``).
 
 The graphs differ — different node ids, different phase counts, different
 models — but the plumbing does not, and it is the plumbing that has the sharp
@@ -18,9 +18,9 @@ edges:
 
 * **Resume is per artifact, not per run.** Each harvested file is stamped with
   the signature it was made from, so a re-run re-derives only what actually
-  changed. On a measured 44-second LTX video the sample phase was 7h11m of a 9h
-  total; reading "what still needs doing" off the finished mp4s alone meant a
-  decode failure threw all of it away.
+  changed. Clips cost roughly ninety minutes each; reading "what still needs
+  doing" off the finished mp4s alone means one late failure throws away every
+  clip that had already rendered.
 
 ``music_client`` still carries its own copy of ``_branch``. It predates this
 module and its tests pin the local version, so it was left alone rather than

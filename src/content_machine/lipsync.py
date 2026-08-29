@@ -327,8 +327,7 @@ def min_speech_seconds() -> float:
     from content_machine.config import load_config
 
     motion = (load_config().get("video") or {}).get("motion") or {}
-    cfg = motion.get("minimax") or {}
-    return float(cfg.get("min_speech_seconds", 0.4))
+    return float(motion.get("min_speech_seconds", 0.4))
 
 
 def prepare_lip_sync(

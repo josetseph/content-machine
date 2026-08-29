@@ -49,12 +49,9 @@ class VideoProfile:
     # the still backends are tuned for ~1 MP.
     still_width: int
     still_height: int
-    # LTX generates at half this and upsamples ×2, so both must divide by 64.
-    motion_width: int
-    motion_height: int
-    # MiniMax reference-to-video renders at its own size: a different engine on
-    # a different latent grid (32, not 64), and in practice a different quality
-    # point — 1024x576 was chosen by eye against 832x480 and 1280x704.
+    # Clips render at their own size, below the finished timeline and scaled at
+    # assembly: 1024x576 was chosen by eye against 832x480 and 1280x704, and
+    # must sit on MiniMax's 32-pixel latent grid.
     ref_width: int
     ref_height: int
     target_seconds: float
@@ -115,19 +112,8 @@ def profile_from_config(cfg: dict[str, Any], name: str | None = None) -> VideoPr
     still_w, still_h = _parse_resolution(
         raw.get("still_resolution", raw.get("resolution")), what="still_resolution"
     )
-    motion_w, motion_h = _parse_resolution(
-        raw.get("motion_resolution", raw.get("resolution")), what="motion_resolution"
-    )
-    for value, label in ((motion_w, "width"), (motion_h, "height")):
-        if value % 64:
-            raise RuntimeError(
-                f"Profile {name!r} motion_resolution {label} {value} is not a "
-                "multiple of 64. LTX samples the first pass at half size and "
-                "upsamples ×2, so both dimensions must divide by 64."
-            )
     ref_w, ref_h = _parse_resolution(
-        raw.get("ref_resolution", raw.get("motion_resolution", raw.get("resolution"))),
-        what="ref_resolution",
+        raw.get("ref_resolution", raw.get("resolution")), what="ref_resolution"
     )
     for value, label in ((ref_w, "width"), (ref_h, "height")):
         if value % 32:
@@ -144,8 +130,6 @@ def profile_from_config(cfg: dict[str, Any], name: str | None = None) -> VideoPr
         height=height,
         still_width=still_w,
         still_height=still_h,
-        motion_width=motion_w,
-        motion_height=motion_h,
         ref_width=ref_w,
         ref_height=ref_h,
         target_seconds=float(raw.get("target_seconds", 0.0) or 0.0),

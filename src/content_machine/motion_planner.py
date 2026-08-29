@@ -1,4 +1,4 @@
-"""LLM pass: what moves in each beat, for LTX-2.5 image-to-video.
+"""LLM pass: what moves in each beat, for MiniMax H3 reference-to-video.
 
 This is deliberately a SECOND pass over the same ``Scene`` objects rather than
 a change to plan-scenes. The scene planner forbids motion in still prompts and
@@ -10,15 +10,15 @@ Everything the model needs is already on the scene — ``action``, ``camera`` an
 ``emotion`` — plus the narration the clip plays under. Nothing here re-describes
 appearance: the still is the first frame and already carries it.
 
-Two rules from the LTX docs are load-bearing and non-obvious:
+Two rules are load-bearing and non-obvious:
 
 * name the continuous ambient bed **and** the effects tied to the action, or the
   model invents its own soundtrack;
-* always say "no music" (appended by ``MotionBeat.prompt``), or LTX scores the
+* always say "no music" (appended when the shot document is built), or the model scores the
   scene against the ACE-Step bed that gets mixed under the finished video.
 
 Clip length is not the LLM's decision. Each beat is generated at the length its
-cue window actually needs, rounded to a frame count LTX accepts (``n % 8 == 1``)
+cue window actually needs, rounded to a frame count the model accepts (``n % 17 == 5``)
 and clamped to the measured 5-second ceiling. See docs/motion-plan.md.
 """
 
@@ -30,7 +30,6 @@ from pathlib import Path
 from typing import Any
 
 from content_machine.config import load_config
-from content_machine.cue_timing import motion_frame_count
 from content_machine.llm_client import LLMClient
 from content_machine.llm_instructions import MOTION_BLOCKING_RULES, MOTION_PLANNING_RULES
 from content_machine.models import (
@@ -86,16 +85,6 @@ def motion_cfg() -> dict[str, Any]:
     return (load_config().get("video") or {}).get("motion") or {}
 
 
-def motion_source() -> str:
-    """``image`` (a still is the first frame) or ``text`` (the prompt is everything)."""
-    source = str(motion_cfg().get("source", "image")).strip().lower()
-    if source not in ("image", "text"):
-        raise RuntimeError(
-            f"video.motion.source must be 'image' or 'text', got {source!r}."
-        )
-    return source
-
-
 def scene_hold_ceiling() -> float | None:
     """The one editorial limit: how long a single shot may stay on screen.
 
@@ -109,17 +98,14 @@ def scene_hold_ceiling() -> float | None:
 
 
 def clip_hardware_ceiling() -> float | None:
-    """What the machine can actually render, if the active engine has a limit.
+    """What the machine can actually render, if there is a limit at all.
 
     A safety net, not a preference. It only ever binds when a beat is longer
     than the hardware can cover, and when it binds the clip is shorter than its
     beat and a frame freezes on screen — so ``warn_short_clips`` says so at plan
     time rather than letting it turn up in the finished video.
     """
-    from content_machine.ref_video_client import motion_engine, ref_cfg
-
-    cfg = ref_cfg() if motion_engine() == "minimax" else motion_cfg()
-    return _optional_seconds(cfg.get("hardware_max_seconds"))
+    return _optional_seconds(motion_cfg().get("hardware_max_seconds"))
 
 
 def clip_frames_for(seconds: float) -> tuple[int, float]:
@@ -129,26 +115,15 @@ def clip_frames_for(seconds: float) -> tuple[int, float]:
     beat is already bounded by ``scene_planner.max_hold_sec`` — so the only
     clamp is the engine's hardware ceiling, and that one is reported.
 
-    Engine-aware because the grids do not overlap usefully: LTX accepts
-    ``n % 8 == 1`` and measures ``(n - 1) / fps``, MiniMax accepts
-    ``n % 17 == 5`` and measures ``n / fps``. Of the eight lengths a typical
-    plan uses, exactly one is legal on both — which is why a plan belongs to an
-    engine and generate-clips refuses one built for the other.
+    MiniMax accepts only ``n % 17 == 5`` and measures a clip as ``n / fps``.
     """
-    from content_machine.ref_video_client import motion_engine, ref_frame_count
+    from content_machine.video_client import ref_frame_count
 
     fps = int((load_config().get("video") or {}).get("fps", 24))
-    ceiling = clip_hardware_ceiling()
-    if motion_engine() == "minimax":
-        frames = ref_frame_count(
-            seconds, fps=fps, min_seconds=None, max_seconds=ceiling
-        )
-        return frames, frames / fps
-
-    frames = motion_frame_count(
-        seconds, fps=fps, min_seconds=None, max_seconds=ceiling
+    frames = ref_frame_count(
+        seconds, fps=fps, min_seconds=None, max_seconds=clip_hardware_ceiling()
     )
-    return frames, (frames - 1) / fps
+    return frames, frames / fps
 
 
 def _optional_seconds(raw: Any) -> float | None:
@@ -193,12 +168,9 @@ def plan_motion(
     try:
         client = LLMClient()
         client.require_configured_model()
-        source = motion_source()
-        system = MOTION_PLANNING_RULES
-        if source == "text":
-            system = f"{system}\n{MOTION_BLOCKING_RULES}"
-        system = f"{system} {_JSON_ONLY}"
-        reporter.log(f"  motion source: {source}")
+        # Reference-to-video has no start frame, so the prompt owns the whole
+        # shot and every beat must stage its figures explicitly.
+        system = f"{MOTION_PLANNING_RULES}\n{MOTION_BLOCKING_RULES} {_JSON_ONLY}"
 
         for i in range(len(beats), len(scenes)):
             scene = scenes[i]
@@ -210,7 +182,6 @@ def plan_motion(
             beat = _plan_one_beat(
                 client,
                 system,
-                source=source,
                 scene=scene,
                 index=i,
                 total=len(scenes),
@@ -240,7 +211,6 @@ def _plan_one_beat(
     client: LLMClient,
     system: str,
     *,
-    source: str,
     scene: Scene,
     index: int,
     total: int,
@@ -270,12 +240,11 @@ def _plan_one_beat(
         },
         "style_prompt": style_prompt,
     }
-    if source == "text":
-        payload["stage_these_characters"] = list(scene.characters)
-        payload["note_no_start_image"] = (
-            "There is no start image. Every character listed above must appear in "
-            "`blocking`, and the first frame must already contain all of them."
-        )
+    payload["stage_these_characters"] = list(scene.characters)
+    payload["note_no_start_image"] = (
+        "There is no start image. Every character listed above must appear in "
+        "`blocking`, and the first frame must already contain all of them."
+    )
 
     last_error: Exception | None = None
     base_temp = client.temperature
@@ -295,7 +264,7 @@ def _plan_one_beat(
                 frames=frames,
                 project_dir=project_dir,
             )
-            validate_beat(beat, source=source)
+            validate_beat(beat)
             break
         except (RuntimeError, ValueError, TypeError) as exc:
             last_error = exc
@@ -372,8 +341,12 @@ def _parse_blocking(raw: Any) -> list[FigureBlocking]:
 _WEAK_SPATIAL = ("near ", "nearby", "beside", "around ", "somewhere", "in the area", "close to")
 
 
-def validate_beat(beat: MotionBeat, *, source: str = "image") -> None:
-    """Reject the failure modes that cost a 40-minute render to discover."""
+def validate_beat(beat: MotionBeat) -> None:
+    """Reject the failure modes that cost an hour of rendering to discover.
+
+    Blocking is always checked: reference-to-video has no start frame, so if the
+    prompt does not place the figures nothing does.
+    """
     if len(beat.subject_motion.split()) < 6:
         raise RuntimeError(
             "subject_motion is too thin — describe the movement itself "
@@ -388,7 +361,7 @@ def validate_beat(beat: MotionBeat, *, source: str = "image") -> None:
     if not beat.ambience or not beat.effects:
         raise RuntimeError(
             "Both ambience (the continuous bed) and effects (tied to this action) "
-            "are required; LTX samples audio jointly with the picture."
+            "are required; the model samples audio jointly with the picture."
         )
 
     picture = f"{beat.subject_motion} {beat.camera} {beat.hold}".lower()
@@ -419,8 +392,7 @@ def validate_beat(beat: MotionBeat, *, source: str = "image") -> None:
             "here, so naming what to avoid makes it likelier. Say what happens instead."
         )
 
-    if source == "text":
-        _validate_blocking(beat)
+    _validate_blocking(beat)
 
 
 def _validate_blocking(beat: MotionBeat) -> None:

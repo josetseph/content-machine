@@ -217,16 +217,5 @@ def test_the_document_forbids_generated_speech():
     assert "Narration is recorded separately" in prompt
 
 
-def test_the_speech_lock_does_not_reach_the_text_to_video_document():
-    """LTX's audio is foley in practice, and changing its prompt invalidates
-    every clip already rendered — hours of sampling, for a lock it does not
-    need."""
-    from content_machine.prompt_builder import build_shot_prompt
-
-    doc = build_shot_prompt(_beat(), style=STYLE, characters=SHEETS)
-    assert "no speech" not in doc.lower()
-    assert doc.rstrip().endswith("no music.")
-
-
 def test_the_audio_block_still_ends_the_document():
     assert _shot().prompt.rstrip().endswith("mixed over this.")

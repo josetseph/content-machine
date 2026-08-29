@@ -266,7 +266,7 @@ def test_audio_1_is_wired_to_ref_audio_0():
     import json as _json
 
     from content_machine.config import resolve_path
-    from content_machine.ref_video_client import _encode_batch
+    from content_machine.video_client import _encode_batch
     from content_machine.prompt_builder import RefShot
 
     wf = _json.loads(Path(resolve_path("comfy-ui/mmh3_text.json")).read_text())
@@ -285,7 +285,7 @@ def test_a_silent_clip_wires_no_audio_reference():
     import json as _json
 
     from content_machine.config import resolve_path
-    from content_machine.ref_video_client import _encode_batch
+    from content_machine.video_client import _encode_batch
     from content_machine.prompt_builder import RefShot
 
     wf = _json.loads(Path(resolve_path("comfy-ui/mmh3_text.json")).read_text())
@@ -299,7 +299,7 @@ def test_a_silent_clip_wires_no_audio_reference():
 def test_recutting_the_narration_invalidates_the_clip(tmp_path: Path):
     """The mouth was matched to a specific performance. A different one is a
     different clip, however similar it sounds."""
-    from content_machine.ref_video_client import ref_clip_signature
+    from content_machine.video_client import ref_clip_signature
 
     a = tmp_path / "a.wav"
     a.write_bytes(b"x" * 100)
@@ -337,7 +337,7 @@ def test_the_fragment_floor_is_configured_not_hardcoded():
     from content_machine.lipsync import min_speech_seconds
 
     motion = (load_config().get("video") or {}).get("motion") or {}
-    assert motion["minimax"]["min_speech_seconds"] == min_speech_seconds()
+    assert motion["min_speech_seconds"] == min_speech_seconds()
 
 
 def test_an_unusable_narration_costs_a_mouth_not_the_run(tmp_path: Path):

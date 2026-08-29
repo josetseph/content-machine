@@ -317,7 +317,7 @@ def update_image_manifest_entry(
     out.write_text(manifest.model_dump_json(indent=2))
 
 
-# --- text-to-video shot documents -------------------------------------------
+# --- shot documents -------------------------------------------
 #
 # With no start frame the prompt owns the whole shot. Most of the document is
 # derivable rather than authored — medium and style from style.yaml, appearance
@@ -403,40 +403,6 @@ def _shot_blocks(beat: "MotionBeat", *, audio_lock: str = "") -> list[str]:
     return blocks
 
 
-def build_shot_prompt(
-    beat: "MotionBeat",
-    *,
-    style: dict[str, Any],
-    characters: dict[str, str],
-    fps: int = 24,
-) -> str:
-    """Assemble one text-to-video shot document from a planned beat.
-
-    Built at render time rather than stored, so a change to the locks applies to
-    plans already on disk — the same property ``MotionBeat.prompt`` has.
-    """
-    blocks: list[str] = [_style_block(style)]
-
-    if beat.blocking:
-        # Only the characters actually staged in this shot, at full descriptive
-        # weight — there is no reference image to carry appearance, which
-        # inverts the usual advice to keep prose off a referenced character.
-        who: list[str] = []
-        for fig in beat.blocking:
-            sheet = sanitize_visual_text(str(characters.get(fig.character, "")).strip())
-            label = fig.character or "the figure"
-            who.append(f"{fig.handle} — {label}: {sheet}" if sheet else f"{fig.handle} — {label}")
-        blocks.append("CHARACTERS\n" + "\n".join(who))
-
-        blocks.append(f"FIRST FRAME\n{_FIRST_FRAME_LOCK}")
-        blocks.append("BLOCKING\n" + "\n".join(f.line() for f in beat.blocking))
-
-    blocks.extend(_shot_blocks(beat))
-
-    del fps  # timing is expressed in seconds; frame count lives in the workflow
-    return "\n\n".join(blocks)
-
-
 # --- reference-to-video shot documents ---------------------------------------
 #
 # Same document, one substitution: identity stops being prose and becomes a
@@ -448,7 +414,7 @@ def build_shot_prompt(
 # audio-video model trained on people talking. Every clip's audio is extracted
 # and laid under the finished video by music_mixer.build_sfx_bed, so an invented
 # voice does not stay in the clip: it arrives under the narration as a second
-# person talking over it. LTX does not need this; its audio is foley in practice.
+# person talking over it.
 _NO_SPEECH_LOCK = (
     "Ambient sound and foley only: no speech, no voices, no singing, no crowd "
     "chatter. Narration is recorded separately and mixed over this."
@@ -553,15 +519,3 @@ def _lip_sync_lock(handles: list[str]) -> str:
         " Those recordings are the only speech in the shot: no other voices, no "
         "singing, no crowd chatter. Everything else is ambient sound and foley."
     )
-
-
-def shot_negative(beat: "MotionBeat", base: str) -> str:
-    """Per-shot negative: the base plus a duplicate guard for each figure staged.
-
-    Measured as no lever on style — a swapped negative changed nothing — so this
-    exists to stop a second copy of a character appearing, not to steer the look.
-    """
-    names = [f.character for f in beat.blocking if f.character]
-    guards = [f"second {n.lower().removeprefix('the ').strip()}" for n in names]
-    parts = [base.strip(), *guards, "duplicate character", "split screen"]
-    return ", ".join(p for p in parts if p)

@@ -360,14 +360,13 @@ def motion_enabled(motion_mode: str | None = None) -> bool:
 
 
 def stills_needed_for_scenes(motion_mode: str | None = None) -> bool:
-    """False when clips are generated from text — then scene stills are dead work.
+    """False on a motion run: clips render from character plates and a prompt,
+    so a per-scene still is roughly ten minutes of dead work each.
 
     The thumbnail and end-card plate still come from the image backend, so this
     is about scene stills only, not about switching the backend off.
     """
-    from content_machine.motion_planner import motion_source
-
-    return not (motion_enabled(motion_mode) and motion_source() == "text")
+    return not motion_enabled(motion_mode)
 
 
 def generate_clips_for_project(
@@ -375,29 +374,19 @@ def generate_clips_for_project(
     force: bool = False,
     preview: bool = False,
 ) -> list[Path]:
-    """Plan motion (if needed) and render every beat's clip.
-
-    Dispatches on ``video.motion.engine``: LTX renders from a start frame or
-    from the prompt alone, MiniMax renders from character plates. The plan is
-    the same either way — only the renderer differs.
-    """
+    """Plan motion (if needed) and render every beat's clip."""
     from content_machine.motion_planner import (
         load_motion_plan,
         motion_plan_path,
         motion_render_estimate,
     )
-    from content_machine.ref_video_client import motion_engine
-
     if not motion_plan_path(project_dir).exists():
         print("--- plan-motion ---", flush=True)
         plan_motion(project_dir, force=force)
     plan = load_motion_plan(project_dir)
-    engine = motion_engine()
-    print(
-        f"--- generate-clips ({engine}, {motion_render_estimate(plan)}) ---",
-        flush=True,
-    )
+    print(f"--- generate-clips ({motion_render_estimate(plan)}) ---", flush=True)
     return render_clips(project_dir, plan=plan, force=force, preview=preview)
+
 
 
 def render_clips(
@@ -406,21 +395,10 @@ def render_clips(
     force: bool = False,
     preview: bool = False,
 ) -> list[Path]:
-    """Render clips through whichever engine ``video.motion.engine`` names."""
-    from content_machine.ref_video_client import motion_engine
+    """Render every beat through MiniMax H3 reference-to-video."""
+    from content_machine.video_client import generate_ref_clips
 
-    engine = motion_engine()
-    if engine == "minimax":
-        from content_machine.ref_video_client import generate_ref_clips
-
-        return generate_ref_clips(project_dir, plan=plan, force=force, preview=preview)
-    if engine != "ltx":
-        raise RuntimeError(
-            f"Unknown video.motion.engine {engine!r}. Expected 'ltx' or 'minimax'."
-        )
-    from content_machine.video_client import generate_clips
-
-    return generate_clips(project_dir, plan=plan, force=force, preview=preview)
+    return generate_ref_clips(project_dir, plan=plan, force=force, preview=preview)
 
 
 def generate_all_images(

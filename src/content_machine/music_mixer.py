@@ -124,7 +124,7 @@ def build_sfx_bed(
 ) -> Path | None:
     """Lay every generated clip's foley on the timeline at its own cut-in.
 
-    LTX samples audio jointly with the picture, so a clip's sound is already
+    The model samples audio jointly with the picture, so a clip's sound is already
     sub-frame accurate against its own frames — all this has to do is place each
     clip's track at the beat's start and leave it there. That accuracy is why
     there is no SFX library in this pipeline.

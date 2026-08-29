@@ -31,28 +31,8 @@ def test_every_shipped_profile_parses():
     for p in rows:
         assert p.width > 0 and p.height > 0
         assert p.still_width > 0 and p.still_height > 0
+        assert p.ref_width % 32 == 0 and p.ref_height % 32 == 0
         assert p.label and p.aspect
-
-
-def test_motion_resolution_divides_by_64_on_every_profile():
-    """Pass 1 samples at half size and the upsampler doubles it, so an odd
-    dimension silently renders a different size than the profile promises."""
-    for p in list_profiles():
-        assert p.motion_width % 64 == 0, p.name
-        assert p.motion_height % 64 == 0, p.name
-
-
-def test_motion_resolution_must_divide_by_64():
-    cfg = {
-        "video": {
-            "profile": "bad",
-            "profiles": {
-                "bad": {"resolution": "1920x1080", "motion_resolution": "1280x720"}
-            },
-        }
-    }
-    with pytest.raises(RuntimeError, match="multiple of 64"):
-        profile_from_config(cfg, "bad")
 
 
 def test_unknown_profile_lists_the_alternatives():

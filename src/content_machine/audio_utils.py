@@ -142,7 +142,7 @@ def has_audio_stream(media_path: Path) -> bool:
 def extract_audio_track(media_path: Path, output_path: Path) -> Path | None:
     """Demux a clip's audio to its own file, or None when it has none.
 
-    LTX bakes its foley into the clip. Demuxing is what turns "audio you cannot
+    The video model bakes its foley into the clip. Demuxing is what turns "audio you cannot
     level" into a track that goes through the same ducking chain as the music.
     """
     if not has_audio_stream(media_path):

@@ -611,7 +611,7 @@ def plan_motion_cmd(project_dir: Path, force: bool) -> None:
 @main.command("list-motion")
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
 def list_motion_cmd(project_dir: Path) -> None:
-    """Show the planned clips: length, movement and the prompt LTX will get."""
+    """Show the planned clips: length, movement and how each beat is staged."""
     from content_machine.motion_planner import load_motion_plan, motion_render_estimate
     from content_machine.video_client import clip_path
 
@@ -623,7 +623,8 @@ def list_motion_cmd(project_dir: Path) -> None:
             f"{mark} scene {beat.scene_id:>3}  {beat.start:7.2f}s  "
             f"{beat.seconds:.2f}s / {beat.frames}f  {beat.motion_reason}"
         )
-        click.echo(f"     {beat.prompt}")
+        for fig in beat.blocking:
+            click.echo(f"     {fig.line()}")
     click.echo("")
     click.echo(motion_render_estimate(plan))
 
@@ -639,27 +640,27 @@ def show_shot_cmd(project_dir: Path, scene_id: int, profile: str | None) -> None
     the way the rendering commands do — the framing clause depends on it.
     """
     bind_project_profile(project_dir, profile)
-    from content_machine.characters import load_character_prompt_map
-    from content_machine.motion_planner import load_motion_plan, motion_source
-    from content_machine.project_style import load_project_style
-    from content_machine.prompt_builder import build_shot_prompt, shot_negative
-    from content_machine.video_client import _cfg
+    from content_machine.lipsync import prepare_lip_sync
+    from content_machine.motion_planner import load_motion_plan
+    from content_machine.plates import load_plate_map
+    from content_machine.video_client import _shot_for
 
-    beat = load_motion_plan(project_dir).by_scene().get(scene_id)
+    plan = load_motion_plan(project_dir)
+    beat = plan.by_scene().get(scene_id)
     if beat is None:
         raise click.ClickException(f"No beat for scene {scene_id} in motion_plan.json.")
-    if motion_source() == "text":
-        click.echo(
-            build_shot_prompt(
-                beat,
-                style=load_project_style(project_dir),
-                characters=load_character_prompt_map(project_dir),
-            )
-        )
-        click.echo("\n--- NEGATIVE ---")
-        click.echo(shot_negative(beat, str(_cfg().get("negative_prompt", ""))))
-    else:
-        click.echo(beat.prompt)
+
+    # Built exactly as the renderer builds it, lip sync included, so what this
+    # prints is what the model is actually sent.
+    voices = prepare_lip_sync(project_dir, [beat]).get(scene_id)
+    shot = _shot_for(beat, project_dir, load_plate_map(project_dir), voices)
+    click.echo(shot.prompt)
+    if shot.plates:
+        click.echo("\n--- REFERENCES ---")
+        for i, plate in enumerate(shot.plates, 1):
+            click.echo(f"<Picture {i}>  {plate}")
+        for i, track in enumerate(shot.audios, 1):
+            click.echo(f"<Audio {i}>    {track}")
 
 
 @main.command("generate-clips")
@@ -680,7 +681,7 @@ def show_shot_cmd(project_dir: Path, scene_id: int, profile: str | None) -> None
 )
 @_with_project_log("generate-clips")
 def generate_clips_cmd(project_dir: Path, force: bool, preview: bool) -> None:
-    """Render planned beats as LTX clips (from stills, or from text alone)."""
+    """Render planned beats as clips, conditioned on the character plates."""
     from content_machine.pipeline import render_clips
 
     paths = render_clips(project_dir, force=force, preview=preview)

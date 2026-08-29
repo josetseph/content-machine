@@ -556,7 +556,7 @@ MUSIC_PLANNING_RULES = (
 )
 
 
-# LTX-2.5 image-to-video prompting. Measurements and sources: docs/motion-plan.md.
+# Reference-to-video prompting. Measurements and sources: docs/motion-plan.md.
 MOTION_PLANNING_RULES = (
     "You are planning ONE short video clip that starts from an image that already exists. "
     "The still is the first frame — its look, characters, wardrobe, palette and framing are "

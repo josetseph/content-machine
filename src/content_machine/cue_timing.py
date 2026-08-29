@@ -269,52 +269,6 @@ def split_long_holds(
     return [c for c, _ in entries]
 
 
-def valid_motion_frames(seconds: float, *, fps: int) -> int:
-    """Largest valid frame count that does not exceed ``seconds``."""
-    frames = int(float(seconds) * fps) + 1
-    return max(9, ((frames - 1) // 8) * 8 + 1)
-
-
-def motion_frame_count(
-    seconds: float,
-    *,
-    fps: int,
-    min_seconds: float | None,
-    max_seconds: float | None,
-) -> int:
-    """Frames for one LTX clip covering ``seconds`` of timeline.
-
-    LTX only accepts lengths where ``n % 8 == 1`` (49f/2s, 73f/3s, 97f/4s,
-    121f/5s at 24 fps). The length is rounded UP to the next valid one, so a
-    clip is as long as its beat needs.
-
-    ``max_seconds`` is a HARDWARE ceiling, not an editorial one, and ``None``
-    removes it. Measured on the M3: 121f/5s is the efficiency optimum, 193f/8s
-    exceeds the MPS 17.76 GiB single-allocation cap outright, and in between it
-    runs but costs about 35% more per second of finished video (9.7 min/s
-    against 7.2). Between those two points is unmeasured.
-
-    Up rather than down on purpose: the leftover is at most a third of a second
-    either way, and the assembler trims an over-long clip invisibly at the cut,
-    where padding a short one would freeze a frame on screen.
-    """
-    if fps <= 0:
-        raise ValueError("fps must be positive")
-    lo = 0.0 if min_seconds is None else float(min_seconds)
-    hi = None if max_seconds is None else float(max_seconds)
-    if hi is not None and lo > hi:
-        raise ValueError(f"min_seconds {lo} exceeds max_seconds {hi}")
-    want = max(float(seconds), lo) if hi is None else min(max(float(seconds), lo), hi)
-    lo_frames = valid_motion_frames(lo, fps=fps)
-    target = want * fps + 1
-    # Round up to the next n where (n - 1) is a multiple of 8.
-    frames = -(-int(_ceil_int(target - 1)) // 8) * 8 + 1
-    frames = max(lo_frames, frames)
-    if hi is None:
-        return frames
-    return min(valid_motion_frames(hi, fps=fps), frames)
-
-
 def _ceil_int(value: float) -> int:
     """Ceil with a hair of tolerance, so 24.000000001 frames is not 25."""
     rounded = round(value)

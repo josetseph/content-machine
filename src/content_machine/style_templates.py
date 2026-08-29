@@ -15,7 +15,7 @@ File format is YAML frontmatter followed by the brief body::
     ---
     Neo-noir cinematography: night exteriors on wet asphalt ...
 
-``motion`` records how the style survives LTX motion, since diffusion boils flat
+``motion`` records how the style survives animation, since diffusion boils flat
 colour fields and clean linework but hides inside grain and texture. It is
 advisory metadata for picking a style — nothing reads it at render time.
 

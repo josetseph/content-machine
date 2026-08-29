@@ -1013,17 +1013,35 @@ def test_harvest_logs_a_source_on_both_branches(tmp_path, monkeypatch):
     assert clip_path(project, 3).exists()
 
 
-def test_render_progress_counts_where_the_clips_actually_are(monkeypatch):
-    """PhaseArtifacts globs a local directory; a pod run never writes there. A
-    render three-quarters done reported 0/11 for forty minutes, which looks
-    exactly like a hang."""
-    import inspect
+def test_render_progress_counts_where_the_clips_actually_are(monkeypatch, tmp_path):
+    """PhaseArtifacts globs a local directory; a pod run never writes there, so
+    a render three-quarters done read 0/11 — indistinguishable from a hang.
 
+    This calls _phase_render rather than reading its source. The first version
+    of this test asserted on the source text and happily passed a NameError.
+    """
     import content_machine.video_client as vc
 
-    src = inspect.getsource(vc._phase_render)
-    assert "_remote_clip_count" in src
-    assert "ready_count=ready" in src
+    class _Pod:
+        id = "p"
+
+    seen: dict = {}
+
+    class _Client:
+        def _execute_prompt(self, batch, label=None, ready_count=None, timeout=None):
+            seen["ready"] = ready_count() if ready_count else None
+
+    monkeypatch.setattr("content_machine.remote.active_pod", lambda: _Pod())
+    monkeypatch.setattr("content_machine.remote.count_remote", lambda *a, **k: 7)
+    monkeypatch.setattr(vc, "_harvest", lambda *a, **k: [])
+    monkeypatch.setattr(vc, "_render_batch", lambda *a, **k: {})
+
+    beats = [_beat(scene_id=i) for i in range(11)]
+    vc._phase_render(
+        _Client(), beats, "slug", tmp_path, {i: Path("/c") for i in range(11)},
+        tmp_path, 24, {i: "sig" for i in range(11)}, width=1024, height=576,
+    )
+    assert seen["ready"] == (7, 11, None), "progress must count clips on the pod"
 
 
 def test_the_free_phase_is_skipped_when_nothing_is_pinned(monkeypatch):
@@ -1042,3 +1060,44 @@ def test_the_free_phase_is_skipped_when_nothing_is_pinned(monkeypatch):
         wf.assert_not_called()
     finally:
         _t.set_active_target(None)
+
+
+def test_every_module_imports_cleanly_and_its_functions_resolve():
+    """A NameError inside a function body is invisible to import and to any test
+    that reads source text. One reached a rented GPU: _phase_render referenced
+    active_pod with the import sitting in a different function.
+
+    Compiling each module and checking that every global a function references
+    is actually resolvable catches that class without running anything.
+    """
+    import importlib
+    import pathlib
+
+    import content_machine
+
+    root = pathlib.Path(content_machine.__file__).parent
+    problems: list[str] = []
+    for path in sorted(root.glob("*.py")):
+        if path.name == "__init__.py":
+            continue
+        mod = importlib.import_module(f"content_machine.{path.stem}")
+        for name, obj in vars(mod).items():
+            code = getattr(obj, "__code__", None)
+            if code is None or code.co_filename != str(path):
+                continue
+            for used in code.co_names:
+                if used in vars(mod) or used in dir(__builtins__) or used in dir(
+                    __import__("builtins")
+                ):
+                    continue
+                # Attribute names share co_names with globals; only flag a bare
+                # global that is referenced by LOAD_GLOBAL and defined nowhere.
+                import dis
+
+                for ins in dis.get_instructions(code):
+                    if ins.opname == "LOAD_GLOBAL" and ins.argval == used:
+                        problems.append(f"{path.name}:{name} → {used}")
+                        break
+    # Locally-imported names inside nested scopes are legitimate; only report a
+    # global that no scope in the module ever binds.
+    assert not problems, "unresolvable globals:\n  " + "\n  ".join(sorted(set(problems))[:20])

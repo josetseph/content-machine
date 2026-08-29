@@ -621,6 +621,8 @@ def _phase_render(
         shift_audio=int(cfg.get("sigma_shift_audio", 6)),
     )
 
+    from content_machine.remote import active_pod
+
     reporter = current_reporter()
     stems = [f"clip_{b.scene_id:04d}" for b in beats]
     watch = PhaseArtifacts(scratch, stems)

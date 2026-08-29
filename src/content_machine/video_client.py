@@ -260,6 +260,19 @@ def _stage_inputs(
     than a path, so plates and voice tracks are copied there. Plates are staged
     once per run — the same handful is referenced by every beat.
     """
+    from content_machine.remote import active_pod, push
+
+    pod = active_pod()
+    subfolder = f"cm/{slug}/{kind}"
+    if pod is not None:
+        # ComfyUI is on the pod, so its input directory is too. The tunnel
+        # carries the API, not the filesystem — staging locally puts the plates
+        # on the wrong machine and every LoadImage fails validation.
+        for src in files:
+            push(pod, src, f"{subfolder}/{src.name}")
+        current_reporter().log(f"  uploaded {len(files)} reference(s) to the pod")
+        return subfolder
+
     root = Path(client.input_dir)
     if not root.is_dir():
         raise FileNotFoundError(
@@ -267,7 +280,6 @@ def _stage_inputs(
             "comfyui.input_dir at the --input-directory ComfyUI was started with "
             "— every plate and voice track is read from there."
         )
-    subfolder = f"cm/{slug}/{kind}"
     dest_dir = root / subfolder
     dest_dir.mkdir(parents=True, exist_ok=True)
     for src in files:
@@ -544,13 +556,26 @@ def _resolve_conditionings(
             timeout=phase_timeout(len(stems), _ENCODE_MINUTES_PER_CLIP),
         )
 
+    from content_machine.remote import active_pod, newest_remote
+
+    pod = active_pod()
     for beat in todo:
         stem = f"refcond_{beat.scene_id:04d}"
-        resolved[beat.scene_id] = store_artifact(
-            watch.require(stem, "conditioning"),
-            store / f"{stem}.conditioning",
-            signatures[beat.scene_id],
-        )
+        if pod is not None:
+            # Written on the pod and read on the pod, so it never needs to make
+            # the round trip. Only the finished clips come home.
+            found = newest_remote(pod, str(scratch), stem)
+            if found is None:
+                raise RuntimeError(
+                    f"No conditioning for scene {beat.scene_id} on the pod."
+                )
+            resolved[beat.scene_id] = Path(found)
+        else:
+            resolved[beat.scene_id] = store_artifact(
+                watch.require(stem, "conditioning"),
+                store / f"{stem}.conditioning",
+                signatures[beat.scene_id],
+            )
     return resolved
 
 
@@ -649,15 +674,27 @@ def _harvest(
     not collected is a clip that renders again next time, and at roughly ninety
     minutes each that is the most expensive kind of bookkeeping mistake.
     """
+    from content_machine.remote import active_pod, newest_remote, pull
+
+    pod = active_pod()
     missing: list[MotionBeat] = []
     for beat in beats:
-        src = watch.find(f"clip_{beat.scene_id:04d}")
-        if src is None:
-            missing.append(beat)
-            continue
+        stem = f"clip_{beat.scene_id:04d}"
         dest = clip_path(project_dir, beat.scene_id)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dest)
+        if pod is not None:
+            # Downloaded as each one lands rather than at the end, so a pod that
+            # dies at clip nine has already delivered eight.
+            found = newest_remote(pod, str(watch.directory), stem)
+            if found is None or pull(pod, found, dest) is None:
+                missing.append(beat)
+                continue
+        else:
+            src = watch.find(stem)
+            if src is None:
+                missing.append(beat)
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest)
         # Stamped as each clip lands, not at the end: a render that dies at clip
         # 17 must leave the first sixteen resumable.
         clip_meta_path(project_dir, beat.scene_id).write_text(signatures[beat.scene_id])
@@ -785,7 +822,16 @@ def generate_ref_clips(
 
     motion_dir(project_dir).mkdir(parents=True, exist_ok=True)
     slug = project_slug(project_dir)
-    scratch = client.output_dir / "cm" / slug / "motion"
+    from content_machine.remote import active_pod, comfy_root
+
+    pod = active_pod()
+    # Where ComfyUI writes, which is wherever ComfyUI is. config's output_dir is
+    # this machine's; a pod has its own and nothing local can see it.
+    scratch = (
+        Path(f"{comfy_root()}/output/cm/{slug}/motion")
+        if pod is not None
+        else client.output_dir / "cm" / slug / "motion"
+    )
     seconds = sum(b.seconds for b in pending)
     reporter.log(
         f"  {len(pending)} clips, {seconds:.0f}s of video @ {width}x{height} "

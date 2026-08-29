@@ -916,3 +916,62 @@ def test_provisioning_detaches_so_ssh_can_return():
     # it started is answered by the state file, not by ssh's exit.
     assert "Popen" in code, "the launch must not wait for ssh to return"
     assert ".provision-state" in code, "start must be confirmed by the state file"
+
+
+# --- the pod's filesystem is not this one ----------------------------------
+
+
+def test_references_are_uploaded_when_comfyui_is_on_a_pod(monkeypatch, tmp_path):
+    """The tunnel carries the API, not the filesystem. Staging locally puts the
+    plates on the wrong machine, and every LoadImage fails validation — which is
+    exactly how the first successful graph submission died."""
+    import content_machine.video_client as vc
+
+    pushed: list[str] = []
+
+    class _Pod:
+        id = "p"
+
+    monkeypatch.setattr("content_machine.remote.active_pod", lambda: _Pod())
+    monkeypatch.setattr(
+        "content_machine.remote.push",
+        lambda pod, local, rel: pushed.append(rel) or rel,
+    )
+
+    class _Client:
+        input_dir = tmp_path / "never-used"
+
+    plate = tmp_path / "the_stork.png"
+    plate.write_bytes(b"png")
+    sub = vc._stage_inputs(_Client(), "proj", [plate], "plates")
+    assert sub == "cm/proj/plates"
+    assert pushed == ["cm/proj/plates/the_stork.png"]
+    assert not (tmp_path / "never-used").exists(), "must not stage to the local dir"
+
+
+def test_local_runs_still_stage_to_the_local_input_directory(monkeypatch, tmp_path):
+    import content_machine.video_client as vc
+
+    monkeypatch.setattr("content_machine.remote.active_pod", lambda: None)
+    root = tmp_path / "comfy-input"
+    root.mkdir()
+
+    class _Client:
+        input_dir = root
+
+    plate = tmp_path / "the_stork.png"
+    plate.write_bytes(b"png")
+    sub = vc._stage_inputs(_Client(), "proj", [plate], "plates")
+    assert (root / sub / "the_stork.png").exists()
+
+
+def test_scratch_follows_comfyui_rather_than_config(monkeypatch):
+    """config's output_dir is this machine's NAS path; a pod has its own, and
+    nothing local can see it."""
+    import inspect
+
+    import content_machine.video_client as vc
+
+    src = inspect.getsource(vc.generate_ref_clips)
+    assert "comfy_root()" in src
+    assert "active_pod()" in src

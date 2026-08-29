@@ -488,12 +488,15 @@ def rented_gpu(keep: bool = False) -> Iterator[Pod]:
             pass
     try:
         running = wait_running(pod.id)
+        global _ACTIVE_POD
+        _ACTIVE_POD = running
         provision(running)
         with tunnel(running):
             wait_comfy(pod=running)
             adopt_weights()
             yield running
     finally:
+        _ACTIVE_POD = None
         for sig, prev in previous.items():
             try:
                 signal.signal(sig, prev)
@@ -553,6 +556,79 @@ def adopt_weights(port: int | None = None) -> tuple[str, str]:
     os.environ["CM_UNET_LOADER"] = loader
     current_reporter().log(f"  pod provisioned {name} — not a configured tier, using it anyway")
     return name, loader
+
+
+# --- moving files to and from the pod ---------------------------------------
+#
+# The tunnel redirects ComfyUI's HTTP API, which is not the same as making its
+# files reachable. Plates and voice tracks are inputs it must be able to open,
+# and clips are outputs that only exist on the pod — so both directions need an
+# explicit copy. Without this the graph queues, validates, and fails on every
+# LoadImage.
+
+_ACTIVE_POD: "Pod | None" = None
+
+
+def active_pod() -> "Pod | None":
+    """The pod this process is currently renting, if any."""
+    return _ACTIVE_POD
+
+
+def comfy_root() -> str:
+    return str(runpod_cfg().get("comfy_dir") or "/workspace/ComfyUI")
+
+
+def push(pod: Pod, local: Path, remote_rel: str) -> str:
+    """Copy a file into the pod's ComfyUI input directory. Returns its name there."""
+    endpoint = pod.ssh()
+    if endpoint is None:
+        raise RemoteError(f"Pod {pod.id} has no SSH port yet.")
+    host, port = endpoint
+    dest = f"{comfy_root()}/input/{remote_rel}"
+    subprocess.run(
+        ["ssh", "-n", *_ssh_base(pod), f"mkdir -p {os.path.dirname(dest)!r}"],
+        capture_output=True, text=True, timeout=60, check=True,
+    )
+    out = subprocess.run(
+        ["scp", "-i", str(_ssh_key()), "-P", str(port),
+         "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+         "-o", "ConnectTimeout=20", str(local), f"root@{host}:{dest}"],
+        capture_output=True, text=True, timeout=600,
+    )
+    if out.returncode != 0:
+        raise RemoteError(f"Could not upload {local.name}: {out.stderr.strip()[:200]}")
+    return remote_rel
+
+
+def pull(pod: Pod, remote_path: str, local: Path) -> Path | None:
+    """Copy one file off the pod. ``None`` when it is not there."""
+    endpoint = pod.ssh()
+    if endpoint is None:
+        raise RemoteError(f"Pod {pod.id} has no SSH port yet.")
+    host, port = endpoint
+    local.parent.mkdir(parents=True, exist_ok=True)
+    out = subprocess.run(
+        ["scp", "-i", str(_ssh_key()), "-P", str(port),
+         "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+         "-o", "ConnectTimeout=20", f"root@{host}:{remote_path}", str(local)],
+        capture_output=True, text=True, timeout=900,
+    )
+    return local if out.returncode == 0 and local.exists() else None
+
+
+def newest_remote(pod: Pod, directory: str, stem: str) -> str | None:
+    """Newest file matching ``stem_*`` in a directory on the pod.
+
+    The local harvester cannot see the pod's disk, so "did this phase produce
+    its artifact?" has to be asked over ssh.
+    """
+    out = subprocess.run(
+        ["ssh", "-n", *_ssh_base(pod),
+         f"ls -1t {directory}/{stem}_* 2>/dev/null | head -1"],
+        capture_output=True, text=True, timeout=60,
+    )
+    found = (out.stdout or "").strip()
+    return found or None
 
 
 def status_lines() -> list[str]:

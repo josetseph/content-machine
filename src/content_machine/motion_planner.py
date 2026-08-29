@@ -545,11 +545,26 @@ def warn_short_clips(plan: MotionPlan) -> None:
 def motion_render_estimate(plan: MotionPlan) -> str:
     """Human-readable budget line — the number people actually need up front.
 
-    39.3 min/clip is the measured tuned figure on the reference machine (M3,
-    24 GB): phase-batched, decode-tiled, 5-second clips.
+    Priced per frame rather than per clip, because clip length now follows the
+    scene: eleven long clips and fifteen short ones can be the same render, and
+    a per-clip figure says otherwise.
+
+    The rates are measured for local (86.8 min for a 73-frame clip at 1024x576)
+    and extrapolated for remote from a published benchmark, so remote is
+    labelled as an estimate rather than presented as one.
     """
-    minutes = len(plan.beats) * 39.3
+    from content_machine.targets import active_target
+
+    frames = sum(int(b.frames) for b in plan.beats)
+    target = active_target()
+    if target.remote:
+        # 1344x768, 50 steps, scaled from the RTX 5090 baseline. Unverified.
+        minutes = frames * 8.71 / 60.0
+        note = "estimated"
+    else:
+        minutes = frames * (86.8 / 73.0)
+        note = "measured"
     return (
-        f"{len(plan.beats)} clips, {plan.total_seconds:.0f}s of video — "
-        f"roughly {minutes / 60:.1f} h at 39.3 min/clip"
+        f"{len(plan.beats)} clips, {plan.total_seconds:.0f}s of video, "
+        f"{frames} frames — roughly {minutes / 60:.1f} h on {target.name} ({note})"
     )

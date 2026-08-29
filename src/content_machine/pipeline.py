@@ -507,9 +507,14 @@ def run_pipeline(
     if stills_needed_for_scenes(motion_mode):
         generate_all_images(project_dir, force=force, motion_mode=motion_mode)
     else:
-        # Clips come from text, so scene stills would be ~10.5 min each of dead
-        # work. The thumbnail and end-card plate still need the image backend.
-        print("--- generate-thumbnail (scene stills skipped: motion source=text) ---", flush=True)
+        # Clips render from the character plates and a prompt, so a per-scene
+        # still would be ~10.5 min each of dead work. The thumbnail and the
+        # end-card plate still need the image backend.
+        print(
+            "--- generate-thumbnail (scene stills skipped: clips render from "
+            "character plates) ---",
+            flush=True,
+        )
         from content_machine.thumbnail_generator import generate_thumbnail
 
         generate_thumbnail(project_dir, force=force)

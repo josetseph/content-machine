@@ -332,19 +332,44 @@ def provision(pod: Pod) -> None:
         f"CM_IDLE_MINUTES={int(cfg.get('idle_shutdown_minutes') or 20)} "
         f"CM_MAX_HOURS={int(cfg.get('max_hours') or 12)}"
     )
-    # setsid and a closed stdin, not just `&`. ssh holds the session open until
-    # nothing inherits its file descriptors, so a plain background job leaves the
-    # command hanging until the client's timeout — which then tears down a pod
-    # that was provisioning perfectly well. Detaching fully lets ssh return at
-    # once and leaves the script running.
-    started = subprocess.run(
+    # Launched without waiting for ssh to return. Backgrounding inside the
+    # remote command does not help: `&` binds to the whole `chmod && …` list,
+    # and ssh holds the channel open regardless of setsid or redirections. Two
+    # runs died on that — one after downloading 63 GB — with the pod working
+    # perfectly and the client killing it on a timeout.
+    #
+    # So the launch is fire-and-forget, and "did it start?" is answered by the
+    # state file the script writes rather than by ssh's exit.
+    subprocess.Popen(
         ["ssh", "-n", *_ssh_base(pod),
-         f"chmod +x /root/provision.sh && {env} setsid nohup /root/provision.sh "
-         "< /dev/null > /var/log/cm-provision.log 2>&1 & echo started"],
-        capture_output=True, text=True, timeout=120,
+         f"chmod +x /root/provision.sh && {env} setsid /root/provision.sh "
+         "< /dev/null > /var/log/cm-provision.log 2>&1"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
-    if started.returncode != 0:
-        raise RemoteError(f"Could not start provisioning: {started.stderr.strip()[:300]}")
+
+    deadline = time.time() + 180
+    while time.time() < deadline:
+        time.sleep(10)
+        try:
+            probe = subprocess.run(
+                ["ssh", "-n", *_ssh_base(pod),
+                 "cat /workspace/.provision-state 2>/dev/null || echo none"],
+                capture_output=True, text=True, timeout=45,
+            )
+            state = (probe.stdout or "").strip()
+        except Exception:  # noqa: BLE001 - a flaky probe is not a failure
+            continue
+        if state.startswith("failed"):
+            raise RemoteError(
+                f"Provisioning failed immediately ({state}).\n{provision_log(pod)}"
+            )
+        if state and state != "none":
+            break
+    else:
+        raise RemoteError(
+            "Provisioning never started — the pod accepted the script but "
+            f"nothing wrote a state file.\n{provision_log(pod)}"
+        )
     reporter.log("  provisioning started (ComfyUI + ~117 GB of weights)")
 
 

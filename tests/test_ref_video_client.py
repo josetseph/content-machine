@@ -911,6 +911,8 @@ def test_provisioning_detaches_so_ssh_can_return():
 
     src = inspect.getsource(rm.provision)
     code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
-    assert "setsid" in code
-    assert "< /dev/null" in code
-    assert '"-n"' in code, "ssh -n so no stdin is attached either"
+    # The launch must not block on ssh at all: `&` binds to the whole remote
+    # command list and ssh holds the channel open regardless of setsid. Whether
+    # it started is answered by the state file, not by ssh's exit.
+    assert "Popen" in code, "the launch must not wait for ssh to return"
+    assert ".provision-state" in code, "start must be confirmed by the state file"

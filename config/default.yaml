@@ -51,6 +51,40 @@ targets:
         # No hardware ceiling worth setting: 96 GB holds a long clip outright.
         video.motion.hardware_max_seconds: null
 
+# Renting a GPU, for --target remote. Credentials live in .env (gitignored):
+# RUNPOD_API_KEY, RUNPOD_SSH_PRIVATE_KEY.
+runpod:
+  pod_name: content-machine
+  # A prioritised list, not one id. Every card worth using reads "Low" stock, so
+  # naming a single one is how a run fails at the moment it starts. Order is by
+  # cost per finished video, which is not the same as cost per hour: the
+  # Blackwell is 2.3x the hourly rate of a 48 GB card and finishes in half the
+  # time, so the gap per video is about 70 cents.
+  gpu_types:
+    - NVIDIA RTX PRO 6000 Blackwell Server Edition   # 96 GB — everything bf16
+    - NVIDIA RTX PRO 6000 Blackwell Workstation Edition
+    - NVIDIA H100 PCIe                               # 80 GB — bf16 DiT still fits
+    - NVIDIA A100 80GB PCIe
+    - NVIDIA L40S                                    # 48 GB — would need a Q8 DiT
+    - NVIDIA RTX 6000 Ada Generation
+  # No network volume: weights are pulled on boot (~12 min) rather than parked.
+  # Break-even against a 150 GB volume is around 31 runs a month, and the volume
+  # also pins you to one datacenter — which is the worse cost when the cards you
+  # want are scarce everywhere. Leave data_center_ids unset to take whatever is
+  # free tonight.
+  data_center_ids: null
+  cloud_type: SECURE
+  # Holds ~117 GB of weights plus ComfyUI plus room to work.
+  container_disk_gb: 200
+  image: runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04
+  # The pod-side backstop, for when the client cannot tear down: a slept laptop,
+  # a dropped connection, a killed process. The watchdog exits the container
+  # when ComfyUI's queue has been empty this long, which stops the GPU charge.
+  # It holds no API key by design — see remote.py.
+  idle_shutdown_minutes: 20
+  # And a hard ceiling regardless of activity, so the worst case is bounded.
+  max_hours: 12
+
 comfyui:
   host: 127.0.0.1
   port: 8188

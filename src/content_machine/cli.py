@@ -50,6 +50,22 @@ from content_machine.youtube_upload import upload_project
 F = TypeVar("F", bound=Callable[..., Any])
 
 
+def _target_option(fn: F) -> F:
+    """``--target`` for commands that render.
+
+    Sits beside ``--profile`` because the two are the same kind of decision:
+    profile is what shape the video is, target is what quality it may ask for.
+    """
+    return click.option(
+        "--target",
+        default=None,
+        help=(
+            "Where this runs and what quality it may ask for "
+            "(see list-targets). local is this machine; remote rents a GPU."
+        ),
+    )(fn)
+
+
 def _profile_option(fn: F) -> F:
     """``--profile`` for commands whose output shape depends on it."""
     return click.option(
@@ -73,6 +89,12 @@ def _with_project_log(stage: str) -> Callable[[F], F]:
     def decorator(fn: F) -> F:
         @wraps(fn)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
+            target_override = kwargs.pop("target", None)
+            if target_override:
+                from content_machine.targets import set_active_target
+
+                target = set_active_target(target_override)
+                click.echo(f"Target: {target.name} ({target.label})", err=True)
             profile_override = kwargs.pop("profile", None)
             project_dir = kwargs.get("project_dir")
             if project_dir is None and args:
@@ -337,10 +359,88 @@ def plan_characters_cmd(project_dir: Path, force: bool) -> None:
     click.echo(f"Planned {len(chars)} characters in {project_dir / 'characters'}")
 
 
+@main.group("remote")
+def remote_group() -> None:
+    """Rent a GPU, check what is billing, and give it back."""
+
+
+@remote_group.command("status")
+def remote_status_cmd() -> None:
+    """List every pod on the account. All of them are billing."""
+    from content_machine.remote import status_lines
+
+    for line in status_lines():
+        click.echo(line)
+
+
+@remote_group.command("down")
+@click.argument("pod_id", required=False)
+@click.option("--all", "all_pods", is_flag=True, help="Terminate every pod")
+def remote_down_cmd(pod_id: str | None, all_pods: bool) -> None:
+    """Terminate a pod. Without a network volume this destroys everything on it.
+
+    The clips do not live there — they are copied down as each one lands — so
+    the only thing lost is the weights, which are pulled again next time.
+    """
+    from content_machine.remote import list_pods, terminate
+
+    pods = list_pods()
+    if not pods:
+        click.echo("No pods running. Nothing is billing.")
+        return
+    if pod_id:
+        targets_ = [p for p in pods if p.id == pod_id]
+        if not targets_:
+            raise click.ClickException(f"No pod {pod_id}. Try: remote status")
+    elif all_pods or len(pods) == 1:
+        targets_ = pods
+    else:
+        raise click.ClickException(
+            f"{len(pods)} pods are running — name one, or pass --all."
+        )
+    for p in targets_:
+        terminate(p.id)
+
+
+@remote_group.command("up")
+@click.option(
+    "--minutes", type=int, default=20, show_default=True,
+    help="Hold the pod open this long for a manual session",
+)
+def remote_up_cmd(minutes: int) -> None:
+    """Rent a GPU and hold it open, for poking at ComfyUI by hand.
+
+    A render does not need this: `run --target remote` rents and returns the pod
+    around the work. This is for looking at the box itself, and it tears down
+    when you press Ctrl-C or the time runs out — whichever comes first.
+    """
+    import time as _time
+
+    from content_machine.remote import have_ssh, rented_gpu
+
+    if not have_ssh():
+        raise click.ClickException("ssh is not on PATH; the tunnel needs it.")
+    click.echo("Renting a GPU. Ctrl-C tears it down.")
+    with rented_gpu() as pod:
+        click.echo(f"  pod {pod.id} ({pod.gpu})")
+        click.echo("  ComfyUI: http://127.0.0.1:8188")
+        click.echo(f"  holding for {minutes} min — Ctrl-C to stop paying now")
+        _time.sleep(minutes * 60)
+
+
+@main.command("list-targets")
+def list_targets_cmd() -> None:
+    """Show execution targets: where a run happens and what quality it may ask for."""
+    from content_machine.targets import format_listing
+
+    click.echo(format_listing())
+
+
 @main.command("generate-plates")
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
 @click.option("--force", is_flag=True, help="Re-render plates even if they are current")
 @click.option("--only", default=None, help="Regenerate one character's plate by name")
+@_target_option
 @_with_project_log("generate-plates")
 def generate_plates_cmd(project_dir: Path, force: bool, only: str | None) -> None:
     """Render one clean reference plate per character (reference-to-video).
@@ -389,6 +489,7 @@ def plan_alias_cmd(
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
 @_profile_option
 @click.option("--force", is_flag=True, help="Regenerate scene images even if they exist")
+@_target_option
 @_with_project_log("generate-images")
 def generate_images_cmd(
     project_dir: Path,
@@ -563,6 +664,7 @@ def plan_thumbnail_cmd(project_dir: Path, force: bool) -> None:
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
 @click.option("--force", is_flag=True, help="Regenerate thumbnail.png even if it exists")
 @click.option("--seed", type=int, default=None, help="Override thumbnail seed (also updates thumbnail_plan.json)")
+@_target_option
 @_with_project_log("generate-thumbnail")
 def generate_thumbnail_cmd(
     project_dir: Path,
@@ -681,6 +783,7 @@ def show_shot_cmd(project_dir: Path, scene_id: int, profile: str | None) -> None
         "check style and staging before committing to the full run"
     ),
 )
+@_target_option
 @_with_project_log("generate-clips")
 def generate_clips_cmd(project_dir: Path, force: bool, preview: bool) -> None:
     """Render planned beats as clips, conditioned on the character plates."""
@@ -779,6 +882,7 @@ def cleanup_project_cmd(project_dir: Path) -> None:
         "default follows video.captions config"
     ),
 )
+@_target_option
 @_with_project_log("assemble")
 def assemble(project_dir: Path, output_name: str, captions_flag: bool | None) -> None:
     """Assemble final video with audio (burns captions by default)."""
@@ -816,6 +920,7 @@ def generate_captions_cmd(project_dir: Path) -> None:
 )
 @click.option("--max-scenes", type=int, default=None)
 @click.option("--force", is_flag=True)
+@_target_option
 @_with_project_log("run")
 def run(
     project_dir: Path,

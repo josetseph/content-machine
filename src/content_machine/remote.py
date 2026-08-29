@@ -1,0 +1,351 @@
+"""Renting a GPU for a run, and reliably giving it back.
+
+The pipeline talks to ComfyUI over HTTP and reads its address from config, so
+running on a rented box is a tunnel and a config value rather than a rewrite.
+Everything hard about this is lifecycle, and specifically the giving-back.
+
+**The failure that costs money is an orphaned pod.** A laptop sleeps, wifi
+drops, a process is killed — and a client-side ``finally:`` never runs while the
+GPU bills all night. So teardown is defended twice, and neither defence trusts
+the other:
+
+* client side, a context manager plus signal handlers, which terminates the pod
+  outright and is what normally happens;
+* pod side, a watchdog that exits the container when ComfyUI has had an empty
+  queue for long enough, which is what happens when the client is gone.
+
+The watchdog deliberately does not hold an API key. A key that can delete pods
+is a key that can delete every pod, and putting one on a rented machine to solve
+a problem the client already solves is a bad trade. Exiting the container stops
+the GPU charge; the pod is then a cheap husk until something reaps it.
+
+**No network volume.** Weights are pulled on boot, which costs about twelve
+minutes and removes the datacenter lock — worth far more than the storage,
+because a volume pins you to one region and the good GPUs read "Low" in all of
+them. Outputs never accumulate here either: ``video_client._harvest`` already
+copies each clip as it lands, so a pod that dies at clip twelve has already
+delivered eleven.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import signal
+import subprocess
+import time
+import urllib.error
+import urllib.request
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Iterator
+
+from content_machine.config import load_config
+from content_machine.progress import current_reporter
+
+REST = "https://rest.runpod.io/v1"
+
+
+class RemoteError(RuntimeError):
+    """Anything that should stop a run rather than be retried blindly."""
+
+
+# --- config ----------------------------------------------------------------
+
+
+def runpod_cfg() -> dict[str, Any]:
+    return (load_config().get("runpod") or {})
+
+
+def api_key() -> str:
+    key = os.environ.get("RUNPOD_API_KEY", "").strip()
+    if not key:
+        raise RemoteError(
+            "RUNPOD_API_KEY is not set. Put it in .env at the repo root "
+            "(already gitignored) — see docs/remote.md."
+        )
+    return key
+
+
+def _api(method: str, path: str, body: dict | None = None, timeout: float = 60.0) -> Any:
+    req = urllib.request.Request(
+        f"{REST}{path}",
+        method=method,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={
+            "Authorization": f"Bearer {api_key()}",
+            "Content-Type": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode()
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode()[:400]
+        raise RemoteError(f"RunPod {method} {path} failed ({exc.code}): {detail}") from exc
+    except urllib.error.URLError as exc:
+        raise RemoteError(f"Could not reach RunPod: {exc.reason}") from exc
+    return json.loads(raw) if raw.strip() else None
+
+
+# --- pods ------------------------------------------------------------------
+
+
+@dataclass
+class Pod:
+    id: str
+    name: str
+    raw: dict[str, Any]
+
+    @property
+    def status(self) -> str:
+        return str(self.raw.get("desiredStatus") or self.raw.get("status") or "?")
+
+    @property
+    def gpu(self) -> str:
+        return str(self.raw.get("machine", {}).get("gpuTypeId") or self.raw.get("gpuTypeId") or "?")
+
+    def ssh(self) -> tuple[str, int] | None:
+        """Public host and port for port 22, once RunPod has assigned one."""
+        for p in self.raw.get("portMappings") or []:
+            if str(p.get("privatePort")) == "22":
+                return str(p.get("ip") or self.raw.get("publicIp")), int(p["publicPort"])
+        ip = self.raw.get("publicIp")
+        ports = self.raw.get("portMappings") or {}
+        if isinstance(ports, dict) and ip and "22" in ports:
+            return str(ip), int(ports["22"])
+        return None
+
+
+def list_pods() -> list[Pod]:
+    data = _api("GET", "/pods") or []
+    return [Pod(id=p["id"], name=p.get("name", "?"), raw=p) for p in data]
+
+
+def get_pod(pod_id: str) -> Pod:
+    p = _api("GET", f"/pods/{pod_id}")
+    return Pod(id=p["id"], name=p.get("name", "?"), raw=p)
+
+
+def create_pod(name: str | None = None) -> Pod:
+    """Rent a GPU, preferring the best card configured and falling back down.
+
+    ``gpuTypeIds`` is a prioritised list rather than one id because every card
+    worth using reads "Low" stock: naming one is how a run fails at the point of
+    starting. Without a network volume there is no datacenter lock either, so
+    the fallback can cross regions.
+    """
+    cfg = runpod_cfg()
+    gpus = list(cfg.get("gpu_types") or [])
+    if not gpus:
+        raise RemoteError("runpod.gpu_types is empty — nothing to rent.")
+
+    body: dict[str, Any] = {
+        "name": name or str(cfg.get("pod_name") or "content-machine"),
+        "imageName": str(cfg.get("image") or "runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04"),
+        "gpuTypeIds": gpus,
+        "gpuTypePriority": "availability",
+        "cloudType": str(cfg.get("cloud_type") or "SECURE"),
+        "gpuCount": 1,
+        # Weights land here, so it has to hold them plus ComfyUI plus headroom.
+        "containerDiskInGb": int(cfg.get("container_disk_gb") or 200),
+        "volumeInGb": 0,
+        "ports": ["8188/http", "22/tcp"],
+        "env": {
+            # The pod-side backstop. No API key: it exits the container rather
+            # than deleting the pod, which stops the GPU charge without putting
+            # a key that can delete every pod onto a rented machine.
+            "CM_IDLE_MINUTES": str(cfg.get("idle_shutdown_minutes") or 20),
+            "CM_MAX_HOURS": str(cfg.get("max_hours") or 12),
+        },
+        "supportPublicIp": True,
+    }
+    if cfg.get("data_center_ids"):
+        body["dataCenterIds"] = list(cfg["data_center_ids"])
+
+    reporter = current_reporter()
+    reporter.log(f"  Renting a GPU (preferring {gpus[0]})…")
+    p = _api("POST", "/pods", body)
+    pod = Pod(id=p["id"], name=p.get("name", "?"), raw=p)
+    reporter.log(f"  pod {pod.id} created ({pod.gpu})")
+    return pod
+
+
+def terminate(pod_id: str) -> None:
+    """Delete the pod. Without a network volume this destroys everything on it.
+
+    Deliberately tolerant: a pod that is already gone is the desired state, and
+    raising here would mask whatever error was being cleaned up after.
+    """
+    try:
+        _api("DELETE", f"/pods/{pod_id}")
+        current_reporter().log(f"  pod {pod_id} terminated")
+    except RemoteError as exc:
+        current_reporter().log(f"  (could not terminate {pod_id}: {exc})")
+
+
+def wait_running(pod_id: str, timeout: float = 900.0) -> Pod:
+    """Block until RunPod reports the pod running and has published an SSH port."""
+    reporter = current_reporter()
+    deadline = time.time() + timeout
+    last = ""
+    while time.time() < deadline:
+        pod = get_pod(pod_id)
+        if pod.status != last:
+            reporter.log(f"    pod {pod.id}: {pod.status}")
+            last = pod.status
+        if pod.status.upper() == "RUNNING" and pod.ssh():
+            return pod
+        time.sleep(10)
+    raise RemoteError(
+        f"Pod {pod_id} was not running within {timeout / 60:.0f} min. "
+        "It is still rented — run: content-machine remote down"
+    )
+
+
+# --- reaching it -----------------------------------------------------------
+
+
+def _ssh_key() -> Path:
+    raw = os.environ.get("RUNPOD_SSH_PRIVATE_KEY", "").strip()
+    if not raw:
+        raise RemoteError("RUNPOD_SSH_PRIVATE_KEY is not set in .env.")
+    key = Path(raw).expanduser()
+    if not key.is_file():
+        raise RemoteError(f"SSH private key not found: {key}")
+    return key
+
+
+@contextmanager
+def tunnel(pod: Pod, local_port: int = 8188) -> Iterator[int]:
+    """Forward ComfyUI to localhost for the life of the block.
+
+    Tunnelled rather than reached at the pod's public proxy URL because ComfyUI
+    has no authentication of any kind — its public URL is an open
+    remote-execution endpoint for anyone who finds it. This way the client keeps
+    talking to 127.0.0.1 and nothing downstream changes.
+    """
+    endpoint = pod.ssh()
+    if endpoint is None:
+        raise RemoteError(f"Pod {pod.id} has no SSH port yet.")
+    host, port = endpoint
+    cmd = [
+        "ssh", "-N",
+        "-i", str(_ssh_key()),
+        "-p", str(port),
+        "-o", "StrictHostKeyChecking=no",
+        "-o", "UserKnownHostsFile=/dev/null",
+        "-o", "ExitOnForwardFailure=yes",
+        "-o", "ServerAliveInterval=30",
+        "-L", f"{local_port}:127.0.0.1:8188",
+        f"root@{host}",
+    ]
+    current_reporter().log(f"  tunnelling {host}:{port} → 127.0.0.1:{local_port}")
+    proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    try:
+        yield local_port
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+def wait_comfy(port: int = 8188, timeout: float = 2400.0) -> None:
+    """Block until ComfyUI answers. Long, because provisioning pulls the weights."""
+    reporter = current_reporter()
+    deadline = time.time() + timeout
+    started = time.time()
+    told = False
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/system_stats", timeout=10
+            ):
+                reporter.log(f"  ComfyUI up after {(time.time() - started) / 60:.1f} min")
+                return
+        except Exception:
+            if not told:
+                reporter.log("    waiting for provisioning (weights are ~117 GB)…")
+                told = True
+            time.sleep(15)
+    raise RemoteError(
+        f"ComfyUI did not answer within {timeout / 60:.0f} min. The pod is still "
+        "rented — run: content-machine remote down"
+    )
+
+
+# --- the whole lifecycle ---------------------------------------------------
+
+
+@contextmanager
+def rented_gpu(keep: bool = False) -> Iterator[Pod]:
+    """Rent, tunnel, yield, and give back — including when something goes wrong.
+
+    Signal handlers are installed for the duration because Ctrl-C is the most
+    likely way a long render ends, and the default handler would leave the pod
+    running. ``keep`` skips teardown for debugging, and says so loudly, because
+    an unterminated pod that nobody remembers is the expensive mistake.
+    """
+    pod = create_pod()
+    previous: dict[int, Any] = {}
+    torn_down = False
+
+    def _teardown(*_a) -> None:
+        nonlocal torn_down
+        if torn_down:
+            return
+        torn_down = True
+        if keep:
+            current_reporter().log(
+                f"  KEEPING pod {pod.id} — it is billing until you run: "
+                "content-machine remote down"
+            )
+        else:
+            terminate(pod.id)
+
+    def _on_signal(signum, frame):
+        _teardown()
+        prev = previous.get(signum)
+        if callable(prev):
+            prev(signum, frame)
+        else:
+            raise KeyboardInterrupt
+
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        try:
+            previous[sig] = signal.getsignal(sig)
+            signal.signal(sig, _on_signal)
+        except (ValueError, OSError):  # not the main thread
+            pass
+    try:
+        running = wait_running(pod.id)
+        with tunnel(running):
+            wait_comfy()
+            yield running
+    finally:
+        for sig, prev in previous.items():
+            try:
+                signal.signal(sig, prev)
+            except (ValueError, OSError):
+                pass
+        _teardown()
+
+
+def status_lines() -> list[str]:
+    """Every pod on the account, so a forgotten one is one command away."""
+    pods = list_pods()
+    if not pods:
+        return ["No pods running. Nothing is billing."]
+    out = ["Pods on this account (all of them are billing):"]
+    for p in pods:
+        out.append(f"  {p.id}  {p.status:<12}{p.gpu:<44}{p.name}")
+    out.append("Terminate with: content-machine remote down [POD_ID]")
+    return out
+
+
+def have_ssh() -> bool:
+    return shutil.which("ssh") is not None

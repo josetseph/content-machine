@@ -397,10 +397,25 @@ def render_clips(
     force: bool = False,
     preview: bool = False,
 ) -> list[Path]:
-    """Render every beat through MiniMax H3 reference-to-video."""
+    """Render every beat through MiniMax H3 reference-to-video.
+
+    On a remote target the GPU is rented around the work and given back after
+    it, including when the work raises or is interrupted. Clips are copied down
+    as each one lands, so a pod that dies mid-run has already delivered what it
+    made and a re-run picks up exactly what is left.
+    """
+    from content_machine.targets import active_target
     from content_machine.video_client import generate_ref_clips
 
-    return generate_ref_clips(project_dir, plan=plan, force=force, preview=preview)
+    if not active_target().remote:
+        return generate_ref_clips(project_dir, plan=plan, force=force, preview=preview)
+
+    from content_machine.remote import have_ssh, rented_gpu
+
+    if not have_ssh():
+        raise RuntimeError("ssh is not on PATH, and the ComfyUI tunnel needs it.")
+    with rented_gpu():
+        return generate_ref_clips(project_dir, plan=plan, force=force, preview=preview)
 
 
 def generate_all_images(

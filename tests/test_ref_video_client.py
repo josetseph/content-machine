@@ -554,3 +554,52 @@ def test_an_unknown_target_is_a_clear_error(_restore_target):
 
     with pytest.raises(RuntimeError, match="Unknown execution target"):
         _t.set_active_target("supercomputer")
+
+
+def test_a_local_render_never_rents_anything(_restore_target):
+    """The expensive accident is a local run that quietly starts billing."""
+    from unittest.mock import patch
+
+    from content_machine import pipeline, targets as _t
+
+    _t.set_active_target("local")
+    with patch("content_machine.remote.rented_gpu") as rent, patch(
+        "content_machine.video_client.generate_ref_clips", return_value=[]
+    ):
+        pipeline.render_clips(Path("/tmp/nope"))
+    rent.assert_not_called()
+
+
+def test_a_remote_render_gives_the_pod_back_even_when_the_work_raises(_restore_target):
+    """A render that dies must not leave a GPU billing overnight."""
+    from unittest.mock import patch
+
+    import pytest as _pytest
+
+    from content_machine import pipeline, targets as _t
+
+    _t.set_active_target("remote")
+    torn: list[str] = []
+
+    class _Pod:
+        id = "pod-1"
+        gpu = "test"
+
+    import contextlib
+
+    @contextlib.contextmanager
+    def _fake_rent(*a, **k):
+        try:
+            yield _Pod()
+        finally:
+            torn.append("down")
+
+    with patch("content_machine.remote.rented_gpu", _fake_rent), patch(
+        "content_machine.remote.have_ssh", return_value=True
+    ), patch(
+        "content_machine.video_client.generate_ref_clips",
+        side_effect=RuntimeError("render died"),
+    ):
+        with _pytest.raises(RuntimeError, match="render died"):
+            pipeline.render_clips(Path("/tmp/nope"))
+    assert torn == ["down"], "the pod must be released on the failure path too"

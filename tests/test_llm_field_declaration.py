@@ -58,6 +58,25 @@ def test_every_model_owned_beat_field_is_declared_as_json(field):
     )
 
 
+@pytest.mark.parametrize("field", MODEL_OWNED)
+def test_every_model_owned_beat_field_is_read_when_assembling(field):
+    """Declared is not enough — the constructor has to name it too.
+
+    `continuity` was fixed once by adding it to the schema and still came back
+    empty on all 13 beats, because _assemble_beat listed every field except
+    that one and silently dropped the model's answer.
+    """
+    import inspect
+
+    from content_machine import motion_planner
+
+    src = inspect.getsource(motion_planner._assemble_beat)
+    assert f'detail.get("{field}")' in src, (
+        f"MotionBeat.{field} is asked for but never read out of the response — "
+        "the model answers and the constructor drops it"
+    )
+
+
 def test_the_guard_covers_the_field_that_motivated_it():
     assert "continuity" in MODEL_OWNED
     assert "continuity" in _declared_keys(MOTION_CONTINUITY_RULES), (

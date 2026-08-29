@@ -345,6 +345,9 @@ def _assemble_beat(
         blocking=_parse_blocking(detail.get("blocking")),
         shot=_clean(detail.get("shot")),
         lighting=_clean(detail.get("lighting")),
+        # Asking for a field is only half of it: this constructor named every
+        # field but this one, so the model's answer was parsed and dropped.
+        continuity=_clean(detail.get("continuity")),
     )
 
 

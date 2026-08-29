@@ -631,6 +631,19 @@ def newest_remote(pod: Pod, directory: str, stem: str) -> str | None:
     return found or None
 
 
+def count_remote(pod: Pod, directory: str, prefix: str) -> int:
+    """How many files with this prefix exist on the pod. 0 on any error."""
+    try:
+        out = subprocess.run(
+            ["ssh", "-n", *_ssh_base(pod),
+             f"ls -1 {directory}/{prefix}* 2>/dev/null | wc -l"],
+            capture_output=True, text=True, timeout=45,
+        )
+        return int((out.stdout or "0").strip() or 0)
+    except Exception:  # noqa: BLE001 - progress must never end a render
+        return 0
+
+
 def status_lines() -> list[str]:
     """Every pod on the account, so a forgotten one is one command away."""
     pods = list_pods()

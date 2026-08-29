@@ -585,6 +585,11 @@ def _phase_free(client: ComfyClient) -> None:
     Without this the DiT loads alongside 8 GB of resident encoder, on a machine
     that has room for one of them.
     """
+    if not ref_cfg().get("clip_projection"):
+        # ClipProjFree releases an encoder that ClipProj pinned. With the real
+        # 32B encoder there is no projection and nothing pinned, and the node is
+        # not even installed — so calling it only produces a 400 to apologise for.
+        return
     try:
         client._execute_prompt(
             _workflow("free"), label="motion-free", timeout=600.0
@@ -619,11 +624,20 @@ def _phase_render(
     reporter = current_reporter()
     stems = [f"clip_{b.scene_id:04d}" for b in beats]
     watch = PhaseArtifacts(scratch, stems)
+    ready = watch.ready
+    if active_pod() is not None:
+        # PhaseArtifacts globs a local directory. On a pod run nothing is ever
+        # written there, so a render that was three-quarters done reported 0/11
+        # for forty minutes — indistinguishable from a hang.
+        def ready() -> tuple[int, int, str | None]:
+            done = _remote_clip_count(active_pod(), str(scratch))
+            return done, len(beats), None
+
     with reporter.task("motion: render (MiniMax H3)", total=len(beats)):
         client._execute_prompt(
             batch,
             label="motion-render",
-            ready_count=watch.ready,
+            ready_count=ready,
             timeout=phase_timeout(len(beats), _RENDER_MINUTES_PER_CLIP),
         )
 
@@ -661,6 +675,13 @@ def _phase_render(
         )
 
 
+def _remote_clip_count(pod: Any, directory: str) -> int:
+    """How many clips exist on the pod right now."""
+    from content_machine.remote import count_remote
+
+    return count_remote(pod, directory, "clip_")
+
+
 def _harvest(
     beats: list[MotionBeat],
     watch: PhaseArtifacts,
@@ -681,6 +702,10 @@ def _harvest(
     for beat in beats:
         stem = f"clip_{beat.scene_id:04d}"
         dest = clip_path(project_dir, beat.scene_id)
+        # Bound on both branches. It was not, and the shared log line below read
+        # it — so a finished clip downloaded, the logging raised, and the run
+        # died holding eight more on a pod that was then torn down.
+        src: Path | str
         if pod is not None:
             # Downloaded as each one lands rather than at the end, so a pod that
             # dies at clip nine has already delivered eight.
@@ -688,6 +713,7 @@ def _harvest(
             if found is None or pull(pod, found, dest) is None:
                 missing.append(beat)
                 continue
+            src = found
         else:
             src = watch.find(stem)
             if src is None:
@@ -706,7 +732,7 @@ def _harvest(
             "motion_clip",
             message=f"scene {beat.scene_id} → {dest.name}",
             data={
-                        "scene_id": beat.scene_id,
+                "scene_id": beat.scene_id,
                 "frames": beat.frames,
                 "seconds": beat.seconds,
                 "dest": str(dest),

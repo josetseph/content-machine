@@ -410,6 +410,8 @@ def test_a_clip_covers_the_scene_limit_with_no_ceiling_set():
 class _FakeWatch:
     """A scratch watcher where only some stems resolved."""
 
+    directory = Path("/remote/scratch")
+
     def __init__(self, present: dict[str, Path]):
         self._present = present
 
@@ -975,3 +977,68 @@ def test_scratch_follows_comfyui_rather_than_config(monkeypatch):
     src = inspect.getsource(vc.generate_ref_clips)
     assert "comfy_root()" in src
     assert "active_pod()" in src
+
+
+def test_harvest_logs_a_source_on_both_branches(tmp_path, monkeypatch):
+    """`src` was bound only on the local branch and read by the shared log line
+    below both. A finished clip downloaded, the logging raised, and the run died
+    holding eight more on a pod that was then torn down."""
+    import content_machine.video_client as vc
+
+    class _Pod:
+        id = "p"
+
+    project = tmp_path / "p"
+    project.mkdir()
+    monkeypatch.setattr("content_machine.remote.active_pod", lambda: _Pod())
+    monkeypatch.setattr(
+        "content_machine.remote.newest_remote",
+        lambda pod, d, stem: f"/remote/{stem}_00001_.mp4",
+    )
+
+    def _fake_pull(pod, remote, local):
+        local.parent.mkdir(parents=True, exist_ok=True)
+        local.write_bytes(b"mp4")
+        return local
+
+    monkeypatch.setattr("content_machine.remote.pull", _fake_pull)
+
+    class _R:
+        def log(self, *a, **k): pass
+
+    missing = vc._harvest([_beat(scene_id=3)], _FakeWatch({}), project, {3: "sig"}, _R())
+    assert missing == []
+    from content_machine.video_client import clip_path
+
+    assert clip_path(project, 3).exists()
+
+
+def test_render_progress_counts_where_the_clips_actually_are(monkeypatch):
+    """PhaseArtifacts globs a local directory; a pod run never writes there. A
+    render three-quarters done reported 0/11 for forty minutes, which looks
+    exactly like a hang."""
+    import inspect
+
+    import content_machine.video_client as vc
+
+    src = inspect.getsource(vc._phase_render)
+    assert "_remote_clip_count" in src
+    assert "ready_count=ready" in src
+
+
+def test_the_free_phase_is_skipped_when_nothing_is_pinned(monkeypatch):
+    """ClipProjFree releases what ClipProj pinned. With the real encoder there
+    is no projection, nothing pinned, and the node is not installed — so calling
+    it only produces a 400 to apologise for."""
+    from unittest.mock import patch
+
+    import content_machine.video_client as vc
+    from content_machine import targets as _t
+
+    _t.set_active_target("remote")
+    try:
+        with patch.object(vc, "_workflow") as wf:
+            vc._phase_free(object())
+        wf.assert_not_called()
+    finally:
+        _t.set_active_target(None)

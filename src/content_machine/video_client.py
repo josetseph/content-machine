@@ -894,7 +894,19 @@ def generate_ref_clips(
         )
 
     plates = load_plate_map(project_dir)
-    staged = {f.character for b in plan.beats for f in b.blocking if f.character}
+    # Same canonicalisation the prompt uses, or this warns about spellings
+    # rather than about characters: one run listed eight "missing" plates for
+    # three characters that all had one.
+    from content_machine.characters import load_character_prompt_map
+    from content_machine.prompt_builder import canonical_character
+
+    _known = load_character_prompt_map(project_dir)
+    staged = {
+        canonical_character(f.character, _known)
+        for b in plan.beats
+        for f in b.blocking
+        if f.character
+    }
     absent = [n for n in missing_plates(project_dir, sorted(staged))]
     if absent:
         # Not fatal: an unplated figure falls back to its sheet, which is the

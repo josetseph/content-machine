@@ -12,6 +12,7 @@ from content_machine.characters import (
     character_token_lookup,
     load_character_prompt_map,
 )
+from content_machine.timing import slugify
 from content_machine.models import (
     ImageJob,
     MotionBeat,
@@ -534,6 +535,32 @@ def dialogue_onset_clause(onset: float) -> str:
     )
 
 
+def canonical_character(name: str, known: "dict[str, Any] | set[str]") -> str:
+    """Match a blocking name to a known character, tolerating the spelling.
+
+    The blocking rules ask for the canonical name; across one 13-beat plan the
+    model returned "The Stork", "the stork", "the_stork" and "the Stork" for the
+    same bird. Both the plate lookup and the character-sheet lookup were exact
+    dict gets, so every non-canonical spelling lost the plate AND the prose —
+    the model was told nothing whatsoever about that figure and drew whoever it
+    liked. One 13-beat run reported eight unplated variants of three characters,
+    and the Farmer changed age, build and costume between shots.
+
+    Matching on the slug rather than the string is what the rest of the codebase
+    already does to turn a name into a filename, so the two agree by
+    construction.
+    """
+    if not name:
+        return ""
+    if name in known:
+        return name
+    want = slugify(name)
+    for candidate in known:
+        if slugify(candidate) == want:
+            return candidate
+    return name
+
+
 def build_ref_prompt(
     beat: "MotionBeat",
     *,
@@ -562,15 +589,20 @@ def build_ref_prompt(
     speaker_of: dict[str, str] = {}
     subjects: list[str] = []
     for fig in beat.blocking:
-        label = fig.character or "the figure"
+        # Resolve the model's spelling to the name the plates and sheets are
+        # keyed by, before anything is looked up with it.
+        who = canonical_character(fig.character or "", characters)
+        label = who or "the figure"
         speaker_of[fig.handle] = f"S{len(speaker_of) + 1}"
-        anchor = identity_anchor(sanitize_visual_text(str(characters.get(fig.character, ""))))
-        plate = plates.get(fig.character) if fig.character else None
+        anchor = identity_anchor(sanitize_visual_text(str(characters.get(who, ""))))
+        plate = plates.get(who) if who else None
+        if plate is None and who:
+            plate = plates.get(canonical_character(who, plates))
         if plate is not None:
-            if fig.character not in picture_of:
+            if who not in picture_of:
                 ordered.append(Path(plate))
-                picture_of[fig.character] = len(ordered)
-            n = picture_of[fig.character]
+                picture_of[who] = len(ordered)
+            n = picture_of[who]
             state = f" {fig.anchor}." if getattr(fig, "anchor", "") else ""
             subjects.append(
                 f"<Picture {n}> defines {label} ({speaker_of[fig.handle]}): {anchor}"

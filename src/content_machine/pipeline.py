@@ -514,6 +514,14 @@ def run_pipeline(
 
         generate_thumbnail(project_dir, force=force)
     if motion_enabled(motion_mode):
+        # Plates first. Every clip conditions on them, and without them each
+        # figure falls back to sheet prose — which is the drift this pipeline
+        # exists to remove, so a run that quietly skipped them would produce
+        # exactly the output it was built to avoid.
+        print("--- generate-plates ---", flush=True)
+        from content_machine.plates import generate_plates
+
+        generate_plates(project_dir, force=force)
         # Clips come before the mix: their foley is a third input to it.
         generate_clips_for_project(project_dir, force=force)
     if music_enabled():

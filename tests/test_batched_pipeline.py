@@ -226,3 +226,18 @@ def test_cli_registers_batched_commands() -> None:
         "run",
     } <= names
     assert "plan-voice" not in names
+
+
+def test_a_full_motion_run_generates_the_character_plates():
+    """Every clip conditions on them. A run that skipped them would fall back to
+    sheet prose for each figure and drift exactly the way this pipeline exists
+    to prevent — with nothing in the output to say why."""
+    import inspect
+
+    from content_machine import pipeline
+
+    src = inspect.getsource(pipeline.run_pipeline)
+    assert "generate_plates" in src
+    assert src.index("generate_plates") < src.index("generate_clips_for_project"), (
+        "plates must exist before the clips that reference them"
+    )

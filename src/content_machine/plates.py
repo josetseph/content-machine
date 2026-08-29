@@ -324,16 +324,30 @@ def generate_plates(
             job.filename: plate_path(project_dir, names_by_file[job.filename])
             for job in stale
         }
-        print(f"Generating {len(stale)} character plate(s)...", flush=True)
+        # The caller's work goes through the SAME batch — that is the whole
+        # point of `extra`. It used to be collected here and then left out of
+        # the submission, so the stage announced "plates + thumbnail (one image
+        # batch)", rendered the plates, silently dropped the thumbnail, and
+        # failed a stage later on a file that was never asked for.
+        overrides.update(extra_dests)
+        batch = list(stale) + extra_jobs
+        print(
+            f"Generating {len(stale)} character plate(s)"
+            + (f" + {len(extra_jobs)} extra image(s)" if extra_jobs else "")
+            + "...",
+            flush=True,
+        )
         produced = client.generate_images_batch(
-            stale,
+            batch,
             out_dir,
             force=True,  # staleness is decided above, by signature, not by mtime
             project_dir=project_dir,
             dest_overrides=overrides,
         )
-        for job, path in zip(stale, produced):
-            name = names_by_file[job.filename]
+        for job, path in zip(batch, produced):
+            name = names_by_file.get(job.filename)
+            if name is None:
+                continue  # an extra: the caller owns it, it is not a plate
             fresh[name] = path
             manifest[slugify(name)] = {
                 "name": name,

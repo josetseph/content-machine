@@ -99,6 +99,23 @@ def build_thumbnail_job(
     )
 
 
+def finish_thumbnail(project_dir: Path) -> Path:
+    """Apply the planned lettering to an already-rendered thumbnail plate.
+
+    Split out so the plate can be produced in someone else's batch — on a motion
+    run it rides along with the character plates, which is one model load rather
+    than two — while the overlay still happens here.
+    """
+    plan = load_thumbnail_plan(project_dir)
+    render = thumbnail_render_path(project_dir)
+    if not render.exists():
+        raise FileNotFoundError(
+            f"No rendered thumbnail plate at {render}. It should have come from "
+            "the image batch."
+        )
+    return apply_overlay_text(project_dir, plan, render)
+
+
 def generate_thumbnail(
     project_dir: Path,
     force: bool = False,

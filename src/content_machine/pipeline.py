@@ -506,27 +506,34 @@ def run_pipeline(
     )
     if stills_needed_for_scenes(motion_mode):
         generate_all_images(project_dir, force=force, motion_mode=motion_mode)
-    else:
-        # Clips render from the character plates and a prompt, so a per-scene
-        # still would be ~10.5 min each of dead work. The thumbnail and the
-        # end-card plate still need the image backend.
-        print(
-            "--- generate-thumbnail (scene stills skipped: clips render from "
-            "character plates) ---",
-            flush=True,
+    elif motion_enabled(motion_mode):
+        # One batch for every image this run needs. Clips render from the
+        # character plates and a prompt, so per-scene stills would be ~10.5 min
+        # each of dead work — but the plates and the thumbnail both still come
+        # from the image backend, and putting them through together is one model
+        # load instead of two. That is what the phase split is for.
+        print("--- generate-plates + thumbnail (one image batch) ---", flush=True)
+        from content_machine.plates import generate_plates
+        from content_machine.thumbnail_generator import (
+            build_thumbnail_job,
+            finish_thumbnail,
+            thumbnail_image_path,
+            thumbnail_render_path,
         )
+
+        extra: list = []
+        if force or not thumbnail_image_path(project_dir).exists():
+            extra = [(build_thumbnail_job(project_dir), thumbnail_render_path(project_dir))]
+        generate_plates(project_dir, force=force, extra=extra)
+        if extra:
+            finish_thumbnail(project_dir)
+    else:
+        print("--- generate-thumbnail ---", flush=True)
         from content_machine.thumbnail_generator import generate_thumbnail
 
         generate_thumbnail(project_dir, force=force)
-    if motion_enabled(motion_mode):
-        # Plates first. Every clip conditions on them, and without them each
-        # figure falls back to sheet prose — which is the drift this pipeline
-        # exists to remove, so a run that quietly skipped them would produce
-        # exactly the output it was built to avoid.
-        print("--- generate-plates ---", flush=True)
-        from content_machine.plates import generate_plates
 
-        generate_plates(project_dir, force=force)
+    if motion_enabled(motion_mode):
         # Clips come before the mix: their foley is a third input to it.
         generate_clips_for_project(project_dir, force=force)
     if music_enabled():

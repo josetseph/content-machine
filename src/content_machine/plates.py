@@ -242,11 +242,17 @@ def generate_plates(
     project_dir: Path,
     force: bool = False,
     only: str | None = None,
+    extra: "list[tuple[ImageJob, Path]] | None" = None,
 ) -> dict[str, Path]:
-    """Render one clean plate per character into ``characters/plates/``.
+    """Render one clean plate per character into ``render/plates/``.
 
     Reuses the scene-still batch client, so the CLIP → diffusion → VAE phase
     split and its per-phase resume apply here unchanged.
+
+    ``extra`` is other image work to put through the SAME batch — the thumbnail,
+    in a full run. Batching is the whole point of the phase split: one model
+    load for everything, rather than one per stage. Two calls to this on a cold
+    run load the image backend twice for no reason.
     """
     from content_machine.pipeline import get_image_client
 
@@ -301,7 +307,14 @@ def generate_plates(
     out_dir = plates_dir(project_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    if stale:
+    extra_jobs = [job for job, _ in (extra or [])]
+    extra_dests = {job.filename: dest for job, dest in (extra or [])}
+    if extra_jobs and not stale:
+        # Nothing to re-plate, but the caller still has work; run it anyway so
+        # the batch is not silently dropped.
+        stale = []
+
+    if stale or extra_jobs:
         client = get_image_client()
         if not client.health_check():
             raise RuntimeError(

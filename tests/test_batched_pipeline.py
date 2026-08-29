@@ -241,3 +241,21 @@ def test_a_full_motion_run_generates_the_character_plates():
     assert src.index("generate_plates") < src.index("generate_clips_for_project"), (
         "plates must exist before the clips that reference them"
     )
+
+
+def test_plates_and_thumbnail_go_through_one_image_batch():
+    """Batching is the point of the phase split: one model load for every image
+    a run needs. Two separate calls load the image backend twice for nothing."""
+    import inspect
+
+    from content_machine import pipeline
+
+    src = inspect.getsource(pipeline.run_pipeline)
+    motion_branch = src[src.index("elif motion_enabled(motion_mode):"):]
+    motion_branch = motion_branch[: motion_branch.index("    else:")]
+    assert "generate_plates(" in motion_branch
+    assert "build_thumbnail_job" in motion_branch
+    assert "extra=extra" in motion_branch
+    assert "generate_thumbnail(" not in motion_branch, (
+        "the thumbnail must ride along with the plates, not run its own batch"
+    )

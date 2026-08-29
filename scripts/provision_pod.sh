@@ -18,6 +18,12 @@ MAX_HOURS=${CM_MAX_HOURS:-12}
 
 log() { echo "[provision] $(date -u +%H:%M:%S) $*"; }
 
+STATE_FILE=/workspace/.provision-state
+mark() { mkdir -p /workspace; echo "$1" > "$STATE_FILE"; }
+mark running
+# Any exit before ComfyUI starts is a failure, however it happened.
+trap 'rc=$?; [ "$(cat "$STATE_FILE" 2>/dev/null)" = ready ] || mark "failed:$rc"' EXIT
+
 # --- can this box actually run the model? ----------------------------------
 #
 # Checked before anything is downloaded. A mismatched CUDA build finds out at
@@ -45,7 +51,7 @@ PYCHECK
 if [ ! -d "$COMFY_DIR" ]; then
   log "cloning ComfyUI"
   git clone --depth 1 https://github.com/comfyanonymous/ComfyUI "$COMFY_DIR"
-  pip install --no-cache-dir -r "$COMFY_DIR/requirements.txt"
+  pip install --break-system-packages --no-cache-dir -r "$COMFY_DIR/requirements.txt"
 fi
 
 # The only custom pack the remote graph needs. GGUF and ClipProj are local-only:
@@ -57,7 +63,7 @@ if [ ! -d "$COMFY_DIR/custom_nodes/model-phase-sync" ]; then
     "$COMFY_DIR/custom_nodes/model-phase-sync"
 fi
 
-pip install --no-cache-dir -U "huggingface_hub[hf_transfer]" >/dev/null 2>&1 || true
+pip install --break-system-packages --no-cache-dir -U "huggingface_hub[hf_transfer]" >/dev/null 2>&1 || true
 export HF_HUB_ENABLE_HF_TRANSFER=1
 # `huggingface-cli` is deprecated: it prints a hint and exits non-zero, which
 # looks exactly like a failed download. Prefer `hf`, fall back only if absent.
@@ -164,6 +170,7 @@ kill -TERM 1 2>/dev/null || true
 WATCHDOG
 chmod +x /usr/local/bin/cm-watchdog
 
+mark ready
 log "starting ComfyUI (idle limit ${IDLE_MINUTES}m, hard limit ${MAX_HOURS}h)"
 cd "$COMFY_DIR"
 CM_IDLE_MINUTES="$IDLE_MINUTES" CM_MAX_HOURS="$MAX_HOURS" nohup /usr/local/bin/cm-watchdog \

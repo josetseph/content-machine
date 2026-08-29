@@ -857,3 +857,44 @@ def test_provisioning_proves_the_gpu_works_before_downloading():
     download = body.index('"$HF_BIN" download')
     assert check < download, "the GPU check must come before the downloads"
     assert "get_arch_list" in body
+
+
+def test_liveness_does_not_ask_a_question_that_answers_itself():
+    """`pgrep -f provision.sh` over ssh matches the sshd process carrying that
+    very string, so it always reported alive — a liveness check that can only
+    say yes. The script writes its own state instead."""
+    import inspect
+
+    import content_machine.remote as rm
+
+    src = inspect.getsource(rm.provisioning_alive)
+    # Comments may name the broken approach — explaining it is the point.
+    code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
+    assert "pgrep" not in code
+    assert ".provision-state" in code
+
+
+def test_provisioning_marks_failure_however_it_exits():
+    """Including the ways nobody thought of: the trap fires on any exit that is
+    not a started ComfyUI."""
+    from pathlib import Path as _P
+
+    import content_machine.remote as rm
+
+    body = (_P(rm.__file__).resolve().parents[2] / "scripts" / "provision_pod.sh").read_text()
+    assert "trap " in body and "mark \"failed:$rc\"" in body
+    assert body.index("mark ready") < body.index("exec python main.py")
+
+
+def test_pip_can_install_on_an_externally_managed_image():
+    """Ubuntu 24.04 marks its Python externally managed (PEP 668) and pip
+    refuses outright. The pod is rented and disposable; there is no system here
+    worth protecting from its own package manager."""
+    from pathlib import Path as _P
+
+    import content_machine.remote as rm
+
+    body = (_P(rm.__file__).resolve().parents[2] / "scripts" / "provision_pod.sh").read_text()
+    for line in body.splitlines():
+        if line.strip().startswith("pip install"):
+            assert "--break-system-packages" in line, line

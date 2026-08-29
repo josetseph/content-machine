@@ -353,10 +353,15 @@ def provisioning_alive(pod: Pod) -> bool:
     """
     try:
         out = subprocess.run(
-            ["ssh", *_ssh_base(pod), "pgrep -f provision.sh >/dev/null && echo alive || echo gone"],
+            ["ssh", *_ssh_base(pod), "cat /workspace/.provision-state 2>/dev/null || echo running"],
             capture_output=True, text=True, timeout=45,
         )
-        return "alive" in (out.stdout or "")
+        state = (out.stdout or "").strip()
+        # A state file rather than pgrep: the client asks over ssh, and the sshd
+        # process carrying "pgrep -f provision.sh" has that string in its own
+        # command line — so the check matched itself and always said alive,
+        # which is the least useful possible answer from a liveness check.
+        return not state.startswith("failed")
     except Exception:  # noqa: BLE001 - a flaky check must not end a good run
         return True
 

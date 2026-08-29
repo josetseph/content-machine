@@ -166,10 +166,19 @@ def apply_profile_overlay(cfg: dict[str, Any]) -> dict[str, Any]:
 
 
 def active_profile() -> VideoProfile:
-    """The profile the current process is rendering through."""
-    from content_machine.config import load_raw_config
+    """The profile the current process is rendering through.
 
-    return profile_from_config(load_raw_config(), _active_name)
+    Raw config plus the TARGET overlay, which is not optional: a target may
+    raise a profile's render size, and reading raw config here silently ignored
+    that — so a rented GPU rendered at the resolution chosen to fit a laptop,
+    with nothing in the output to say so.
+
+    The profile overlay is deliberately not applied, since it calls this.
+    """
+    from content_machine.config import load_raw_config
+    from content_machine.targets import apply_target_overlay
+
+    return profile_from_config(apply_target_overlay(load_raw_config()), _active_name)
 
 
 def list_profiles() -> list[VideoProfile]:

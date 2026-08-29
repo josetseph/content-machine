@@ -1101,3 +1101,27 @@ def test_every_module_imports_cleanly_and_its_functions_resolve():
     # Locally-imported names inside nested scopes are legitimate; only report a
     # global that no scope in the module ever binds.
     assert not problems, "unresolvable globals:\n  " + "\n  ".join(sorted(set(problems))[:20])
+
+
+def test_the_render_size_the_client_uses_is_the_one_config_asks_for(_restore_target):
+    """active_profile() read raw config and so ignored the target overlay: a
+    rented Blackwell rendered eleven clips at 1024x576, the size chosen to fit a
+    24 GB laptop, while config said 1344x768 — and nothing in the output said
+    so. The two paths must agree or the compromise is invisible."""
+    from content_machine import profiles, targets as _t
+    from content_machine.config import load_config
+
+    for name in ("local", "remote"):
+        _t.set_active_target(name)
+        want = load_config()["video"]["profiles"]["landscape"]["ref_resolution"]
+        assert profiles.active_profile().ref_resolution == want, (
+            f"{name}: config says {want}, the renderer would use "
+            f"{profiles.active_profile().ref_resolution}"
+        )
+
+
+def test_remote_actually_renders_at_the_models_native_size(_restore_target):
+    from content_machine import profiles, targets as _t
+
+    _t.set_active_target("remote")
+    assert profiles.active_profile().ref_resolution == "1344x768"

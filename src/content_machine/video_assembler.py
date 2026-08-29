@@ -395,12 +395,6 @@ def _assemble_absolute_timeline(
         # Integer frame counts from ABSOLUTE cut times, so per-segment rounding
         # never accumulates and later cuts stay on the audio wall-clock.
         frames = max(1, round(end * fps) - round(start * fps))
-        img = resolve_image_png(img_dir, entry.filename)
-        if not img.exists():
-            hint = _manifest_mode_hint(img_dir.parent, motion_mode)
-            raise FileNotFoundError(
-                f"Missing image {img} for {format_time_range(start, end)}.{hint}"
-            )
         current_reporter().update(
             completed=i + 1,
             total=total,
@@ -418,10 +412,31 @@ def _assemble_absolute_timeline(
             segment_files.append(
                 _encode_clip(clip, frames, width, height, fps, clips_dir, i)
             )
-        else:
-            segment_files.append(
-                _hold_image(img, frames, width, height, fps, clips_dir, i)
+            continue
+
+        # The still is failure recovery, so it is only required when it is
+        # actually needed. Demanding it up front breaks the flows that never
+        # produce one: reference-to-video renders from character plates and a
+        # prompt, so a run where every clip succeeded would still have died here
+        # for want of a picture nothing was going to use.
+        img = resolve_image_png(img_dir, entry.filename)
+        if not img.exists():
+            if motion_mode == MOTION_MOTION_MODE:
+                raise FileNotFoundError(
+                    f"Scene {entry.scene_id} has no clip and no still to hold for "
+                    f"{format_time_range(start, end)}. The clip is what this beat "
+                    "is supposed to be, so render it rather than substituting a "
+                    f"frozen frame: content-machine generate-clips {project_dir}. "
+                    "(A still would only be a fallback here, and this flow does "
+                    "not produce one.)"
+                )
+            hint = _manifest_mode_hint(img_dir.parent, motion_mode)
+            raise FileNotFoundError(
+                f"Missing image {img} for {format_time_range(start, end)}.{hint}"
             )
+        segment_files.append(
+            _hold_image(img, frames, width, height, fps, clips_dir, i)
+        )
 
     if end_card is not None and end_card_seconds > 0:
         if not end_card.exists():

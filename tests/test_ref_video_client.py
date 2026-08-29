@@ -445,3 +445,66 @@ def test_a_beat_past_the_hardware_ceiling_is_clamped_and_reported():
         beats=[_beat().model_copy(update={"end": 7.0, "seconds": seconds, "frames": frames})],
     )
     assert short_clips(plan)[0][1] == pytest.approx(2.0, abs=0.01)
+
+
+# --- getting the clip ------------------------------------------------------
+
+
+class _FakeWatch:
+    """A scratch watcher where only some stems resolved."""
+
+    def __init__(self, present: dict[str, Path]):
+        self._present = present
+
+    def find(self, stem: str):
+        return self._present.get(stem)
+
+
+class _Reporter:
+    def log(self, *a, **k):
+        pass
+
+
+def test_every_clip_that_landed_is_harvested_even_after_a_gap(tmp_path: Path):
+    """Stopping at the first gap abandons clips that already rendered, and each
+    one costs about ninety minutes to make again."""
+    from content_machine.ref_video_client import _harvest
+
+    project = tmp_path / "p"
+    project.mkdir()
+    src = tmp_path / "src.mp4"
+    src.write_bytes(b"video")
+    beats = [_beat(scene_id=i) for i in (1, 2, 3)]
+    watch = _FakeWatch({"clip_0001": src, "clip_0003": src})  # 2 never landed
+    missing = _harvest(
+        beats, watch, project, {1: "sig1", 2: "sig2", 3: "sig3"}, _Reporter()
+    )
+    assert [b.scene_id for b in missing] == [2]
+    from content_machine.video_client import clip_path
+
+    assert clip_path(project, 1).exists()
+    assert clip_path(project, 3).exists()
+
+
+def test_a_harvested_clip_is_stamped_so_a_rerun_skips_it(tmp_path: Path):
+    from content_machine.ref_video_client import _harvest
+    from content_machine.video_client import clip_meta_path
+
+    project = tmp_path / "p"
+    project.mkdir()
+    src = tmp_path / "src.mp4"
+    src.write_bytes(b"video")
+    _harvest([_beat(scene_id=7)], _FakeWatch({"clip_0007": src}), project,
+             {7: "thesig"}, _Reporter())
+    assert clip_meta_path(project, 7).read_text() == "thesig"
+
+
+def test_a_clip_that_never_landed_is_not_stamped(tmp_path: Path):
+    """A stamp on a clip that does not exist would make the resume skip it."""
+    from content_machine.ref_video_client import _harvest
+    from content_machine.video_client import clip_meta_path
+
+    project = tmp_path / "p"
+    project.mkdir()
+    _harvest([_beat(scene_id=7)], _FakeWatch({}), project, {7: "thesig"}, _Reporter())
+    assert not clip_meta_path(project, 7).exists()

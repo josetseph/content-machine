@@ -489,9 +489,61 @@ def _phase_render(
             timeout=phase_timeout(len(beats), _RENDER_MINUTES_PER_CLIP),
         )
 
+    missing = _harvest(beats, watch, project_dir, signatures, reporter)
+    if missing:
+        # One clip that did not land must not cost the others a re-render, and
+        # must not cost itself one either if the failure was transient. Retry
+        # just those, once, in their own batch.
+        reporter.log(
+            f"  {len(missing)} clip(s) did not land (scenes "
+            f"{', '.join(str(b.scene_id) for b in missing)}) — retrying once."
+        )
+        retry = _render_batch(
+            _workflow("render"), missing, conds,
+            slug=slug, fps=fps, width=width, height=height,
+            steps=int(cfg.get("steps", 4)),
+            shift_video=int(cfg.get("sigma_shift_video", 12)),
+            shift_audio=int(cfg.get("sigma_shift_audio", 6)),
+        )
+        watch2 = PhaseArtifacts(scratch, [f"clip_{b.scene_id:04d}" for b in missing])
+        with reporter.task("motion: render (retry)", total=len(missing)):
+            client._execute_prompt(
+                batch=retry,
+                label="motion-render-retry",
+                ready_count=watch2.ready,
+                timeout=phase_timeout(len(missing), _RENDER_MINUTES_PER_CLIP),
+            )
+        missing = _harvest(missing, watch2, project_dir, signatures, reporter)
+
+    if missing:
+        raise RuntimeError(
+            f"{len(missing)} clip(s) did not render after a retry (scenes "
+            f"{', '.join(str(b.scene_id) for b in missing)}). Every other clip is "
+            "stored and stamped, so re-running generate-clips picks up only these."
+        )
+
+
+def _harvest(
+    beats: list[MotionBeat],
+    watch: PhaseArtifacts,
+    project_dir: Path,
+    signatures: dict[int, str],
+    reporter: Any,
+) -> list[MotionBeat]:
+    """Store every clip that landed; return the beats whose clip did not.
+
+    Deliberately does not stop at the first gap. A clip that rendered but was
+    not collected is a clip that renders again next time, and at roughly ninety
+    minutes each that is the most expensive kind of bookkeeping mistake.
+    """
+    missing: list[MotionBeat] = []
     for beat in beats:
-        src = watch.require(f"clip_{beat.scene_id:04d}", "rendered clip")
+        src = watch.find(f"clip_{beat.scene_id:04d}")
+        if src is None:
+            missing.append(beat)
+            continue
         dest = clip_path(project_dir, beat.scene_id)
+        dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dest)
         # Stamped as each clip lands, not at the end: a render that dies at clip
         # 17 must leave the first sixteen resumable.
@@ -512,6 +564,7 @@ def _phase_render(
                 "source": str(src),
             },
         )
+    return missing
 
 
 def generate_ref_clips(

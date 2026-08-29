@@ -154,3 +154,21 @@ def test_an_empty_clip_file_is_treated_as_missing(tmp_path: Path):
 def test_a_rendered_clip_is_used(tmp_path: Path):
     clip = _clip(clip_path(tmp_path, 3), 2.0)
     assert _motion_clip_for(tmp_path, _entry(), min_frames=48) == clip
+
+
+def test_a_rendered_clip_does_not_need_a_still_to_fall_back_on(tmp_path):
+    """Reference-to-video renders from plates and a prompt and produces no
+    stills, so requiring one up front killed a run in which every clip had
+    actually succeeded."""
+    import inspect
+
+    from content_machine import video_assembler
+
+    src = inspect.getsource(video_assembler)
+    body = src[src.index("segment_files: list[Path] = []"):]
+    clip_at = body.index("_motion_clip_for(")
+    still_at = body.index("resolve_image_png(")
+    assert clip_at < still_at, (
+        "the still must be resolved only after the clip lookup fails, or a "
+        "flow that produces no stills cannot assemble"
+    )

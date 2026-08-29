@@ -516,6 +516,24 @@ def identity_anchor(sheet: str, limit: int = 200) -> str:
     return out if len(out) <= limit else out[: limit - 1].rsplit(" ", 1)[0] + "."
 
 
+def dialogue_onset_clause(onset: float) -> str:
+    """How to tell the model when this line starts.
+
+    When the line starts is a fact about this clip, not a constant. Every cue
+    used to assert "begins within the first 0.3 seconds"; on a finished run that
+    was false for two of six speaking beats, one starting 1.58s in and another
+    2.16s. The model got that sentence alongside a reference track silent for
+    the whole of that opening — instruction and audio disagreeing about when the
+    mouth should move.
+    """
+    if onset < 0.3:
+        return "The line begins within the first 0.3 seconds of the shot"
+    return (
+        f"The lips stay closed and still for the first {onset:.1f} seconds, "
+        f"then the line begins {onset:.1f} seconds into the shot"
+    )
+
+
 def build_ref_prompt(
     beat: "MotionBeat",
     *,
@@ -600,10 +618,11 @@ def build_ref_prompt(
             sid = speaker_of.get(cue.handle, f"S{i}")
             line = " ".join(str(getattr(cue, "line", "") or "").split()).strip(' "')
             spoken = f" <d>[English] {line}</d>" if line else ""
+            when = dialogue_onset_clause(float(getattr(cue, "start", 0.0) or 0.0))
             described.append(
                 f"{cue.handle} ({sid}) speaks with natural lip movement, matching "
-                f"<Audio {i}> in timbre and pace. The line begins within the first "
-                f"0.3 seconds of the shot and is the only thing said:{spoken}"
+                f"<Audio {i}> in timbre and pace. {when} and is the only thing "
+                f"said:{spoken}"
             )
         # Lips still when not speaking, and no invented voices. Both are in the
         # guidance verbatim, and both are failures we have seen: a mouth moving

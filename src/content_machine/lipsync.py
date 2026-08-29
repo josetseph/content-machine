@@ -59,6 +59,12 @@ class VoiceCue:
     # where the silence says the line starts. The text is what actually drives
     # the mouth.
     line: str = ""
+    # When the line actually starts, in seconds from the top of the clip. The
+    # prompt used to assert every line began within 0.3s while handing the model
+    # a reference track silent for the first 1.6 — instruction and audio
+    # disagreeing about when the mouth should move. Last, so the existing
+    # positional VoiceCue(handle, speaker, track, line) keeps working.
+    start: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -204,6 +210,10 @@ def _spans_from_alignment(project_dir: Path) -> list[SpeechSpan]:
     return spans
 
 
+# Shorter than a spoken syllable, so nothing below this can carry a mouth.
+_MIN_SPAN_SECONDS = 0.15
+
+
 def spans_for_beat(beat: MotionBeat, spans: list[SpeechSpan]) -> list[SpeechSpan]:
     """Lines that overlap this beat's clip, clipped to it and made relative.
 
@@ -217,7 +227,11 @@ def spans_for_beat(beat: MotionBeat, spans: list[SpeechSpan]) -> list[SpeechSpan
     for span in spans:
         lo = max(span.start, clip_start)
         hi = min(span.end, clip_end)
-        if hi - lo <= 0.05:
+        # A sliver left by a cut through the middle of a word is not a line.
+        # One beat opened with 0.06s of speech, then 1.5s of silence, then the
+        # real line: the gate unmuted that blip, so the track appeared to start
+        # talking at t=0 and the model had two onsets to choose between.
+        if hi - lo < _MIN_SPAN_SECONDS:
             continue
         out.append(
             SpeechSpan(
@@ -383,7 +397,13 @@ def prepare_lip_sync(
             if track is not None:
                 spoken = " ".join(s.text for s in mine).strip()
                 cues.append(
-                    VoiceCue(handle=handle, speaker=speaker, track=track, line=spoken)
+                    VoiceCue(
+                        handle=handle,
+                        speaker=speaker,
+                        track=track,
+                        start=min(s.start for s in mine),
+                        line=spoken,
+                    )
                 )
         if cues:
             out[beat.scene_id] = cues

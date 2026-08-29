@@ -300,6 +300,71 @@ def _load_image_node(image: str) -> dict[str, Any]:
     }
 
 
+def _encoder_node() -> dict[str, Any]:
+    """The text encoder, which is a different node class on each target.
+
+    Locally this is ``ClipProjLoader``: Qwen3-VL 32B is 64 GB and does not fit
+    in 24 GB, so a 4B model runs and a fitted linear projection maps its output
+    into the 32B conditioning space — measured at cos 0.82 against the real
+    thing, which is good and is not the same. With room for the real encoder
+    there is no projection and no approximation, so the node changes with it.
+    """
+    cfg = ref_cfg()
+    name = str(cfg.get("text_encoder") or "qwen3vl_4b_bf16.safetensors")
+    projection = cfg.get("clip_projection")
+    if projection:
+        return {
+            "inputs": {
+                "clip_name": name,
+                "type": "auto",
+                "projection": projection,
+                # Resident so the encoder is not reloaded per clip in the batch;
+                # released by the free phase before the DiT loads.
+                "device": "cpu",
+                "mode": "resident",
+            },
+            "class_type": "ClipProjLoader",
+            "_meta": {"title": "Encoder + projection (shared)"},
+        }
+    return {
+        "inputs": {"clip_name": name, "type": "minimax", "device": "default"},
+        "class_type": "CLIPLoader",
+        "_meta": {"title": "MiniMax H3 text encoder (shared)"},
+    }
+
+
+def _model_nodes() -> dict[str, dict[str, Any]]:
+    """DiT loader plus the optional turbo LoRA, wired to feed the sigma shift.
+
+    The LoRA is a speed-for-quality trade that only makes sense beside a low
+    step count; at fifty steps it is pure loss, so when it is unset the node is
+    absent rather than loaded at strength zero — and the sigma shift takes its
+    model straight from the loader.
+    """
+    cfg = ref_cfg()
+    unet = str(cfg.get("unet") or "minimax_h3_ref2va_pruned-Q5_0.gguf")
+    loader = str(cfg.get("unet_loader") or "UnetLoaderGGUF")
+    inputs: dict[str, Any] = {"unet_name": unet}
+    if loader == "UNETLoader":
+        inputs["weight_dtype"] = str(cfg.get("weight_dtype") or "default")
+    nodes: dict[str, dict[str, Any]] = {
+        "34": {"inputs": inputs, "class_type": loader, "_meta": {"title": "DiT (shared)"}}
+    }
+    lora = cfg.get("turbo_lora")
+    if lora:
+        nodes["35"] = {
+            "inputs": {"lora_name": lora, "strength_model": 1, "model": ["34", 0]},
+            "class_type": "LoraLoaderModelOnly",
+            "_meta": {"title": "Turbo LoRA (shared)"},
+        }
+    return nodes
+
+
+def _model_source() -> list[Any]:
+    """Whatever the sigma shift should read its model from."""
+    return ["35", 0] if ref_cfg().get("turbo_lora") else ["34", 0]
+
+
 def _encode_batch(
     wf: dict[str, Any],
     beats: list[MotionBeat],
@@ -318,6 +383,7 @@ def _encode_batch(
     stage one figure or four.
     """
     batch = shared_nodes(wf, _ENCODE_SHARED, "encode")
+    batch["1"] = _encoder_node()
     for i, beat in enumerate(beats):
         shot = shots[beat.scene_id]
         b = clone_branch(wf, _ENCODE_BRANCH, i)
@@ -370,6 +436,9 @@ def _render_batch(
 ) -> dict[str, Any]:
     """One render graph covering every pending clip; DiT and LoRA load once."""
     batch = shared_nodes(wf, _RENDER_SHARED, "render")
+    batch.pop("35", None)
+    batch.update(_model_nodes())
+    batch["3"]["inputs"]["model"] = _model_source()
     batch["9"]["inputs"]["steps"] = int(steps)
     batch["3"]["inputs"].update(shift_video=int(shift_video), shift_audio=int(shift_audio))
     for i, beat in enumerate(beats):

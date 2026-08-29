@@ -465,3 +465,92 @@ def test_a_clip_that_never_landed_is_not_stamped(tmp_path: Path):
     project.mkdir()
     _harvest([_beat(scene_id=7)], _FakeWatch({}), project, {7: "thesig"}, _Reporter())
     assert not clip_meta_path(project, 7).exists()
+
+
+# --- execution targets -----------------------------------------------------
+
+
+def _graphs(target: str):
+    import json as _json
+
+    from content_machine import targets as _t
+    from content_machine.config import resolve_path
+    from content_machine.prompt_builder import RefShot
+    import content_machine.video_client as vc
+
+    _t.set_active_target(target)
+    beat = _beat()
+    render = _json.loads(Path(resolve_path("comfy-ui/mmh3_render.json")).read_text())
+    enc = _json.loads(Path(resolve_path("comfy-ui/mmh3_text.json")).read_text())
+    cfg = vc.ref_cfg()
+    rb = vc._render_batch(render, [beat], {beat.scene_id: Path("/x.cond")}, slug="p",
+                          fps=24, width=1024, height=576, steps=int(cfg["steps"]),
+                          shift_video=12, shift_audio=6)
+    eb = vc._encode_batch(enc, [beat], {beat.scene_id: RefShot("p", [Path("/a.png")], [])},
+                          slug="p", subfolder="s", voice_dir="", width=1024, height=576)
+    return rb, eb
+
+
+@pytest.fixture
+def _restore_target():
+    from content_machine import targets as _t
+
+    yield
+    _t.set_active_target(None)
+
+
+def test_local_runs_the_weights_that_fit_in_24gb(_restore_target):
+    rb, eb = _graphs("local")
+    assert eb["1"]["class_type"] == "ClipProjLoader"
+    assert rb["34"]["class_type"] == "UnetLoaderGGUF"
+    assert rb["9"]["inputs"]["steps"] == 4
+
+
+def test_remote_runs_the_real_encoder_not_the_projection(_restore_target):
+    """ClipProj is a fitted linear map from a 4B model's space into the 32B
+    one — cos 0.82, which is good and is not the same thing. With room for the
+    real encoder there is no approximation in the path at all."""
+    _, eb = _graphs("remote")
+    assert eb["1"]["class_type"] == "CLIPLoader"
+    assert eb["1"]["inputs"]["type"] == "minimax"
+    assert "32b" in eb["1"]["inputs"]["clip_name"]
+    assert "projection" not in eb["1"]["inputs"]
+
+
+def test_the_turbo_lora_is_absent_remotely_not_merely_disabled(_restore_target):
+    """It trades quality for speed and only pairs with a low step count. At 50
+    steps it is pure loss, so the node goes and the sigma shift reads the DiT
+    directly — a LoRA at strength 0 would still be loaded and still cost."""
+    rb, _ = _graphs("remote")
+    assert "35" not in rb
+    assert rb["3"]["inputs"]["model"] == ["34", 0]
+    assert rb["9"]["inputs"]["steps"] == 50
+
+
+def test_remote_renders_at_the_model_s_native_resolution(_restore_target):
+    from content_machine import targets as _t
+    from content_machine.config import load_config
+
+    _t.set_active_target("remote")
+    profiles_cfg = (load_config().get("video") or {}).get("profiles") or {}
+    assert profiles_cfg["landscape"]["ref_resolution"] == "1344x768"
+
+
+def test_switching_target_is_visible_immediately(_restore_target):
+    """The overlay is baked into the returned config, so a stale cache would
+    serve local settings to a remote run — a rented GPU rendering at the quality
+    of a laptop, with nothing in the output to say so."""
+    from content_machine import targets as _t
+    from content_machine.config import load_config
+
+    _t.set_active_target("local")
+    assert (load_config()["video"]["motion"])["steps"] == 4
+    _t.set_active_target("remote")
+    assert (load_config()["video"]["motion"])["steps"] == 50
+
+
+def test_an_unknown_target_is_a_clear_error(_restore_target):
+    from content_machine import targets as _t
+
+    with pytest.raises(RuntimeError, match="Unknown execution target"):
+        _t.set_active_target("supercomputer")

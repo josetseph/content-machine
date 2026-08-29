@@ -84,13 +84,32 @@ def load_config() -> dict[str, Any]:
     """Parse the project config once per process; callers get a fresh copy.
 
     Prefers config/default.yaml from the repo checkout; falls back to the copy
-    packaged into the wheel (content_machine/data/default.yaml). The active
-    output profile (16:9 / 9:16) is merged into ``video`` and ``thumbnail``
-    before the copy is returned — see ``profiles.py``.
+    packaged into the wheel (content_machine/data/default.yaml). Two overlays
+    are applied before the copy is returned, in this order:
+
+    * the execution target (local / remote) — what quality this run may ask for
+    * the output profile (16:9 / 9:16) — what shape it renders
+
+    Target first, because a target may raise a profile's render size and the
+    profile has to read the raised value. Everything downstream reads ordinary
+    config keys and never learns that either overlay ran.
     """
     from content_machine.profiles import apply_profile_overlay
+    from content_machine.targets import apply_target_overlay
 
-    return apply_profile_overlay(load_raw_config())
+    return apply_profile_overlay(apply_target_overlay(load_raw_config()))
+
+
+def invalidate_config_cache() -> None:
+    """Drop the parsed config so the next read re-applies the overlays.
+
+    Needed when the active target changes mid-process: the overlay is baked into
+    the returned dict, so a stale cache would serve local settings to a remote
+    run — which is the failure that looks like a rented GPU rendering at the
+    quality of a laptop.
+    """
+    global _config_cache
+    _config_cache = None
 
 
 def resolve_path(path: str | Path) -> Path:

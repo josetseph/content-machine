@@ -6,6 +6,51 @@
 style:
   template: null
 
+# Where a run executes, and what quality it may ask for. Those are one decision.
+#
+# Every quality setting below the `local` line is a concession to a 24 GB M3: a
+# quantised DiT because nothing larger fits, a 4B text encoder behind a linear
+# projection because the real 32B one is 64 GB, four steps with a turbo LoRA
+# because fifty would take a week, and a render below the model's own native
+# resolution because the cost curve above it is superlinear. Those concessions
+# are visible in the output.
+#
+# A rented GPU has none of those limits, so `remote` inherits none of them.
+# Select with --target; `content-machine list-targets` shows what is defined.
+targets:
+  default: local
+  options:
+    local:
+      label: This machine (M3, 24 GB, MPS)
+      remote: false
+      # No overlay: the values written elsewhere in this file ARE the local ones.
+
+    remote:
+      label: Rented GPU (RunPod, no network volume)
+      remote: true
+      overlay:
+        # 1344x768 is MiniMax H3's native local resolution — the size the
+        # released weights target. Everything we ever rendered was below it, and
+        # 832x480 read as poor for exactly that reason.
+        video.profiles.landscape.ref_resolution: 1344x768
+        video.profiles.shorts.ref_resolution: 768x1344
+        # 50 steps is what MiniMax recommend for a finished render. Locally that
+        # is a week; here it is minutes, so there is no reason to distil.
+        video.motion.steps: 50
+        # The turbo LoRA buys speed by trading quality, and pairs with 4 steps.
+        # At 50 steps it is pure loss.
+        video.motion.turbo_lora: null
+        # The real weights, not the ones that fit in 24 GB.
+        video.motion.unet: minimax_h3_ref2va_bf16.safetensors
+        video.motion.unet_loader: UNETLoader
+        # And the real text encoder. ClipProj exists locally because Qwen3-VL
+        # 32B does not fit; it is a linear projection from a 4B model's space
+        # into the 32B one, measured at cos 0.82 against the real thing.
+        video.motion.text_encoder: qwen3vl_32b_minimax_h3_int8_convrot.safetensors
+        video.motion.clip_projection: null
+        # No hardware ceiling worth setting: 96 GB holds a long clip outright.
+        video.motion.hardware_max_seconds: null
+
 comfyui:
   host: 127.0.0.1
   port: 8188
@@ -279,6 +324,14 @@ video:
   # MiniMax H3 reference-to-video. Every measurement behind these numbers is in
   # docs/motion-plan.md — they are load-bearing, not taste.
   motion:
+    # Weights. Named here rather than left in the workflow JSON so an execution
+    # target can swap them without a second copy of the graph.
+    unet: minimax_h3_ref2va_pruned-Q5_0.gguf
+    unet_loader: UnetLoaderGGUF
+    turbo_lora: minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors
+    text_encoder: qwen3vl_4b_bf16.safetensors
+    clip_projection: mmh3-4b-ClipProj-v3.1-mlp.safetensors
+
     # Reference-to-video (MiniMax H3). Identity comes from the character plates
     # in characters/plates/, not from a start frame, so the same cast holds
     # across every clip in the video.

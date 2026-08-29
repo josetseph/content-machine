@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -344,6 +345,14 @@ def _model_nodes() -> dict[str, dict[str, Any]]:
     cfg = ref_cfg()
     unet = str(cfg.get("unet") or "minimax_h3_ref2va_pruned-Q5_0.gguf")
     loader = str(cfg.get("unet_loader") or "UnetLoaderGGUF")
+    override = os.environ.get("CM_UNET")
+    if override:
+        # Set once the pod is up, from what it actually downloaded. The card is
+        # chosen from a prioritised list because the good ones are scarce, so
+        # the tier is not known until we have one — and assuming it is how a run
+        # loads a 66 GB model onto a 48 GB card.
+        unet = override
+        loader = os.environ.get("CM_UNET_LOADER") or loader
     inputs: dict[str, Any] = {"unet_name": unet}
     if loader == "UNETLoader":
         inputs["weight_dtype"] = str(cfg.get("weight_dtype") or "default")

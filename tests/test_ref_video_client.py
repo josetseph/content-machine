@@ -635,3 +635,45 @@ def test_a_tunnel_redirects_the_client_and_restores_it_after(monkeypatch):
         with tunnel(pod, local_port=8189):
             assert ComfyClient().base_url.endswith(":8189")
     assert ComfyClient().base_url == local, "the override must not outlive the tunnel"
+
+
+def test_the_client_uses_the_dit_the_pod_actually_downloaded(monkeypatch, _restore_target):
+    """The GPU comes from a prioritised list because the good ones are scarce,
+    so the tier is not known until the pod exists. Assuming it is how a run
+    rents a card, downloads 66 GB, and only then discovers it does not fit."""
+    import content_machine.video_client as vc
+    from content_machine import targets as _t
+
+    _t.set_active_target("remote")
+    assert vc.ref_cfg()["unet"] == "minimax_h3_ref2va_bf16.safetensors"
+
+    monkeypatch.setenv("CM_UNET", "minimax_h3_ref2va_Q8_0.gguf")
+    monkeypatch.setenv("CM_UNET_LOADER", "UnetLoaderGGUF")
+    nodes = vc._model_nodes()
+    assert nodes["34"]["inputs"]["unet_name"] == "minimax_h3_ref2va_Q8_0.gguf"
+    assert nodes["34"]["class_type"] == "UnetLoaderGGUF"
+
+
+def test_every_gpu_in_the_fallback_list_has_a_weight_tier_that_fits_it():
+    """The list crosses VRAM tiers, so the weights have to cross with it. A card
+    that no tier fits is a rental that downloads and then fails."""
+    from content_machine.config import load_config
+
+    cfg = load_config()["runpod"]
+    smallest_tier = min(int(t["min_vram_gb"]) for t in cfg["weight_tiers"])
+    # The smallest card offered is 48 GB (L40S / RTX 6000 Ada).
+    assert smallest_tier <= 48, (
+        "gpu_types offers a 48 GB card but no tier fits one — that rental "
+        "downloads for twelve minutes and then cannot load the model"
+    )
+
+
+def test_the_tiers_stop_before_quantisation_starts_to_cost():
+    """Q8_0 is near-indistinguishable from bf16; below it the compromise becomes
+    the very thing this target exists to avoid, so it should fail and wait for a
+    bigger card instead."""
+    from content_machine.config import load_config
+
+    for tier in load_config()["runpod"]["weight_tiers"]:
+        name = tier["unet"].lower()
+        assert "q5" not in name and "q4" not in name and "q3" not in name

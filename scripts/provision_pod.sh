@@ -52,12 +52,27 @@ fetch() {  # repo file dest
     || { log "FAILED $file"; return 1; }
 }
 
-# bf16 DiT — 66 GB, the reason this wants a 96 GB card. Nothing is quantised
-# remotely; every quantisation in this project exists because of 24 GB of
-# unified memory, and none of those reasons apply here.
-fetch "${CM_DIT_REPO:-Comfy-Org/MiniMax-H3}" \
-      "${CM_DIT_FILE:-split_files/diffusion_models/minimax_h3_ref2va_bf16.safetensors}" \
-      "$MODELS/diffusion_models" &
+# The DiT that fits THIS card. The client asks for a prioritised list of GPUs
+# because the good ones are scarce, so the card we get is not known until we
+# have it — and a 66 GB bf16 model on a 48 GB card does not load. The pod is the
+# only party that knows what it got, so it chooses here and the client reads
+# back what landed.
+VRAM_MB=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -1 || echo 0)
+VRAM_GB=$(( ${VRAM_MB:-0} / 1024 ))
+log "GPU reports ${VRAM_GB} GB"
+if [ "$VRAM_GB" -ge 80 ]; then
+  DIT_REPO="${CM_DIT_REPO:-Comfy-Org/MiniMax-H3}"
+  DIT_FILE="split_files/diffusion_models/minimax_h3_ref2va_bf16.safetensors"
+  log "tier: bf16 (nothing quantised)"
+elif [ "$VRAM_GB" -ge 44 ]; then
+  DIT_REPO="${CM_DIT_REPO_Q8:-QuantStack/MiniMax-H3-GGUF}"
+  DIT_FILE="minimax_h3_ref2va_Q8_0.gguf"
+  log "tier: Q8_0 — bf16 needs 66 GB and this card has ${VRAM_GB}"
+else
+  log "only ${VRAM_GB} GB: below the quality floor this target exists for. Refusing."
+  exit 1
+fi
+fetch "$DIT_REPO" "$DIT_FILE" "$MODELS/diffusion_models" &
 DIT=$!
 
 # The real text encoder, int8. Locally this is a 4B model plus a fitted linear

@@ -61,12 +61,35 @@ runpod:
   # Blackwell is 2.3x the hourly rate of a 48 GB card and finishes in half the
   # time, so the gap per video is about 70 cents.
   gpu_types:
-    - NVIDIA RTX PRO 6000 Blackwell Server Edition   # 96 GB — everything bf16
+    - NVIDIA RTX PRO 6000 Blackwell Server Edition   # 96 GB
     - NVIDIA RTX PRO 6000 Blackwell Workstation Edition
-    - NVIDIA H100 PCIe                               # 80 GB — bf16 DiT still fits
+    - NVIDIA H100 PCIe                               # 80 GB
     - NVIDIA A100 80GB PCIe
-    - NVIDIA L40S                                    # 48 GB — would need a Q8 DiT
-    - NVIDIA RTX 6000 Ada Generation
+    - NVIDIA L40S                                    # 48 GB
+    - NVIDIA RTX 6000 Ada Generation                 # 48 GB
+
+  # The DiT that fits the card we actually get. The fallback list above crosses
+  # VRAM tiers, so the weights have to cross with it: a 66 GB bf16 model on a
+  # 48 GB card does not load, and pinning bf16 while allowing a 48 GB fallback
+  # is how a run rents a GPU, downloads 66 GB, and then fails.
+  #
+  # The pod picks its own tier from nvidia-smi, because it is the only party
+  # that knows what it got. The client then reads back what actually landed
+  # rather than assuming — so the two cannot disagree.
+  #
+  # Q8_0 is where the ladder stops. Below it the DiT quantisation stops being
+  # marginal against bf16, and that is the one compromise this target exists to
+  # avoid; better to fail and wait for a bigger card.
+  weight_tiers:
+    - min_vram_gb: 80
+      unet: minimax_h3_ref2va_bf16.safetensors
+      unet_loader: UNETLoader
+      hf_file: split_files/diffusion_models/minimax_h3_ref2va_bf16.safetensors
+    - min_vram_gb: 44
+      unet: minimax_h3_ref2va_Q8_0.gguf
+      unet_loader: UnetLoaderGGUF
+      hf_repo: QuantStack/MiniMax-H3-GGUF
+      hf_file: minimax_h3_ref2va_Q8_0.gguf
   # No network volume: weights are pulled on boot (~12 min) rather than parked.
   # Break-even against a 150 GB volume is around 31 runs a month, and the volume
   # also pins you to one datacenter — which is the worse cost when the cards you

@@ -338,6 +338,7 @@ def rented_gpu(keep: bool = False) -> Iterator[Pod]:
         running = wait_running(pod.id)
         with tunnel(running):
             wait_comfy()
+            adopt_weights()
             yield running
     finally:
         for sig, prev in previous.items():
@@ -346,6 +347,59 @@ def rented_gpu(keep: bool = False) -> Iterator[Pod]:
             except (ValueError, OSError):
                 pass
         _teardown()
+
+
+def adopt_weights(port: int | None = None) -> tuple[str, str]:
+    """Read back which DiT the pod actually downloaded, and use that one.
+
+    The pod chooses its own tier, because the client asks for a prioritised list
+    of GPUs — the good ones are scarce — and so does not know what it got until
+    it has it. Assuming instead of asking is how a run loads a 66 GB bf16 model
+    onto a 48 GB card: it rents, downloads for twelve minutes, and only then
+    fails.
+
+    ComfyUI enumerates what is on disk, so this is the pod telling us rather
+    than the two sides sharing a guess.
+    """
+    port = int(port or os.environ.get("COMFY_PORT") or 8189)
+    try:
+        with urllib.request.urlopen(
+            f"http://127.0.0.1:{port}/object_info/UNETLoader", timeout=30
+        ) as resp:
+            info = json.loads(resp.read().decode())
+    except Exception as exc:
+        raise RemoteError(f"Could not ask the pod what it downloaded: {exc}") from exc
+
+    found: list[str] = []
+    for spec in info.values():
+        for kind in ("required", "optional"):
+            entry = (spec.get("input", {}).get(kind) or {}).get("unet_name")
+            if isinstance(entry, list) and entry and isinstance(entry[0], list):
+                found = [str(x) for x in entry[0]]
+    minimax = [f for f in found if "minimax" in f.lower()]
+    if not minimax:
+        raise RemoteError(
+            "The pod has no MiniMax DiT — provisioning did not finish, or the "
+            f"weights are under another name. Saw: {found[:8]}"
+        )
+
+    for tier in runpod_cfg().get("weight_tiers") or []:
+        name = str(tier.get("unet") or "")
+        if name in minimax:
+            loader = str(tier.get("unet_loader") or "UNETLoader")
+            os.environ["CM_UNET"] = name
+            os.environ["CM_UNET_LOADER"] = loader
+            current_reporter().log(f"  pod provisioned {name} ({loader})")
+            return name, loader
+
+    # Something is there but not a tier we know; use it rather than fail, and
+    # say so, because the alternative is discarding a finished download.
+    name = minimax[0]
+    loader = "UnetLoaderGGUF" if name.endswith(".gguf") else "UNETLoader"
+    os.environ["CM_UNET"] = name
+    os.environ["CM_UNET_LOADER"] = loader
+    current_reporter().log(f"  pod provisioned {name} — not a configured tier, using it anyway")
+    return name, loader
 
 
 def status_lines() -> list[str]:

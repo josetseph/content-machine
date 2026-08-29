@@ -9,9 +9,11 @@ from content_machine import paths
 from content_machine.characters import character_token, load_character_prompt_map
 from content_machine.config import load_config
 from content_machine.llm_client import LLMClient
+from content_machine.profiles import active_profile
 from content_machine.llm_instructions import (
     DEFINITIVE_VISUAL_RULES,
     THUMBNAIL_PLANNING_RULES,
+    for_profile,
 )
 from content_machine.models import ThumbnailPlan
 from content_machine.project_style import load_project_style
@@ -167,7 +169,7 @@ def plan_thumbnail(
         LLMClient().require_configured_model()
 
         system = (
-            f"{THUMBNAIL_PLANNING_RULES} "
+            f"{for_profile(THUMBNAIL_PLANNING_RULES)} "
             f"{DEFINITIVE_VISUAL_RULES} {_JSON_ONLY}"
         )
         style_prompt = " ".join(str(style.get("style_prompt", "")).split()).strip()
@@ -392,7 +394,7 @@ def harden_thumbnail_positive(
                 count=1,
             )
         else:
-            prompt = f"{prompt} 3. Composition: {shot_clause}, 16:9."
+            prompt = f"{prompt} 3. Composition: {shot_clause}, {active_profile().aspect}."
 
     constraints = [_SAFE_ZONE_LOCK]
     if cast_count is not None and cast_count > 0:

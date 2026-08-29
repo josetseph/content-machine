@@ -33,7 +33,7 @@ POSITIVE_ONLY_RULES = (
 STILL_IMAGE_CONTEXT = (
     "You are planning STILL IMAGES for a YouTube video — one picture per scene, "
     "not video clips, not animation, not motion. Each output is a single text-to-image prompt "
-    "for one horizontal 16:9 frame. start/end are how long that picture stays on screen "
+    "for one __ORIENT__ __ASPECT__ frame. start/end are how long that picture stays on screen "
     "while narration plays."
 )
 
@@ -70,7 +70,7 @@ Z_IMAGE_SIX_PART_RULES = (
     "   - Where / when / mood in 1–2 short phrases. No prop dumps.\n"
     "\n"
     "3. Composition:\n"
-    "   - Camera angle, framing, subject placement, aspect ratio 16:9. Never leave framing "
+    "   - Camera angle, framing, subject placement, aspect ratio __ASPECT__. Never leave framing "
     "implicit. Multi-character: same ground plane, side by side / facing "
     "(no foreground-vs-midground depth staging).\n"
     "\n"
@@ -101,7 +101,7 @@ PROMPT_EXAMPLES = (
     "2. Scene:\\n"
     "Sunny dirt path through a meadow, bright midday mood.\\n"
     "3. Composition:\\n"
-    "Medium 16:9 shot, subject centered, eye-level.\\n"
+    "Medium __ASPECT__ shot, subject centered, eye-level.\\n"
     "4. Lighting:\\n"
     "Soft key light from above-left, gentle fill, clear silhouettes.\\n"
     "5. Style:\\n"
@@ -116,7 +116,7 @@ PROMPT_EXAMPLES = (
     "2. Scene:\\n"
     "A sunny meadow path with a clear blue sky.\\n"
     "3. Composition:\\n"
-    "Wide 16:9 two-shot, both on the same ground plane, eye-level.\\n"
+    "Wide __ASPECT__ two-shot, both on the same ground plane, eye-level.\\n"
     "4. Lighting:\\n"
     "Bright warm sunlight from the upper right, soft shadows to the left.\\n"
     "5. Style:\\n"
@@ -131,7 +131,7 @@ PROMPT_EXAMPLES = (
     "2. Scene:\\n"
     "Quiet before-the-race mood.\\n"
     "3. Composition:\\n"
-    "Wide 16:9 establishing shot, horizon-level, path in the lower third.\\n"
+    "Wide __ASPECT__ establishing shot, horizon-level, path in the lower third.\\n"
     "4. Lighting:\\n"
     "Soft natural daylight, long gentle shadows.\\n"
     "5. Style:\\n"
@@ -492,7 +492,7 @@ THUMBNAIL_PLANNING_RULES = (
     "- Subject MUST use Character A/B labels + [tokens] from the provided character list. "
     "Never rewrite appearance (fur/clothes/colors) — only pose/expression/placement. Put the "
     "chosen `emotion` on the focal character's face here, in concrete facial terms.\n"
-    "- Composition must be horizontal 16:9 (1280×720) and must state the chosen shot_type as "
+    "- Composition must be __ORIENT__ __ASPECT__ (__THUMB_SIZE__) and must state the chosen shot_type as "
     "real camera language (framing + distance + angle). Place the subject so the lettering you "
     "designed has somewhere to live — but never shrink, crop or remove the face to make room.\n"
     "- Style: paste the project style_prompt as-is — thumbnails must read as the SAME channel "
@@ -501,7 +501,7 @@ THUMBNAIL_PLANNING_RULES = (
     "disappears at thumbnail size; state the intensity words or the render will be muted.\n"
     "- Add a final 'Typography:' block that reproduces your `typography` direction in full and "
     "quotes overlay_text EXACTLY once, in double quotes.\n"
-    "- In Constraints: exact cast count ('ONLY these N characters'), accurate anatomy, 16:9.\n"
+    "- In Constraints: exact cast count ('ONLY these N characters'), accurate anatomy, __ASPECT__.\n"
     "- Maximize contrast and clarity at small sizes — strong focal point, readable faces.\n"
     "Do NOT write negative_prompt — turbo backends use ConditioningZeroOut at render time.\n"
 )
@@ -669,3 +669,36 @@ MOTION_BLOCKING_RULES = (
     "`hold` also carries the position lock: every figure stays where blocking put it until its "
     "scripted action.\n"
 )
+
+
+def for_profile(text: str) -> str:
+    """Bind aspect-dependent instruction text to the active output profile.
+
+    These rules, and the worked examples inside them, used to assert 16:9
+    outright. On a shorts run that produced scene text reading "Medium wide
+    16:9 shot" while the profile's own 9:16 framing clause sat beside it in the
+    same prompt — two contradictory framings, one prompt. The aspect is a
+    property of the profile, so it is read from the profile.
+    """
+    from content_machine.profiles import active_profile
+
+    profile = active_profile()
+    thumb = _thumbnail_size(profile)
+    return (
+        text.replace("__ASPECT__", profile.aspect)
+        .replace(
+            "__ORIENT__",
+            "vertical" if profile.height > profile.width else "horizontal",
+        )
+        .replace("__STILL_SIZE__", f"{profile.still_width}\u00d7{profile.still_height}")
+        .replace("__THUMB_SIZE__", thumb)
+    )
+
+
+def _thumbnail_size(profile) -> str:
+    from content_machine.config import load_config
+
+    thumb = (load_config().get("thumbnail") or {})
+    width = int(thumb.get("width") or profile.still_width)
+    height = int(thumb.get("height") or profile.still_height)
+    return f"{width}\u00d7{height}"

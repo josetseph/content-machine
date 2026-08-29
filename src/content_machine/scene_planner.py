@@ -24,6 +24,7 @@ from content_machine.cue_timing import (
 )
 from content_machine.llm_client import LLMClient
 from content_machine.llm_instructions import (
+    for_profile,
     DEFINITIVE_VISUAL_RULES,
     SCENE_CONTINUITY_RULES,
     SCENE_IMAGE_FIELD_GUIDE,
@@ -36,7 +37,7 @@ from content_machine.prompt_builder import collapse_inline_sheets_to_tokens
 
 _JSON_ONLY = "Return JSON only. No reasoning, planning, or markdown outside the JSON."
 
-_SCENE_DETAIL_SYSTEM = (
+_SCENE_DETAIL_SYSTEM_TEMPLATE = (
     "Plan ONE still-image scene for a YouTube video. "
     f"{STILL_IMAGE_CONTEXT} "
     f"{Z_IMAGE_PROMPT_RULES} "
@@ -61,6 +62,16 @@ _SCENE_DETAIL_SYSTEM = (
     "Do NOT describe motion, animation, or video — describe one still frame only. "
     f"{DEFINITIVE_VISUAL_RULES} {_JSON_ONLY}"
 )
+
+
+def _scene_detail_system() -> str:
+    """The scene-detail system prompt, bound to the active profile's aspect.
+
+    Built per call rather than at import: a module constant would freeze
+    whichever profile happened to be active when this module was first
+    imported, which is not necessarily the one being rendered.
+    """
+    return for_profile(_SCENE_DETAIL_SYSTEM_TEMPLATE)
 
 _STORY_BIBLE_SYSTEM = (
     "Compress a narration script into a SHORT visual story bible for still-image "
@@ -1168,7 +1179,7 @@ def _detail_one_scene(
         revision_note=revision_note,
     )
     user = json.dumps(payload, separators=(",", ":"))
-    data = LLMClient().complete_json(_SCENE_DETAIL_SYSTEM, user)
+    data = LLMClient().complete_json(_scene_detail_system(), user)
     detail = _extract_scene_detail(data)
     return _assemble_scene(
         detail,

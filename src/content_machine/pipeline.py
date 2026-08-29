@@ -280,7 +280,7 @@ def generate_voice_for_project(
         dest=dest,
         force=True,
     )
-    print(f"Wrote {path} ({elapsed:.1f}s)", flush=True)
+    print(f"Wrote {path} (synthesised in {elapsed:.1f}s)", flush=True)
     return path
 
 

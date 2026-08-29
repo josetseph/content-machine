@@ -793,7 +793,11 @@ def test_provisioning_fetches_paths_that_exist_in_the_repo():
     import content_machine.remote as rm
 
     body = (_P(rm.__file__).resolve().parents[2] / "scripts" / "provision_pod.sh").read_text()
-    assert "split_files/" not in body
+    # Comments may name the bad prefix — explaining it is the point. Code may not.
+    code = "\n".join(
+        line for line in body.splitlines() if not line.lstrip().startswith("#")
+    )
+    assert "split_files/" not in code
     for real in (
         "diffusion_models/minimax_h3_ref2va_bf16.safetensors",
         "diffusion_models/minimax_h3_ref2va_int8_convrot.safetensors",

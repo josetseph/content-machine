@@ -187,16 +187,6 @@ def test_dialogue_is_written_out_not_only_supplied_as_audio():
     assert shot.audios == [Path("/v/a.wav")]
 
 
-def test_dialogue_is_told_to_begin_at_the_start_of_the_shot():
-    """Padding the track with leading silence does not move the mouth — the
-    model starts at 0 s anyway — so the shot is cut to the line instead."""
-    assert "beginning at the very start of the shot" in _shot(voice=[_cue()]).prompt
-
-
-def test_a_speaking_shot_still_forbids_every_other_voice():
-    assert "No other figure speaks" in _shot(voice=[_cue()]).prompt
-
-
 def test_a_silent_shot_keeps_the_blanket_speech_ban():
     shot = _shot()
     assert shot.audios == []
@@ -227,3 +217,61 @@ def test_a_style_with_no_medium_is_still_refused():
         build_ref_prompt(
             _beat(), style={"style_prompt": "anime"}, characters=SHEETS, plates=PLATES
         )
+
+
+# --- optics -----------------------------------------------------------------
+
+
+def test_the_lens_is_an_observable_outcome_not_a_focal_length():
+    """The guidance is explicit that a model responds better to observable lens
+    results than to camera metadata — millimetres and f-stops are weak control,
+    a field of view plus a camera distance plus the visible outcome is strong."""
+    from content_machine.prompt_builder import optics_for
+
+    block = optics_for("tight close-up")
+    assert "diagonal field of view" in block
+    assert "camera 6 to 8 m away" in block
+    for banned in ("mm", "f/", "ISO"):
+        assert banned not in block
+
+
+def test_the_lens_follows_the_shot_type():
+    from content_machine.prompt_builder import optics_for
+
+    assert optics_for("tight close-up").startswith("18")
+    assert optics_for("medium portrait").startswith("29")
+    assert optics_for("wide two-shot").startswith("47")
+    assert optics_for("extreme wide landscape").startswith("84")
+
+
+def test_an_unnamed_framing_gets_the_least_opinionated_lens():
+    from content_machine.prompt_builder import optics_for
+
+    assert optics_for("").startswith("47")
+    assert optics_for("low angle").startswith("47")
+
+
+def test_the_document_carries_the_lens():
+    assert "diagonal field of view" in _shot().prompt
+
+
+# --- dialogue timing --------------------------------------------------------
+
+
+def test_the_line_is_told_to_start_immediately():
+    """Padding the track with leading silence does not move the mouth — the
+    model reads the reference from 0 s regardless — so the timing is stated."""
+    prompt = _shot(voice=[_cue()]).prompt
+    assert "within the first 0.3 seconds" in prompt
+
+
+def test_other_figures_are_told_to_keep_their_lips_still():
+    """A mouth moving through a whole clip for one short line, and speech from
+    figures never given any, are both failures the guidance names directly."""
+    prompt = _shot(voice=[_cue()]).prompt
+    assert "listens in silence with still lips" in prompt
+    assert "no offscreen or additional voice" in prompt
+
+
+def test_the_reference_is_declared_the_source_of_truth():
+    assert "100% matches the reference" in _shot().prompt

@@ -261,7 +261,7 @@ def test_a_speaking_shot_still_forbids_every_other_voice():
     """The permissive half has to be as tight as the forbidding half: told only
     that someone speaks, the model adds its own voices around them."""
     prompt = _doc([VoiceCue("A", "The Stork", Path("/p/v.wav"), "Hello.")]).prompt
-    assert "No other figure speaks, and no other voice is heard." in prompt
+    assert "listens in silence with still lips" in prompt
 
 
 def test_a_silent_shot_keeps_the_blanket_speech_ban():

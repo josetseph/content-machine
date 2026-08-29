@@ -443,6 +443,57 @@ class RefShot(NamedTuple):
     audios: list[Path] = []
 
 
+# Lens character, chosen from the shot type rather than asked for. The guidance
+# is explicit that a model "responds better to observable lens results than to
+# camera metadata" — millimetres and f-stops are weak control, while a diagonal
+# field of view, a camera distance and the visible outcome are strong. Derived
+# here rather than planned, because it is a lookup and an LLM asked for it would
+# sometimes answer "85mm".
+_OPTICS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (
+        ("close", "closeup", "close-up", "tight"),
+        "18\u00b0 diagonal field of view, classic telephoto character, camera 6 to 8 m "
+        "away. Close framing achieved through lens reach, not physical proximity. "
+        "Strong background compression, razor focus on the eyes, background melting "
+        "into soft bokeh.",
+    ),
+    (
+        ("medium close", "mid", "medium", "portrait", "over-the-shoulder"),
+        "29\u00b0 diagonal field of view, short telephoto portrait character, camera 4 "
+        "to 6 m away. Subject razor-sharp and popping from the environment, "
+        "background compressed and softly dissolved behind them.",
+    ),
+    (
+        ("wide", "two-shot", "establishing", "full"),
+        "47\u00b0 diagonal field of view, standard normal lens character, camera 3 to "
+        "5 m away, natural human-eye perspective. No obvious distortion, natural "
+        "proportions, background readable but not exaggerated.",
+    ),
+    (
+        ("very wide", "extreme wide", "landscape", "vista", "environmental"),
+        "84\u00b0 diagonal field of view, classic wide-angle character, camera 1 to "
+        "1.5 m from the nearest subject. Foreground presence larger and closer, "
+        "environment visible to the frame edges, deep readable space, straight lines "
+        "rectilinear with no fisheye curve.",
+    ),
+)
+
+
+def optics_for(shot: str) -> str:
+    """The lens description for a shot type, as an observable outcome.
+
+    Falls back to the standard normal: a shot that names no framing is almost
+    always a plain one, and 47\u00b0 is the least opinionated answer.
+    """
+    text = " ".join(str(shot or "").lower().split())
+    best: tuple[int, str] | None = None
+    for keys, block in _OPTICS:
+        for key in keys:
+            if key in text and (best is None or len(key) > best[0]):
+                best = (len(key), block)
+    return best[1] if best else _OPTICS[2][1]
+
+
 def identity_anchor(sheet: str, limit: int = 200) -> str:
     """A few named details, not a description.
 
@@ -502,9 +553,11 @@ def build_ref_prompt(
                 ordered.append(Path(plate))
                 picture_of[fig.character] = len(ordered)
             n = picture_of[fig.character]
+            state = f" {fig.anchor}." if getattr(fig, "anchor", "") else ""
             subjects.append(
-                f"<Picture {n}> defines {label} ({speaker_of[fig.handle]}): {anchor} "
-                "Preserve that build, marking, colouring and wardrobe exactly."
+                f"<Picture {n}> defines {label} ({speaker_of[fig.handle]}): {anchor}"
+                f"{state} 100% matches the reference — it is the source of truth "
+                "for face, body, proportions and markings."
             )
         elif anchor:
             subjects.append(f"{label} ({speaker_of[fig.handle]}): {anchor}")
@@ -526,6 +579,7 @@ def build_ref_prompt(
             "The first frame already contains every figure, in position: "
             + " ".join(_sentence(f.line()) for f in beat.blocking)
         )
+    described.append(optics_for(beat.shot))
     camera = ". ".join(x.rstrip(". ") for x in (beat.shot, beat.camera) if x)
     framing = framing_clause()
     if camera or framing:
@@ -548,10 +602,17 @@ def build_ref_prompt(
             spoken = f" <d>[English] {line}</d>" if line else ""
             described.append(
                 f"{cue.handle} ({sid}) speaks with natural lip movement, matching "
-                f"<Audio {i}> in timbre and pace, beginning at the very start of "
-                f"the shot:{spoken}"
+                f"<Audio {i}> in timbre and pace. The line begins within the first "
+                f"0.3 seconds of the shot and is the only thing said:{spoken}"
             )
-        described.append("No other figure speaks, and no other voice is heard.")
+        # Lips still when not speaking, and no invented voices. Both are in the
+        # guidance verbatim, and both are failures we have seen: a mouth moving
+        # through a whole clip for one short line, and speech from figures who
+        # were never given any.
+        described.append(
+            "Every other figure listens in silence with still lips, and no "
+            "offscreen or additional voice is heard."
+        )
     else:
         described.append(_NO_SPEECH_LOCK)
 

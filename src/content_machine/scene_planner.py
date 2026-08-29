@@ -196,7 +196,7 @@ def regenerate_scene_prompt(
 
         if not project_chars:
             raise RuntimeError(
-                f"No characters in {project_dir / 'characters'}. Run plan-characters first."
+                f"No characters in {paths.characters_dir(project_dir)}. Run plan-characters first."
             )
 
         LLMClient().require_configured_model()

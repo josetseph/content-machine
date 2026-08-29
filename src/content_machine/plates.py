@@ -254,7 +254,7 @@ def generate_plates(
     characters = load_character_prompt_map(project_dir)
     if not characters:
         raise RuntimeError(
-            f"No character sheets in {project_dir / 'characters'}. "
+            f"No character sheets in {paths.characters_dir(project_dir)}. "
             "Run: content-machine plan-characters <project>"
         )
 
@@ -312,14 +312,14 @@ def generate_plates(
             for job in stale
         }
         print(f"Generating {len(stale)} character plate(s)...", flush=True)
-        paths = client.generate_images_batch(
+        produced = client.generate_images_batch(
             stale,
             out_dir,
             force=True,  # staleness is decided above, by signature, not by mtime
             project_dir=project_dir,
             dest_overrides=overrides,
         )
-        for job, path in zip(stale, paths):
+        for job, path in zip(stale, produced):
             name = names_by_file[job.filename]
             fresh[name] = path
             manifest[slugify(name)] = {

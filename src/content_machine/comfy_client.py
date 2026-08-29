@@ -477,7 +477,7 @@ class ComfyClient:
             if key not in branch_src:
                 raise RuntimeError(f"diffusion_patch missing {key!r}.")
 
-        paths = conditioning_paths or {}
+        produced = conditioning_paths or {}
         wf: dict[str, Any] = {}
         for nid in _SHARED_DIFFUSION_IDS:
             if nid in template:
@@ -506,7 +506,7 @@ class ComfyClient:
                 wf, template, branch_src, _DIFFUSION_BRANCH_KEYS, i
             )
 
-            cond_path = paths.get(job.filename)
+            cond_path = produced.get(job.filename)
             if not cond_path:
                 raise FileNotFoundError(
                     f"No conditioning path for {job.filename!r} "
@@ -568,7 +568,7 @@ class ComfyClient:
             if key not in branch_src:
                 raise RuntimeError(f"vae_patch missing {key!r}.")
 
-        paths = latent_paths or {}
+        produced = latent_paths or {}
         wf: dict[str, Any] = {}
         if "127" in template:
             wf["127"] = copy.deepcopy(template["127"])
@@ -578,7 +578,7 @@ class ComfyClient:
                 wf, template, branch_src, _VAE_BRANCH_KEYS, i
             )
 
-            lat_path = paths.get(job.filename)
+            lat_path = produced.get(job.filename)
             if not lat_path:
                 raise FileNotFoundError(
                     f"No latent path for {job.filename!r} "
@@ -1150,14 +1150,14 @@ class ComfyClient:
     ) -> tuple[Path, float]:
         """Render one still through CLIP → diffusion → VAE (single-job batch)."""
         start = time.time()
-        paths = self.generate_images_batch(
+        produced = self.generate_images_batch(
             [job],
             dest.parent,
             force=force,
             project_dir=project_dir,
             dest_overrides={job.filename: dest},
         )
-        return paths[0], time.time() - start
+        return produced[0], time.time() - start
 
     def generate_images_batch(
         self,

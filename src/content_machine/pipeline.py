@@ -99,11 +99,11 @@ def generate_images(
         f"=== generate-images ({backend_name}, {motion_mode}, {len(jobs)} jobs) ==="
     )
     images_dir = images_dir_for(project_dir)
-    paths = client.generate_images_batch(
+    produced = client.generate_images_batch(
         jobs, images_dir, force=force, benchmark=benchmark, project_dir=project_dir
     )
-    write_image_manifest(project_dir, motion_mode, jobs, paths)
-    return paths
+    write_image_manifest(project_dir, motion_mode, jobs, produced)
+    return produced
 
 
 def load_scene_manifest(project_dir: Path):
@@ -460,16 +460,16 @@ def generate_all_images(
         flush=True,
     )
     images_dir = images_dir_for(project_dir)
-    paths = client.generate_images_batch(
+    produced = client.generate_images_batch(
         jobs,
         images_dir,
         force=force,
         project_dir=project_dir,
         dest_overrides={"thumbnail": thumb_render},
     )
-    scene_paths = paths[:-1]
+    scene_paths = produced[:-1]
     # Caption goes on after the render so it is spelled by a font, not the model.
-    apply_overlay_text(project_dir, load_thumbnail_plan(project_dir), paths[-1])
+    apply_overlay_text(project_dir, load_thumbnail_plan(project_dir), produced[-1])
     write_image_manifest(project_dir, motion_mode, scene_jobs, scene_paths)
     print(
         f"=== generate-all-images complete "

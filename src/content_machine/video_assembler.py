@@ -71,7 +71,7 @@ def assemble_video(
         write_captions = cap_settings.enabled
         burn_captions = cap_settings.enabled and cap_settings.burn
 
-    clips_dir = project_dir / "clips" / motion_mode
+    clips_dir = paths.segments_dir(project_dir) / motion_mode
     img_dir = images_dir_for(project_dir)
     clips_dir.mkdir(parents=True, exist_ok=True)
 

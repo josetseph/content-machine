@@ -24,6 +24,10 @@ OLD_NAMES = {
     "story_bible.json", "aligned_timing.json", "whisper_raw.json",
     "audio.mp3", "output.mp4", "soundtrack.flac", "youtube_upload.json",
     "image_manifests", "captions_overlay", "thumbnails", "comfy",
+    # Added after one of these turned up in a log line, printing a path that no
+    # longer exists — the file was written correctly, the message lied about it.
+    "style.yaml", "style_brief.txt", "turns.json", "profile.txt",
+    "characters", "voices", "music", "clips", "logs", "plates.json",
 }
 PROJECT_VARS = {"project_dir", "project", "tmp_path", "proj"}
 
@@ -160,3 +164,28 @@ def test_profile_thumbnails_move_out_of_their_own_tree(tmp_path):
     paths.migrate(tmp_path)
     assert paths.thumbnail(tmp_path, "landscape").exists()
     assert paths.thumbnail_raw(tmp_path, "landscape").exists()
+
+
+@pytest.mark.parametrize("module", sorted(p.name for p in SRC.glob("*.py")))
+def test_no_local_variable_shadows_the_paths_module(module: str):
+    """A local named `paths` silently turns paths.foo() into an attribute lookup
+    on whatever it holds — which is a NameError at best and the wrong directory
+    at worst."""
+    if module == "paths.py":
+        pytest.skip("this is the module")
+    tree = ast.parse((SRC / module).read_text())
+    if not any(
+        isinstance(n, ast.ImportFrom)
+        and n.module == "content_machine"
+        and any(a.name == "paths" for a in n.names)
+        for n in ast.walk(tree)
+    ):
+        pytest.skip("does not import paths")
+    bad = [
+        n.lineno
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Assign)
+        for t in n.targets
+        if isinstance(t, ast.Name) and t.id == "paths"
+    ]
+    assert not bad, f"{module}: local `paths` assigned at line(s) {bad}"

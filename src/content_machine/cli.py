@@ -275,7 +275,7 @@ def plan_style_cmd(
     )
     log_artifact(paths.style(project_dir), note=f"style name={style.get('name')}")
     click.echo(
-        f"Wrote {project_dir / 'style.yaml'} (name={style.get('name')})"
+        f"Wrote {paths.style(project_dir)} (name={style.get('name')})"
     )
 
 
@@ -356,7 +356,7 @@ def plan_characters_cmd(project_dir: Path, force: bool) -> None:
     chars = plan_characters_from_script(project_dir, force=force)
     for path in sorted((paths.characters_dir(project_dir)).glob("*.yaml")):
         log_artifact(path)
-    click.echo(f"Planned {len(chars)} characters in {project_dir / 'characters'}")
+    click.echo(f"Planned {len(chars)} characters in {paths.characters_dir(project_dir)}")
 
 
 @main.group("remote")
@@ -496,12 +496,12 @@ def generate_images_cmd(
     force: bool,
 ) -> None:
     """Generate one still per scene into images/ (backend from config)."""
-    paths = generate_images(
+    produced = generate_images(
         project_dir,
         motion_mode=default_motion_mode(),
         force=force,
     )
-    click.echo(f"Generated {len(paths)} images")
+    click.echo(f"Generated {len(produced)} images")
 
 
 @main.command("regenerate-image")
@@ -789,11 +789,11 @@ def generate_clips_cmd(project_dir: Path, force: bool, preview: bool) -> None:
     """Render planned beats as clips, conditioned on the character plates."""
     from content_machine.pipeline import render_clips
 
-    paths = render_clips(project_dir, force=force, preview=preview)
-    for path in paths:
+    produced = render_clips(project_dir, force=force, preview=preview)
+    for path in produced:
         if path.exists():
             log_artifact(path)
-    click.echo(f"Rendered {sum(1 for p in paths if p.exists())}/{len(paths)} clips")
+    click.echo(f"Rendered {sum(1 for p in produced if p.exists())}/{len(produced)} clips")
 
 
 @main.command("generate-music")
@@ -803,10 +803,10 @@ def generate_clips_cmd(project_dir: Path, force: bool, preview: bool) -> None:
 @_with_project_log("generate-music")
 def generate_music_cmd(project_dir: Path, force: bool, no_mix: bool) -> None:
     """Render music cues via ComfyUI, then mix the ducked soundtrack."""
-    paths = generate_music(project_dir, force=force)
-    for path in paths:
+    rendered = generate_music(project_dir, force=force)
+    for path in rendered:
         log_artifact(path)
-    click.echo(f"Rendered {len(paths)} cues into {project_dir / 'music'}")
+    click.echo(f"Rendered {len(rendered)} cues into {paths.music_dir(project_dir)}")
     if not no_mix:
         mixed = build_soundtrack(project_dir, force=force)
         log_artifact(mixed)

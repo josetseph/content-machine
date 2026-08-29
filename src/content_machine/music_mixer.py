@@ -76,7 +76,7 @@ def _trim_to(src: Path, dest: Path, seconds: float) -> Path:
 def build_music_bed(project_dir: Path, plan: MusicPlan, dest: Path) -> Path:
     """Concatenate narration cues into one continuous bed with crossfades."""
     reporter = current_reporter()
-    work = Path(project_dir) / "music" / "_work"
+    work = paths.build_dir(project_dir) / "_work"
     work.mkdir(parents=True, exist_ok=True)
 
     trimmed: list[Path] = []
@@ -231,7 +231,7 @@ def build_soundtrack(
     narration_seconds = get_audio_duration(narration)
     tail = outro_seconds(plan)
 
-    work = project_dir / "music" / "_work"
+    work = paths.build_dir(project_dir) / "_work"
     work.mkdir(parents=True, exist_ok=True)
     bed = build_music_bed(project_dir, plan, work / "bed.flac")
     sfx = (

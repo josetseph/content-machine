@@ -15,7 +15,10 @@ sample time, which on this hardware is an expensive way to learn it.
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
+
+from content_machine.audio_utils import find_ffmpeg
 
 import pytest
 
@@ -1034,8 +1037,19 @@ def test_progress_collects_each_clip_as_it_lands(monkeypatch, tmp_path):
     )
 
     def _pull(pod, remote, local):
+        # A real, playable clip: collection now probes what it pulled, because
+        # a stub that merely exists is what put two unplayable files on disk
+        # and marked them current.
         local.parent.mkdir(parents=True, exist_ok=True)
-        local.write_bytes(b"mp4")
+        subprocess.run(
+            [
+                find_ffmpeg(), "-y", "-loglevel", "error",
+                "-f", "lavfi", "-i", "color=c=black:s=64x64:d=3.04",
+                "-pix_fmt", "yuv420p", str(local),
+            ],
+            check=True,
+            capture_output=True,
+        )
         return local
 
     monkeypatch.setattr("content_machine.remote.pull", _pull)

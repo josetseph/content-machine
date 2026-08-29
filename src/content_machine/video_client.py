@@ -36,6 +36,8 @@ phase in this codebase is — the LoadImage nodes are built per reference.
 
 from __future__ import annotations
 
+import subprocess
+
 import hashlib
 import json
 import os
@@ -693,6 +695,44 @@ def _phase_render(
         )
 
 
+def _clip_is_complete(path: Path, beat: MotionBeat) -> bool:
+    """Is this file a playable clip of about the length the beat asked for?
+
+    Probed rather than sized: a truncated mp4 can be any size, and the only
+    reliable question is whether a decoder will open it and agree about how long
+    it is. Tolerance is deliberately loose — the frame grid rounds durations, so
+    this is checking for a stub, not auditing the encoder.
+    """
+    from content_machine.audio_utils import find_ffprobe
+
+    if not path.exists() or path.stat().st_size < 1024:
+        return False
+    try:
+        out = subprocess.run(
+            [
+                find_ffprobe(), "-v", "error",
+                "-show_entries", "format=duration",
+                "-of", "default=nw=1:nk=1",
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+    except (subprocess.SubprocessError, OSError, RuntimeError):
+        return False
+    if out.returncode != 0:
+        return False
+    try:
+        seconds = float((out.stdout or "").strip())
+    except ValueError:
+        return False
+    expected = float(beat.seconds)
+    if seconds <= 0:
+        return False
+    return abs(seconds - expected) <= max(0.75, expected * 0.25)
+
+
 def _collect_clip(
     pod: Any,
     watch: PhaseArtifacts,
@@ -717,6 +757,16 @@ def _collect_clip(
             return False
         dest = clip_path(project_dir, beat.scene_id)
         if pull(pod, found, dest) is None:
+            return False
+        # A clip is "there" the instant ComfyUI creates the container, well
+        # before it writes the moov atom that makes it playable. Collection used
+        # to pull on existence alone and stamp the signature immediately, so two
+        # 48-byte stubs were recorded as finished clips — logged at "0.0 MB",
+        # marked current so a resume would skip them, and found only at
+        # assembly, an hour after the pod that could have re-rendered them was
+        # deleted. Unreadable means not ready: drop it and try again next poll.
+        if not _clip_is_complete(dest, beat):
+            dest.unlink(missing_ok=True)
             return False
     except Exception as exc:  # noqa: BLE001 - collection must not end a render
         reporter.log(f"    (could not collect scene {beat.scene_id} yet: {exc})")

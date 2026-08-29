@@ -781,3 +781,37 @@ def test_provisioning_uses_the_current_huggingface_cli():
     body = (_P(rm.__file__).resolve().parents[2] / "scripts" / "provision_pod.sh").read_text()
     assert "command -v hf " in body
     assert '"$HF_BIN" download' in body
+
+
+def test_provisioning_fetches_paths_that_exist_in_the_repo():
+    """The first version invented a `split_files/` prefix — every download 404'd,
+    and had it worked it would have nested each directory inside itself. The
+    repo's own layout already matches ComfyUI's, so the model root is the
+    destination and the paths are the repo's."""
+    from pathlib import Path as _P
+
+    import content_machine.remote as rm
+
+    body = (_P(rm.__file__).resolve().parents[2] / "scripts" / "provision_pod.sh").read_text()
+    assert "split_files/" not in body
+    for real in (
+        "diffusion_models/minimax_h3_ref2va_bf16.safetensors",
+        "diffusion_models/minimax_h3_ref2va_int8_convrot.safetensors",
+        "text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+        "vae/minimax_h3_video_vae_fp16.safetensors",
+        "vae/minimax_h3_audio_vae_fp32.safetensors",
+    ):
+        assert real in body, real
+
+
+def test_the_configured_tiers_match_what_provisioning_downloads():
+    """The pod picks the file and the client reads back what landed, so a config
+    tier naming something provisioning never fetches is a silent mismatch."""
+    from pathlib import Path as _P
+
+    import content_machine.remote as rm
+    from content_machine.config import load_config
+
+    body = (_P(rm.__file__).resolve().parents[2] / "scripts" / "provision_pod.sh").read_text()
+    for tier in load_config()["runpod"]["weight_tiers"]:
+        assert tier["unet"] in body, f"{tier['unet']} is configured but never downloaded"

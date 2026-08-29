@@ -82,14 +82,11 @@ runpod:
   # avoid; better to fail and wait for a bigger card.
   weight_tiers:
     - min_vram_gb: 80
-      unet: minimax_h3_ref2va_bf16.safetensors
+      unet: minimax_h3_ref2va_bf16.safetensors        # 66.3 GB
       unet_loader: UNETLoader
-      hf_file: split_files/diffusion_models/minimax_h3_ref2va_bf16.safetensors
     - min_vram_gb: 44
-      unet: minimax_h3_ref2va_Q8_0.gguf
-      unet_loader: UnetLoaderGGUF
-      hf_repo: QuantStack/MiniMax-H3-GGUF
-      hf_file: minimax_h3_ref2va_Q8_0.gguf
+      unet: minimax_h3_ref2va_int8_convrot.safetensors  # 34.0 GB
+      unet_loader: UNETLoader
   # No network volume: weights are pulled on boot (~12 min) rather than parked.
   # Break-even against a 150 GB volume is around 31 runs a month, and the volume
   # also pins you to one datacenter — which is the worse cost when the cards you

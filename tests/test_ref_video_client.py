@@ -830,12 +830,16 @@ def test_the_pod_image_supports_the_gpus_we_rent():
     from content_machine.config import load_config
 
     image = load_config()["runpod"]["image"]
-    m = re.search(r"cu(\d)(\d)(\d)\d?", image) or re.search(r"cuda(\d+)\.(\d+)", image)
-    assert m, f"cannot read a CUDA version from {image!r}"
-    if image.count(".") and "cuda" in image:
-        major, minor = int(m.group(1)), int(m.group(2))
+    # Tags carry the version either as cu1290 or as cuda12.9.
+    packed = re.search(r"cu(\d{4})", image)
+    dotted = re.search(r"cuda(\d+)\.(\d+)", image)
+    if packed:
+        digits = packed.group(1)
+        major, minor = int(digits[:2]), int(digits[2])
+    elif dotted:
+        major, minor = int(dotted.group(1)), int(dotted.group(2))
     else:
-        major, minor = int(m.group(1)), int(m.group(2) + m.group(3)) // 10
+        raise AssertionError(f"cannot read a CUDA version from {image!r}")
     assert (major, minor) >= (12, 8), (
         f"{image} is CUDA {major}.{minor}; Blackwell needs 12.8+"
     )

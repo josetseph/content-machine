@@ -35,8 +35,13 @@ if [ ! -d "$COMFY_DIR/custom_nodes/model-phase-sync" ]; then
     "$COMFY_DIR/custom_nodes/model-phase-sync"
 fi
 
-pip install --no-cache-dir "huggingface_hub[hf_transfer]" >/dev/null 2>&1 || true
+pip install --no-cache-dir -U "huggingface_hub[hf_transfer]" >/dev/null 2>&1 || true
 export HF_HUB_ENABLE_HF_TRANSFER=1
+# `huggingface-cli` is deprecated: it prints a hint and exits non-zero, which
+# looks exactly like a failed download. Prefer `hf`, fall back only if absent.
+HF_BIN=$(command -v hf || command -v huggingface-cli || echo "")
+[ -n "$HF_BIN" ] || { log "no HuggingFace CLI on the pod"; exit 1; }
+log "using $HF_BIN"
 
 # --- weights ---------------------------------------------------------------
 
@@ -48,8 +53,15 @@ fetch() {  # repo file dest
     log "have $(basename "$file")"; return 0
   fi
   log "fetching $(basename "$file")"
-  huggingface-cli download "$repo" "$file" --local-dir "$dest" --quiet \
-    || { log "FAILED $file"; return 1; }
+  # Output is captured so a failure reports the reason rather than a bare FAILED
+  # — the first run of this lost twenty minutes to a deprecation notice that
+  # looked identical to a missing file.
+  local out
+  if ! out=$("$HF_BIN" download "$repo" "$file" --local-dir "$dest" 2>&1); then
+    log "FAILED $file"
+    echo "$out" | tail -n 4 | sed 's/^/[provision]   /'
+    return 1
+  fi
 }
 
 # The DiT that fits THIS card. The client asks for a prioritised list of GPUs

@@ -738,3 +738,46 @@ def test_a_provisioning_timeout_reports_what_the_pod_said(monkeypatch):
     monkeypatch.setattr(rm, "provision_log", lambda *a, **k: "FAILED minimax_h3_ref2va_bf16")
     with _pytest.raises(rm.RemoteError, match="FAILED minimax"):
         rm.wait_comfy(port=1, timeout=0.01, pod=pod)
+
+
+def test_a_dead_provisioning_script_ends_the_wait_immediately(monkeypatch):
+    """Waiting on ComfyUI alone cannot tell "still pulling 117 GB" from "died
+    twenty minutes ago". Resolving that by timeout costs forty minutes of a
+    rented GPU; the script exits on failure, so its absence is the answer."""
+    import pytest as _pytest
+
+    import content_machine.remote as rm
+
+    pod = rm.Pod(id="p", name="p", raw={"publicIp": "1.2.3.4", "portMappings": {"22": 22}})
+    monkeypatch.setattr(rm, "provisioning_alive", lambda *a, **k: False)
+    monkeypatch.setattr(rm, "provision_log", lambda *a, **k: "FAILED minimax_h3_ref2va_bf16")
+    # A clock that advances, so the loop can reach the liveness check. Freezing
+    # it makes wait_comfy spin forever, which is a bad test rather than a bug.
+    ticks = iter([0, 0, 100, 200, 300, 400, 500])
+    monkeypatch.setattr(rm.time, "time", lambda: next(ticks, 500))
+    monkeypatch.setattr(rm.time, "sleep", lambda *_a: None)
+    with _pytest.raises(rm.RemoteError, match="Provisioning exited"):
+        rm.wait_comfy(port=1, timeout=600, pod=pod)
+
+
+def test_a_flaky_liveness_check_does_not_kill_a_healthy_run():
+    """One dropped ssh must not abort a provisioning that is going fine."""
+    from unittest.mock import patch
+
+    import content_machine.remote as rm
+
+    pod = rm.Pod(id="p", name="p", raw={"publicIp": "1.2.3.4", "portMappings": {"22": 22}})
+    with patch("content_machine.remote.subprocess.run", side_effect=OSError("boom")):
+        assert rm.provisioning_alive(pod) is True
+
+
+def test_provisioning_uses_the_current_huggingface_cli():
+    """huggingface-cli is deprecated: it prints a hint and exits non-zero, which
+    is indistinguishable from a failed download. Twenty minutes went to that."""
+    from pathlib import Path as _P
+
+    import content_machine.remote as rm
+
+    body = (_P(rm.__file__).resolve().parents[2] / "scripts" / "provision_pod.sh").read_text()
+    assert "command -v hf " in body
+    assert '"$HF_BIN" download' in body

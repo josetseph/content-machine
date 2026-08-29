@@ -343,6 +343,24 @@ def provision(pod: Pod) -> None:
     reporter.log("  provisioning started (ComfyUI + ~117 GB of weights)")
 
 
+def provisioning_alive(pod: Pod) -> bool:
+    """Whether the provisioning script is still running on the pod.
+
+    Waiting on ComfyUI alone cannot tell the difference between "still pulling
+    117 GB" and "died twenty minutes ago", and the timeout that eventually
+    resolves it is forty minutes of a rented GPU. The script exits on failure,
+    so its absence is the answer.
+    """
+    try:
+        out = subprocess.run(
+            ["ssh", *_ssh_base(pod), "pgrep -f provision.sh >/dev/null && echo alive || echo gone"],
+            capture_output=True, text=True, timeout=45,
+        )
+        return "alive" in (out.stdout or "")
+    except Exception:  # noqa: BLE001 - a flaky check must not end a good run
+        return True
+
+
 def provision_log(pod: Pod, lines: int = 25) -> str:
     """The tail of the pod's provisioning log, for when something went wrong."""
     try:
@@ -374,6 +392,14 @@ def wait_comfy(port: int | None = None, timeout: float = 2400.0, pod: Pod | None
                 reporter.log("    waiting for provisioning (weights are ~117 GB)…")
                 told = True
             time.sleep(15)
+            # Fail as soon as provisioning stops, rather than serving out the
+            # full timeout against a pod that has already given up.
+            if pod is not None and time.time() - started > 90 and not provisioning_alive(pod):
+                raise RemoteError(
+                    "Provisioning exited without starting ComfyUI.\n"
+                    f"Last lines from the pod:\n{provision_log(pod)}\n"
+                    "The pod is being released; nothing is left billing."
+                )
     detail = provision_log(pod) if pod is not None else ""
     raise RemoteError(
         f"ComfyUI did not answer within {timeout / 60:.0f} min.\n"

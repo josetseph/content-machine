@@ -87,6 +87,8 @@ def plan_style_from_brief(
             "Return JSON only with this shape:\n"
             "{\n"
             '  "name": "short_slug",\n'
+            '  "medium": "the physical thing the picture IS — material and how it '
+            'was made, not its genre",\n'
             '  "style_prompt": "compact Style north star: one art direction + '
             'color grade + texture target",\n'
             '  "director_defaults": "optional short lighting/composition preferences",\n'
@@ -178,6 +180,18 @@ def _slugify(text: str) -> str:
 def _validate_style(style: dict[str, Any]) -> None:
     if not style.get("style_prompt"):
         raise RuntimeError("LLM style planning returned empty style_prompt.")
+    if not style.get("medium"):
+        # Checked here rather than where it is read. Every clip prompt needs it,
+        # so an empty medium is fatal — but only at render time, which on a
+        # motion run is most of an hour of planning later. This is the cheap
+        # place to find it.
+        raise RuntimeError(
+            "LLM style planning returned an empty `medium`. It names the physical "
+            "thing the picture is (e.g. '2D hand-drawn cel animation'), and "
+            "without it every clip renders as 3D CGI whatever the style says. "
+            "Re-run plan-style, or pick a template with --style (they all "
+            "carry one)."
+        )
     cp = style.get("character_planning") or {}
     if not cp.get("guide"):
         raise RuntimeError("LLM style planning returned empty character_planning.guide.")

@@ -677,3 +677,36 @@ def test_the_tiers_stop_before_quantisation_starts_to_cost():
     for tier in load_config()["runpod"]["weight_tiers"]:
         name = tier["unet"].lower()
         assert "q5" not in name and "q4" not in name and "q3" not in name
+
+
+# --- pod shape -------------------------------------------------------------
+
+
+def test_ssh_reads_the_documented_port_mapping_shape():
+    """RunPod documents portMappings as an object, {"22": 10341}. A list-shaped
+    reader does not fail on the type at the top — it fails several frames down
+    with an AttributeError, after the pod is already rented and billing."""
+    from content_machine.remote import Pod
+
+    pod = Pod(id="p", name="p", raw={"publicIp": "1.2.3.4", "portMappings": {"22": 10341}})
+    assert pod.ssh() == ("1.2.3.4", 10341)
+
+
+def test_ssh_is_none_until_the_port_is_published():
+    """wait_running polls on this, so "not yet" has to be a value, not a crash."""
+    from content_machine.remote import Pod
+
+    for raw in ({"publicIp": None, "portMappings": None},
+                {"publicIp": "1.2.3.4", "portMappings": {}},
+                {"publicIp": None, "portMappings": {"22": 10341}}):
+        assert Pod(id="p", name="p", raw=raw).ssh() is None
+
+
+def test_ssh_still_tolerates_a_list_shape():
+    from content_machine.remote import Pod
+
+    pod = Pod(id="p", name="p", raw={
+        "publicIp": "1.2.3.4",
+        "portMappings": [{"privatePort": 22, "publicPort": 2222}],
+    })
+    assert pod.ssh() == ("1.2.3.4", 2222)

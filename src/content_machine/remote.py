@@ -108,14 +108,27 @@ class Pod:
         return str(self.raw.get("machine", {}).get("gpuTypeId") or self.raw.get("gpuTypeId") or "?")
 
     def ssh(self) -> tuple[str, int] | None:
-        """Public host and port for port 22, once RunPod has assigned one."""
-        for p in self.raw.get("portMappings") or []:
-            if str(p.get("privatePort")) == "22":
-                return str(p.get("ip") or self.raw.get("publicIp")), int(p["publicPort"])
+        """Public host and port for port 22, once RunPod has assigned one.
+
+        ``portMappings`` is documented as an object — ``{"22": 10341}`` — not a
+        list of records. Iterating it yields its keys, which are strings, so a
+        list-shaped reader does not fail on the wrong type at the top: it fails
+        with an AttributeError several frames down, after the pod is already
+        rented. The list form is still tolerated in case the shape ever changes.
+        """
         ip = self.raw.get("publicIp")
-        ports = self.raw.get("portMappings") or {}
-        if isinstance(ports, dict) and ip and "22" in ports:
-            return str(ip), int(ports["22"])
+        ports = self.raw.get("portMappings")
+        if isinstance(ports, dict):
+            public = ports.get("22") or ports.get(22)
+            if ip and public:
+                return str(ip), int(public)
+            return None
+        if isinstance(ports, list):
+            for entry in ports:
+                if not isinstance(entry, dict):
+                    continue
+                if str(entry.get("privatePort")) == "22" and entry.get("publicPort"):
+                    return str(entry.get("ip") or ip), int(entry["publicPort"])
         return None
 
 

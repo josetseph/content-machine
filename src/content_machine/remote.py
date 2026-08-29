@@ -332,10 +332,15 @@ def provision(pod: Pod) -> None:
         f"CM_IDLE_MINUTES={int(cfg.get('idle_shutdown_minutes') or 20)} "
         f"CM_MAX_HOURS={int(cfg.get('max_hours') or 12)}"
     )
+    # setsid and a closed stdin, not just `&`. ssh holds the session open until
+    # nothing inherits its file descriptors, so a plain background job leaves the
+    # command hanging until the client's timeout — which then tears down a pod
+    # that was provisioning perfectly well. Detaching fully lets ssh return at
+    # once and leaves the script running.
     started = subprocess.run(
-        ["ssh", *_ssh_base(pod),
-         f"chmod +x /root/provision.sh && {env} nohup /root/provision.sh "
-         "> /var/log/cm-provision.log 2>&1 & echo started"],
+        ["ssh", "-n", *_ssh_base(pod),
+         f"chmod +x /root/provision.sh && {env} setsid nohup /root/provision.sh "
+         "< /dev/null > /var/log/cm-provision.log 2>&1 & echo started"],
         capture_output=True, text=True, timeout=120,
     )
     if started.returncode != 0:

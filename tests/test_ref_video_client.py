@@ -898,3 +898,19 @@ def test_pip_can_install_on_an_externally_managed_image():
     for line in body.splitlines():
         if line.strip().startswith("pip install"):
             assert "--break-system-packages" in line, line
+
+
+def test_provisioning_detaches_so_ssh_can_return():
+    """`&` alone is not enough: ssh holds the session open until nothing
+    inherits its file descriptors, so the command hangs until the client's
+    timeout — and the client then tears down a pod that was provisioning
+    perfectly well. One run downloaded 63 GB before being killed that way."""
+    import inspect
+
+    import content_machine.remote as rm
+
+    src = inspect.getsource(rm.provision)
+    code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
+    assert "setsid" in code
+    assert "< /dev/null" in code
+    assert '"-n"' in code, "ssh -n so no stdin is attached either"

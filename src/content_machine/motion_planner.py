@@ -197,6 +197,8 @@ def plan_motion(
                 seconds=seconds,
                 frames=frames,
                 style_prompt=style_prompt,
+                previous=beats[-1] if beats else None,
+                previous_scene=scenes[i - 1] if i else None,
                 project_dir=project_dir,
             )
             beats.append(beat)
@@ -247,6 +249,8 @@ def _plan_one_beat(
     frames: int,
     style_prompt: str,
     project_dir: Path,
+    previous: MotionBeat | None = None,
+    previous_scene: "Scene | None" = None,
 ) -> MotionBeat:
     payload: dict[str, Any] = {
         "clip": {
@@ -277,6 +281,25 @@ def _plan_one_beat(
         },
         "style_prompt": style_prompt,
     }
+    # `continuity` asks what carries over from the shot before — so the shot
+    # before has to be in the payload. It was not, and the model answered the
+    # only way it could: with nothing. Declaring the field and reading it back
+    # were both necessary and neither was sufficient.
+    if previous is not None:
+        previous_shot: dict[str, Any] = {
+            "ended_with": previous.subject_motion,
+            "was_already_true": previous.continuity,
+        }
+        if previous_scene is not None:
+            previous_shot["staging"] = _staging(previous_scene)
+        payload["previous_shot"] = {
+            k: v for k, v in previous_shot.items() if str(v).strip()
+        }
+    else:
+        payload["note_first_shot"] = (
+            "This is the first shot. Nothing carries over, so `continuity` "
+            "describes only what the staging itself establishes."
+        )
     payload["stage_these_characters"] = list(scene.characters)
     payload["note_no_start_image"] = (
         "There is no start image. Every character listed above must appear in "

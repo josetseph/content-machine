@@ -78,7 +78,7 @@ def test_a_reference_says_what_it_defines():
     old document named pictures without saying what they were for."""
     prompt = _shot().prompt
     assert "<Picture 1> defines The Stork (S1)" in prompt
-    assert "Preserve that build, marking, colouring and wardrobe exactly" in prompt
+    assert "source of truth for face, body, proportions and markings" in prompt
 
 
 def test_identity_is_reinforced_by_anchors_not_by_the_whole_sheet():

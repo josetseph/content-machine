@@ -18,6 +18,28 @@ MAX_HOURS=${CM_MAX_HOURS:-12}
 
 log() { echo "[provision] $(date -u +%H:%M:%S) $*"; }
 
+# --- can this box actually run the model? ----------------------------------
+#
+# Checked before anything is downloaded. A mismatched CUDA build finds out at
+# the first kernel launch, which is after ComfyUI has started, which is after
+# ~99 GB has landed — so a five-second check here is worth ten minutes and a
+# rented GPU. It has already caught one: torch 2.4/cu124 on a compute
+# capability 12.0 Blackwell, which has no sm_120 kernels.
+python3 - <<'PYCHECK' || { log "this image cannot drive this GPU — refusing to provision"; exit 1; }
+import sys, torch
+if not torch.cuda.is_available():
+    print("[provision] torch reports no CUDA device"); sys.exit(1)
+major, minor = torch.cuda.get_device_capability(0)
+name = torch.cuda.get_device_name(0)
+built = [int(a.split("_")[1]) for a in torch.cuda.get_arch_list() if a.startswith("sm_")]
+print(f"[provision] {name}: sm_{major}{minor}, torch {torch.__version__}")
+if major * 10 + minor not in built:
+    print(f"[provision] torch was built for {sorted(built)} — no kernels for sm_{major}{minor}")
+    sys.exit(1)
+torch.zeros(8, device="cuda").sum().item()   # prove a kernel actually launches
+print("[provision] GPU usable")
+PYCHECK
+
 # --- software --------------------------------------------------------------
 
 if [ ! -d "$COMFY_DIR" ]; then

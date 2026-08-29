@@ -819,3 +819,37 @@ def test_the_configured_tiers_match_what_provisioning_downloads():
     body = (_P(rm.__file__).resolve().parents[2] / "scripts" / "provision_pod.sh").read_text()
     for tier in load_config()["runpod"]["weight_tiers"]:
         assert tier["unet"] in body, f"{tier['unet']} is configured but never downloaded"
+
+
+def test_the_pod_image_supports_the_gpus_we_rent():
+    """RTX PRO 6000 Blackwell is compute capability 12.0 and CUDA 12.4 has no
+    sm_120 kernels — an image picked without checking rents the best GPU
+    available and then cannot use it. 12.8 is the floor."""
+    import re
+
+    from content_machine.config import load_config
+
+    image = load_config()["runpod"]["image"]
+    m = re.search(r"cu(\d)(\d)(\d)\d?", image) or re.search(r"cuda(\d+)\.(\d+)", image)
+    assert m, f"cannot read a CUDA version from {image!r}"
+    if image.count(".") and "cuda" in image:
+        major, minor = int(m.group(1)), int(m.group(2))
+    else:
+        major, minor = int(m.group(1)), int(m.group(2) + m.group(3)) // 10
+    assert (major, minor) >= (12, 8), (
+        f"{image} is CUDA {major}.{minor}; Blackwell needs 12.8+"
+    )
+
+
+def test_provisioning_proves_the_gpu_works_before_downloading():
+    """A mismatched CUDA build announces itself at the first kernel launch —
+    after ComfyUI starts, after ~99 GB has landed. Five seconds here."""
+    from pathlib import Path as _P
+
+    import content_machine.remote as rm
+
+    body = (_P(rm.__file__).resolve().parents[2] / "scripts" / "provision_pod.sh").read_text()
+    check = body.index("get_device_capability")
+    download = body.index('"$HF_BIN" download')
+    assert check < download, "the GPU check must come before the downloads"
+    assert "get_arch_list" in body

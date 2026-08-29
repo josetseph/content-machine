@@ -101,7 +101,15 @@ runpod:
   tunnel_port: 8189
   # Holds ~117 GB of weights plus ComfyUI plus room to work.
   container_disk_gb: 200
-  image: runpod/pytorch:2.4.0-py3.11-cuda12.4.1-devel-ubuntu22.04
+  # torch 2.9.1 / CUDA 12.9. The card matters here: RTX PRO 6000 Blackwell is
+  # compute capability 12.0, and CUDA 12.4 has no sm_120 kernels at all — an
+  # image chosen without checking that rents the best GPU available and then
+  # cannot use it. 12.8 is the floor for Blackwell.
+  #
+  # Worth testing later: a cu130 image reportedly enables ComfyUI's optimised
+  # H3 backend, measured at 2.17x elsewhere. Only offered as a -cluster variant
+  # today, so it is a change to make deliberately rather than by default.
+  image: runpod/pytorch:1.1.0-cu1290-torch291-ubuntu2404
   # The pod-side backstop, for when the client cannot tear down: a slept laptop,
   # a dropped connection, a killed process. The watchdog exits the container
   # when ComfyUI's queue has been empty this long, which stops the GPU charge.

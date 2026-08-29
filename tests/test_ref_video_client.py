@@ -1013,35 +1013,52 @@ def test_harvest_logs_a_source_on_both_branches(tmp_path, monkeypatch):
     assert clip_path(project, 3).exists()
 
 
-def test_render_progress_counts_where_the_clips_actually_are(monkeypatch, tmp_path):
-    """PhaseArtifacts globs a local directory; a pod run never writes there, so
-    a render three-quarters done read 0/11 — indistinguishable from a hang.
-
-    This calls _phase_render rather than reading its source. The first version
-    of this test asserted on the source text and happily passed a NameError.
-    """
+def test_progress_collects_each_clip_as_it_lands(monkeypatch, tmp_path):
+    """Progress and collection are the same act on a pod run. Harvesting only
+    after the batch means a pod that dies at clip nine loses all nine — they
+    exist, on a machine about to be deleted."""
     import content_machine.video_client as vc
+    from content_machine.video_client import clip_meta_path, clip_path
 
     class _Pod:
         id = "p"
+
+    project = tmp_path / "proj"
+    project.mkdir()
+    on_pod = {"clip_0000", "clip_0001"}   # two done, one still rendering
+
+    monkeypatch.setattr("content_machine.remote.active_pod", lambda: _Pod())
+    monkeypatch.setattr(
+        "content_machine.remote.newest_remote",
+        lambda pod, d, stem: f"/remote/{stem}.mp4" if stem in on_pod else None,
+    )
+
+    def _pull(pod, remote, local):
+        local.parent.mkdir(parents=True, exist_ok=True)
+        local.write_bytes(b"mp4")
+        return local
+
+    monkeypatch.setattr("content_machine.remote.pull", _pull)
+    monkeypatch.setattr(vc, "_harvest", lambda beats, *a, **k: [])
+    monkeypatch.setattr(vc, "_render_batch", lambda *a, **k: {})
 
     seen: dict = {}
 
     class _Client:
         def _execute_prompt(self, batch, label=None, ready_count=None, timeout=None):
-            seen["ready"] = ready_count() if ready_count else None
+            seen["mid"] = ready_count()          # while the batch is running
 
-    monkeypatch.setattr("content_machine.remote.active_pod", lambda: _Pod())
-    monkeypatch.setattr("content_machine.remote.count_remote", lambda *a, **k: 7)
-    monkeypatch.setattr(vc, "_harvest", lambda *a, **k: [])
-    monkeypatch.setattr(vc, "_render_batch", lambda *a, **k: {})
-
-    beats = [_beat(scene_id=i) for i in range(11)]
+    beats = [_beat(scene_id=i) for i in range(3)]
     vc._phase_render(
-        _Client(), beats, "slug", tmp_path, {i: Path("/c") for i in range(11)},
-        tmp_path, 24, {i: "sig" for i in range(11)}, width=1024, height=576,
+        _Client(), beats, "slug", tmp_path, {i: Path("/c") for i in range(3)},
+        project, 24, {i: f"sig{i}" for i in range(3)}, width=1024, height=576,
     )
-    assert seen["ready"] == (7, 11, None), "progress must count clips on the pod"
+    assert seen["mid"][0] == 2, "the two finished clips must be counted"
+    # And actually on disk, stamped, before the batch ended.
+    for i in (0, 1):
+        assert clip_path(project, i).exists()
+        assert clip_meta_path(project, i).read_text() == f"sig{i}"
+    assert not clip_path(project, 2).exists()
 
 
 def test_the_free_phase_is_skipped_when_nothing_is_pinned(monkeypatch):

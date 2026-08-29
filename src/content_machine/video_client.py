@@ -628,12 +628,28 @@ def _phase_render(
     watch = PhaseArtifacts(scratch, stems)
     ready = watch.ready
     if active_pod() is not None:
-        # PhaseArtifacts globs a local directory. On a pod run nothing is ever
-        # written there, so a render that was three-quarters done reported 0/11
-        # for forty minutes — indistinguishable from a hang.
+        # Progress and collection are the same act on a pod run. Harvesting only
+        # after the batch means a pod that dies at clip nine loses all nine —
+        # they exist, on a machine that is about to be deleted. Pulling each one
+        # as it appears makes every finished clip survive whatever happens next,
+        # which is the whole point of stamping them individually.
         def ready() -> tuple[int, int, str | None]:
-            done = _remote_clip_count(active_pod(), str(scratch))
-            return done, len(beats), None
+            pod = active_pod()
+            if pod is None:
+                return 0, len(beats), None
+            latest: str | None = None
+            for beat in beats:
+                dest = clip_path(project_dir, beat.scene_id)
+                if dest.exists() and dest.stat().st_size:
+                    continue
+                if _collect_clip(pod, watch, beat, project_dir, signatures, reporter):
+                    latest = f"clip_{beat.scene_id:04d}"
+            done = sum(
+                1 for b in beats
+                if clip_path(project_dir, b.scene_id).exists()
+                and clip_path(project_dir, b.scene_id).stat().st_size
+            )
+            return done, len(beats), latest
 
     with reporter.task("motion: render (MiniMax H3)", total=len(beats)):
         client._execute_prompt(
@@ -677,11 +693,51 @@ def _phase_render(
         )
 
 
-def _remote_clip_count(pod: Any, directory: str) -> int:
-    """How many clips exist on the pod right now."""
-    from content_machine.remote import count_remote
+def _collect_clip(
+    pod: Any,
+    watch: PhaseArtifacts,
+    beat: MotionBeat,
+    project_dir: Path,
+    signatures: dict[int, str],
+    reporter: Any,
+) -> bool:
+    """Bring one finished clip home and stamp it. False if it is not ready.
 
-    return count_remote(pod, directory, "clip_")
+    Called while the batch is still running, so each clip is safe the moment it
+    exists rather than at the end — a pod is deleted the instant anything goes
+    wrong, and a clip left on it is ninety minutes of work that has to happen
+    again.
+    """
+    from content_machine.remote import newest_remote, pull
+
+    stem = f"clip_{beat.scene_id:04d}"
+    try:
+        found = newest_remote(pod, str(watch.directory), stem)
+        if found is None:
+            return False
+        dest = clip_path(project_dir, beat.scene_id)
+        if pull(pod, found, dest) is None:
+            return False
+    except Exception as exc:  # noqa: BLE001 - collection must not end a render
+        reporter.log(f"    (could not collect scene {beat.scene_id} yet: {exc})")
+        return False
+    clip_meta_path(project_dir, beat.scene_id).write_text(signatures[beat.scene_id])
+    reporter.log(
+        f"    scene {beat.scene_id} → {dest.name} "
+        f"({beat.seconds:.2f}s, {dest.stat().st_size / 2**20:.1f} MB)"
+    )
+    log_event(
+        "motion_clip",
+        message=f"scene {beat.scene_id} → {dest.name}",
+        data={
+            "scene_id": beat.scene_id,
+            "frames": beat.frames,
+            "seconds": beat.seconds,
+            "dest": str(dest),
+            "source": str(found),
+        },
+    )
+    return True
 
 
 def _harvest(
@@ -709,8 +765,10 @@ def _harvest(
         # died holding eight more on a pod that was then torn down.
         src: Path | str
         if pod is not None:
-            # Downloaded as each one lands rather than at the end, so a pod that
-            # dies at clip nine has already delivered eight.
+            # Most will already be here: the progress callback collects each one
+            # as it appears. This catches whatever landed after the last poll.
+            if dest.exists() and dest.stat().st_size:
+                continue
             found = newest_remote(pod, str(watch.directory), stem)
             if found is None or pull(pod, found, dest) is None:
                 missing.append(beat)

@@ -176,3 +176,47 @@ def test_gpu_session_reuses_a_pod_that_is_already_up(monkeypatch):
     monkeypatch.setattr(remote, "rented_gpu", _never)
     with remote.gpu_session() as pod:
         assert isinstance(pod, _Pod)
+
+
+def test_a_bad_weight_path_is_caught_before_anything_is_rented(monkeypatch):
+    """Otherwise it surfaces on the pod, billing, as an indistinguishable 404."""
+    import json as _json
+    from content_machine import remote
+
+    class _Resp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self):
+            return _json.dumps(
+                {"siblings": [{"rfilename": "diffusion_models/real.safetensors"}]}
+            ).encode()
+
+    monkeypatch.setattr(remote.urllib.request, "urlopen", lambda *a, **k: _Resp())
+    with pytest.raises(remote.RemoteError) as exc:
+        remote.verify_stage_weights(
+            [{"repo": "Some/Repo", "file": "diffusion_models/typo.safetensors",
+              "dest": "diffusion_models/typo.safetensors", "stage": "images"}]
+        )
+    assert "typo.safetensors" in str(exc.value)
+
+
+def test_being_offline_does_not_block_a_run(monkeypatch):
+    """Not reaching the API is not evidence that a filename is wrong."""
+    from content_machine import remote
+
+    def _boom(*a, **k):
+        raise OSError("no network")
+
+    monkeypatch.setattr(remote.urllib.request, "urlopen", _boom)
+    remote.verify_stage_weights(
+        [{"repo": "Some/Repo", "file": "a.safetensors", "dest": "a.safetensors",
+          "stage": "images"}]
+    )
+
+
+def test_the_preflight_runs_before_the_rental():
+    import inspect
+    from content_machine import remote
+
+    src = inspect.getsource(remote.gpu_session)
+    assert src.index("verify_stage_weights") < src.index("rented_gpu")

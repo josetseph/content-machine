@@ -326,6 +326,45 @@ def _stage_manifest() -> list[dict[str, str]]:
     return out
 
 
+def verify_stage_weights(manifest: list[dict[str, str]] | None = None) -> None:
+    """Check every wanted file exists in its repo, before anything is rented.
+
+    A wrong path is otherwise found on the pod, after the GPU is billing and
+    several minutes of other downloads have run — and it presents as a 404,
+    which looks the same as a network problem. This is one HTTP call per repo
+    and it happens on this machine, so a typo costs a second instead of a pod.
+
+    Silent when the check itself cannot run: being offline is not evidence that
+    a filename is wrong, and refusing to rent over it would be worse.
+    """
+    entries = _stage_manifest() if manifest is None else manifest
+    if not entries:
+        return
+    wanted: dict[str, list[str]] = {}
+    for e in entries:
+        wanted.setdefault(e["repo"], []).append(e["file"])
+
+    missing: list[str] = []
+    for repo, files in wanted.items():
+        try:
+            with urllib.request.urlopen(
+                f"https://huggingface.co/api/models/{repo}", timeout=30
+            ) as resp:
+                data = json.loads(resp.read().decode())
+        except Exception:
+            return  # cannot check; not evidence of a problem
+        have = {s.get("rfilename") for s in data.get("siblings", [])}
+        missing += [f"{repo}/{f}" for f in files if f not in have]
+
+    if missing:
+        raise RemoteError(
+            "These weights are not in their repositories, so provisioning would "
+            "fail on the pod after it started billing:\n  "
+            + "\n  ".join(missing)
+            + "\nFix runpod.stage_weights in config/default.yaml."
+        )
+
+
 def provision(pod: Pod) -> None:
     """Copy the provisioning script onto the pod and start it.
 
@@ -571,6 +610,7 @@ def gpu_session(keep: bool = False) -> Iterator[Any]:
         return
     if not have_ssh():
         raise RuntimeError("ssh is not on PATH, and the ComfyUI tunnel needs it.")
+    verify_stage_weights()
     with rented_gpu(keep=keep) as pod:
         yield pod
 

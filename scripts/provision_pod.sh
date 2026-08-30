@@ -130,6 +130,84 @@ fetch "$REPO" "vae/minimax_h3_audio_vae_fp32.safetensors" & AVAE=$!
 FAILED=0
 for pid in $DIT $CLIP $VVAE $AVAE; do wait "$pid" || FAILED=1; done
 [ "$FAILED" -eq 0 ] || { log "a weight failed to download — refusing to start"; exit 1; }
+
+# --- the other ComfyUI stages ----------------------------------------------
+#
+# One rental covers images, clips and music, so the pod needs their models too.
+# The client writes /workspace/stage_weights.json listing only the stages this
+# run will actually use, because pulling the image and music models for a run
+# that renders neither is minutes of billed download for nothing.
+#
+# Each entry carries both the path in the repo and the path ComfyUI expects:
+# MiniMax-H3 and Krea-2 store files at the models root, the ACE repo puts
+# everything under split_files/, and assuming one convention 404s the other.
+# Uploaded alongside provision.sh, so it lands where that landed.
+STAGE_MANIFEST=/root/stage_weights.json
+if [ -s "$STAGE_MANIFEST" ]; then
+  log "fetching weights for the other ComfyUI stages"
+  python3 - "$STAGE_MANIFEST" "$MODELS" "$HF_BIN" <<'PYSTAGE'
+import json, subprocess, sys
+from pathlib import Path
+
+manifest, models, hf = sys.argv[1], Path(sys.argv[2]), sys.argv[3]
+entries = json.loads(Path(manifest).read_text())
+
+# One listing per repo, so a filename that has moved says what IS there instead
+# of failing as an indistinguishable 404 after the download starts.
+listings: dict[str, set[str]] = {}
+def listing(repo: str) -> set[str]:
+    if repo not in listings:
+        out = subprocess.run(
+            [hf, "download", repo, "--repo-type", "model", "--quiet",
+             "--dry-run"],
+            capture_output=True, text=True,
+        )
+        names = set()
+        for line in (out.stdout or "").splitlines():
+            line = line.strip()
+            if line.endswith((".safetensors", ".gguf", ".pt", ".ckpt")):
+                names.add(line.split()[-1])
+        listings[repo] = names
+    return listings[repo]
+
+failed = []
+for e in entries:
+    dest = models / e["dest"]
+    if dest.exists() and dest.stat().st_size > 0:
+        print(f"[provision] have {dest.name}", flush=True)
+        continue
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    print(f"[provision] fetching {e['file']} from {e['repo']}", flush=True)
+    out = subprocess.run(
+        [hf, "download", e["repo"], e["file"], "--local-dir", str(models)],
+        capture_output=True, text=True,
+    )
+    if out.returncode != 0:
+        known = listing(e["repo"])
+        near = [n for n in known if Path(n).name.split("-")[0][:6] in e["file"]]
+        print(f"[provision] FAILED {e['file']}", flush=True)
+        for line in (out.stderr or out.stdout or "").strip().splitlines()[-3:]:
+            print(f"[provision]   {line}", flush=True)
+        if near:
+            print(f"[provision]   repo has: {sorted(near)[:6]}", flush=True)
+        failed.append(e["file"])
+        continue
+    # The repo path and ComfyUI's path are not always the same one.
+    landed = models / e["file"]
+    if landed != dest and landed.exists():
+        landed.replace(dest)
+        print(f"[provision]   -> {e['dest']}", flush=True)
+
+if failed:
+    print(f"[provision] {len(failed)} stage weight(s) failed", flush=True)
+    sys.exit(1)
+PYSTAGE
+  if [ $? -ne 0 ]; then
+    log "a stage weight failed — refusing to start"
+    exit 1
+  fi
+fi
+
 log "weights ready: $(du -sh "$MODELS" | cut -f1)"
 
 # --- the meter guard -------------------------------------------------------

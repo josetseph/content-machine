@@ -404,17 +404,12 @@ def render_clips(
     as each one lands, so a pod that dies mid-run has already delivered what it
     made and a re-run picks up exactly what is left.
     """
-    from content_machine.targets import active_target
+    from content_machine.remote import gpu_session
     from content_machine.video_client import generate_ref_clips
 
-    if not active_target().remote:
-        return generate_ref_clips(project_dir, plan=plan, force=force, preview=preview)
-
-    from content_machine.remote import have_ssh, rented_gpu
-
-    if not have_ssh():
-        raise RuntimeError("ssh is not on PATH, and the ComfyUI tunnel needs it.")
-    with rented_gpu():
+    # gpu_session rents only if the target is remote and nothing is rented yet,
+    # so this still stands alone from the CLI and still reuses the run's pod.
+    with gpu_session():
         return generate_ref_clips(project_dir, plan=plan, force=force, preview=preview)
 
 
@@ -504,41 +499,48 @@ def run_pipeline(
     prepare_project(
         project_dir, force=force, max_scenes=max_scenes, characters_fresh=True
     )
-    if stills_needed_for_scenes(motion_mode):
-        generate_all_images(project_dir, force=force, motion_mode=motion_mode)
-    elif motion_enabled(motion_mode):
-        # One batch for every image this run needs. Clips render from the
-        # character plates and a prompt, so per-scene stills would be ~10.5 min
-        # each of dead work — but the plates and the thumbnail both still come
-        # from the image backend, and putting them through together is one model
-        # load instead of two. That is what the phase split is for.
-        print("--- generate-plates + thumbnail (one image batch) ---", flush=True)
-        from content_machine.plates import generate_plates
-        from content_machine.thumbnail_generator import (
-            build_thumbnail_job,
-            finish_thumbnail,
-            thumbnail_image_path,
-            thumbnail_render_path,
-        )
+    # Images, clips and music are the three stages that need ComfyUI, and
+    # they are consecutive. One rental covers all three: renting per stage
+    # would pay provisioning — 117 GB and several billed minutes — three
+    # times over for work a single pod does. Local runs open nothing.
+    from content_machine.remote import gpu_session
 
-        extra: list = []
-        if force or not thumbnail_image_path(project_dir).exists():
-            extra = [(build_thumbnail_job(project_dir), thumbnail_render_path(project_dir))]
-        generate_plates(project_dir, force=force, extra=extra)
-        if extra:
-            finish_thumbnail(project_dir)
-    else:
-        print("--- generate-thumbnail ---", flush=True)
-        from content_machine.thumbnail_generator import generate_thumbnail
+    with gpu_session():
+        if stills_needed_for_scenes(motion_mode):
+            generate_all_images(project_dir, force=force, motion_mode=motion_mode)
+        elif motion_enabled(motion_mode):
+            # One batch for every image this run needs. Clips render from the
+            # character plates and a prompt, so per-scene stills would be ~10.5 min
+            # each of dead work — but the plates and the thumbnail both still come
+            # from the image backend, and putting them through together is one model
+            # load instead of two. That is what the phase split is for.
+            print("--- generate-plates + thumbnail (one image batch) ---", flush=True)
+            from content_machine.plates import generate_plates
+            from content_machine.thumbnail_generator import (
+                build_thumbnail_job,
+                finish_thumbnail,
+                thumbnail_image_path,
+                thumbnail_render_path,
+            )
 
-        generate_thumbnail(project_dir, force=force)
+            extra: list = []
+            if force or not thumbnail_image_path(project_dir).exists():
+                extra = [(build_thumbnail_job(project_dir), thumbnail_render_path(project_dir))]
+            generate_plates(project_dir, force=force, extra=extra)
+            if extra:
+                finish_thumbnail(project_dir)
+        else:
+            print("--- generate-thumbnail ---", flush=True)
+            from content_machine.thumbnail_generator import generate_thumbnail
 
-    if motion_enabled(motion_mode):
-        # Clips come before the mix: their foley is a third input to it.
-        generate_clips_for_project(project_dir, force=force)
-    if music_enabled():
-        print("--- generate-music ---", flush=True)
-        generate_music_for_project(project_dir, force=force)
+            generate_thumbnail(project_dir, force=force)
+
+        if motion_enabled(motion_mode):
+            # Clips come before the mix: their foley is a third input to it.
+            generate_clips_for_project(project_dir, force=force)
+        if music_enabled():
+            print("--- generate-music ---", flush=True)
+            generate_music_for_project(project_dir, force=force)
     print("--- assemble ---", flush=True)
     video_path = assemble_video(
         project_dir,

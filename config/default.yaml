@@ -4,7 +4,7 @@
 # Either way the brief is expanded into style.yaml by plan-style, so the rest of
 # the pipeline is unchanged. --style on plan-style overrides this for one run.
 style:
-  template: null
+  template:  adult-animation-flat
 
 # Where a run executes, and what quality it may ask for. Those are one decision.
 #
@@ -50,6 +50,13 @@ targets:
         video.motion.clip_projection: null
         # No hardware ceiling worth setting: 96 GB holds a long clip outright.
         video.motion.hardware_max_seconds: null
+        # The image DiT is a Q5 GGUF locally because that is what 24 GB holds.
+        # A rented GPU has no such limit, and this target exists to inherit none
+        # of the local concessions. The loader changes with it: a safetensors
+        # DiT does not load through UnetLoaderGGUF.
+        comfyui.backends.krea2.unet: krea2_turbo_bf16.safetensors
+        comfyui.backends.krea2.unet_loader: UNETLoader
+        comfyui.backends.krea2.unet_node: "157"
 
 # Renting a GPU, for --target remote. Credentials live in .env (gitignored):
 # RUNPOD_API_KEY, RUNPOD_SSH_PRIVATE_KEY.
@@ -87,6 +94,38 @@ runpod:
     - min_vram_gb: 44
       unet: minimax_h3_ref2va_int8_convrot.safetensors  # 34.0 GB
       unet_loader: UNETLoader
+  # Weights for the stages that are not video. The pod runs every ComfyUI
+  # stage — images, clips, music — inside one rental, so it needs their models
+  # too. Each entry names where the file lives in its repo AND where ComfyUI
+  # expects it, because those differ: MiniMax-H3 and Krea-2 store files at the
+  # models root already (diffusion_models/…), while the ACE repo puts
+  # everything under split_files/. Assuming one convention for all three is how
+  # every download 404s.
+  stage_weights:
+    images:
+      - repo: Comfy-Org/Krea-2
+        file: diffusion_models/krea2_turbo_bf16.safetensors
+        dest: diffusion_models/krea2_turbo_bf16.safetensors
+      - repo: Comfy-Org/Krea-2
+        file: vae/qwen_image_vae.safetensors
+        dest: vae/qwen_image_vae.safetensors
+      - repo: Comfy-Org/Krea-2
+        file: text_encoders/qwen3vl_4b_fp8_scaled.safetensors
+        dest: text_encoders/qwen3vl_4b_fp8_scaled.safetensors
+    music:
+      - repo: Comfy-Org/ace_step_1.5_ComfyUI_files
+        file: split_files/diffusion_models/acestep_v1.5_turbo.safetensors
+        dest: diffusion_models/acestep_v1.5_turbo.safetensors
+      - repo: Comfy-Org/ace_step_1.5_ComfyUI_files
+        file: split_files/text_encoders/qwen_4b_ace15.safetensors
+        dest: text_encoders/qwen_4b_ace15.safetensors
+      - repo: Comfy-Org/ace_step_1.5_ComfyUI_files
+        file: split_files/text_encoders/qwen_0.6b_ace15.safetensors
+        dest: text_encoders/qwen_0.6b_ace15.safetensors
+      - repo: Comfy-Org/ace_step_1.5_ComfyUI_files
+        file: split_files/vae/ace_1.5_vae.safetensors
+        dest: vae/ace_1.5_vae.safetensors
+
   # No network volume: weights are pulled on boot (~12 min) rather than parked.
   # Break-even against a 150 GB volume is around 31 runs a month, and the volume
   # also pins you to one datacenter — which is the worse cost when the cards you

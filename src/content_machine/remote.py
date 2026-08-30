@@ -293,6 +293,39 @@ def _ssh_base(pod: Pod) -> list[str]:
     ]
 
 
+def _stage_manifest() -> list[dict[str, str]]:
+    """Weights for the non-video ComfyUI stages this run will actually use.
+
+    Only the stages that will run: pulling the image and music models for a run
+    that renders neither is minutes of billed download for nothing. A stage is
+    included when it is enabled, because on a remote target every enabled
+    ComfyUI stage runs inside the one rental.
+    """
+    from content_machine.config import load_config
+
+    cfg = load_config()
+    weights = (runpod_cfg().get("stage_weights") or {})
+    wanted: list[str] = []
+
+    video = (cfg.get("video") or {})
+    if str(video.get("motion_mode") or "").lower() != "none":
+        wanted.append("images")
+    if (cfg.get("music") or {}).get("enabled", True):
+        wanted.append("music")
+
+    out: list[dict[str, str]] = []
+    for stage in wanted:
+        for entry in weights.get(stage) or []:
+            if not all(k in entry for k in ("repo", "file", "dest")):
+                raise RemoteError(
+                    f"runpod.stage_weights.{stage} entries need repo, file and "
+                    f"dest — the repo path and ComfyUI's path are not always "
+                    f"the same one. Got: {entry}"
+                )
+            out.append({**{k: str(v) for k, v in entry.items()}, "stage": stage})
+    return out
+
+
 def provision(pod: Pod) -> None:
     """Copy the provisioning script onto the pod and start it.
 
@@ -317,12 +350,25 @@ def provision(pod: Pod) -> None:
     reporter = current_reporter()
 
     reporter.log("  uploading the provisioning script…")
+    uploads = [(script, "/root/provision.sh")]
+    manifest = _stage_manifest()
+    tmp: Path | None = None
+    if manifest:
+        import tempfile
+
+        tmp = Path(tempfile.mkdtemp()) / "stage_weights.json"
+        tmp.write_text(json.dumps(manifest, indent=2))
+        uploads.append((tmp, "/root/stage_weights.json"))
+        kinds = ", ".join(sorted({e["stage"] for e in manifest}))
+        reporter.log(f"    plus weights for: {kinds}")
+
     scp = subprocess.run(
         ["scp", "-i", str(_ssh_key()), "-P", str(port),
          "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
          "-o", "ConnectTimeout=20",
-         str(script), f"root@{host}:/root/provision.sh"],
-        capture_output=True, text=True, timeout=180,
+         *[str(src) for src, _ in uploads],
+         f"root@{host}:/root/"],
+        capture_output=True, text=True, timeout=600,
     )
     if scp.returncode != 0:
         raise RemoteError(f"Could not upload provisioning script: {scp.stderr.strip()[:300]}")
@@ -503,6 +549,30 @@ def rented_gpu(keep: bool = False) -> Iterator[Pod]:
             except (ValueError, OSError):
                 pass
         _teardown()
+
+
+@contextmanager
+def gpu_session(keep: bool = False) -> Iterator[Any]:
+    """Hold one pod for a whole run, or do nothing at all.
+
+    Three stages need ComfyUI — images, clips, music — and they are consecutive.
+    Renting per stage would pay provisioning three times (117 GB, and several
+    minutes of billed GPU each) to do work that one rental covers. So the run
+    opens the session once and every stage inside it reuses the pod.
+
+    A no-op when the target is local, and a no-op when a pod is already up, so
+    a stage that rents for itself when run alone from the CLI does not rent a
+    second one when the pipeline has already provided it.
+    """
+    from content_machine.targets import active_target
+
+    if not active_target().remote or active_pod() is not None:
+        yield active_pod()
+        return
+    if not have_ssh():
+        raise RuntimeError("ssh is not on PATH, and the ComfyUI tunnel needs it.")
+    with rented_gpu(keep=keep) as pod:
+        yield pod
 
 
 def adopt_weights(port: int | None = None) -> tuple[str, str]:

@@ -318,31 +318,70 @@ class ComfyClient:
         _remove_unusable(path)
         return None
 
+    # --- where ComfyUI writes, which is not always this machine -------------
+    #
+    # output_dir is a local filesystem path, and every finder below used to read
+    # it directly. That is correct exactly while ComfyUI shares a disk with us.
+    # Pointed at a rented pod it is silently wrong: the render succeeds, the
+    # files land on the pod, and the finder reports nothing was produced.
+
+    @staticmethod
+    def _pod() -> Any | None:
+        from content_machine.remote import active_pod
+
+        return active_pod()
+
+    def scratch_dir(self, slug: str, kind: str) -> Path:
+        """Where ComfyUI writes ``kind`` for this project — pod-side if remote."""
+        pod = self._pod()
+        if pod is not None:
+            from content_machine.remote import comfy_root
+
+            return Path(f"{comfy_root()}/output/cm/{slug}/{kind}")
+        return self.output_dir / "cm" / slug / kind
+
+    def _find_scratch(
+        self, slug: str, filename: str, kind: str, ext: str, *, fetch: bool
+    ) -> Path | None:
+        """Locate one artifact, bringing it home only when it has to come home.
+
+        ``fetch`` is the whole distinction. A finished image is wanted here. A
+        conditioning or a latent is wanted by the *next phase*, which runs
+        wherever ComfyUI runs — pulling those down and pushing them back would
+        move gigabytes across a network to hand the pod what it already has.
+        """
+        pod = self._pod()
+        directory = self.scratch_dir(slug, kind)
+        if pod is None:
+            found = _latest_in_dir(directory, filename, ext)
+            return found if _artifact_usable(found) else None
+
+        from content_machine.remote import newest_remote, pull
+
+        remote = newest_remote(pod, str(directory), filename)
+        if remote is None:
+            return None
+        if not fetch:
+            # A pod-side path. Only ever handed back to the pod.
+            return Path(remote)
+        dest = self.output_dir / "cm" / slug / kind / Path(remote).name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if pull(pod, remote, dest) is None:
+            return None
+        return dest if _artifact_usable(dest) else None
+
     def find_comfy_scratch_conditioning(
         self, slug: str, filename: str
     ) -> Path | None:
-        found = _latest_in_dir(
-            self.output_dir / "cm" / slug / "conditionings",
-            filename,
-            "conditioning",
+        return self._find_scratch(
+            slug, filename, "conditionings", "conditioning", fetch=False
         )
-        return found if _artifact_usable(found) else None
 
     def find_comfy_scratch_latent(self, slug: str, filename: str) -> Path | None:
-        found = _latest_in_dir(
-            self.output_dir / "cm" / slug / "latents",
-            filename,
-            "latent",
-        )
-        return found if _artifact_usable(found) else None
+        return self._find_scratch(slug, filename, "latents", "latent", fetch=False)
 
     def find_comfy_scratch_image(self, slug: str, filename: str) -> Path | None:
-        found = _latest_in_dir(
-            self.output_dir / "cm" / slug / "images",
-            filename,
-            "png",
-        )
-        return found if _artifact_usable(found) else None
+        return self._find_scratch(slug, filename, "images", "png", fetch=True)
 
     def _harvest(self, src: Path, dest: Path) -> Path:
         """Copy ``src`` → ``dest`` atomically; refuse empty/truncated sources."""
@@ -379,7 +418,13 @@ class ComfyClient:
         src: Path | None,
         missing_msg: str,
     ) -> None:
-        """Make sure ``dest`` is a complete copy of ``src`` (re-copy if truncated)."""
+        """Make sure ``dest`` is a complete copy of ``src`` (re-copy if truncated).
+
+        A pod-side ``src`` is not copied at all: it is already where the next
+        phase needs it, and there is nothing here to copy from.
+        """
+        if src is not None and self._pod() is not None and not src.exists():
+            return
         if src is None:
             if _artifact_usable(dest):
                 return
@@ -454,6 +499,39 @@ class ComfyClient:
 
         return wf
 
+    def _apply_unet_override(self, workflow: dict[str, Any]) -> None:
+        """Swap the DiT the workflow names, when the target asks for another.
+
+        The workflow file names the local model, which is a Q5 GGUF because that
+        is what a 24 GB M3 can hold. A rented GPU has no such limit, and the
+        point of the remote target is that it inherits none of the local
+        concessions. Swapping it needs the loader class too, not just the
+        filename: a safetensors DiT does not load through UnetLoaderGGUF.
+        """
+        cfg = self._backend_cfg()
+        unet = cfg.get("unet")
+        if not unet:
+            return
+        loader = str(cfg.get("unet_loader") or "UnetLoaderGGUF")
+        node_id = str(cfg.get("unet_node") or "")
+        if not node_id:
+            for nid, node in workflow.items():
+                if isinstance(node, dict) and "unet_name" in (node.get("inputs") or {}):
+                    node_id = nid
+                    break
+        node = workflow.get(node_id)
+        if not isinstance(node, dict):
+            raise RuntimeError(
+                f"{self.backend}: no DiT loader node to override "
+                f"(looked for {node_id or 'any node with unet_name'})."
+            )
+        inputs: dict[str, Any] = {"unet_name": str(unet)}
+        if loader == "UNETLoader":
+            inputs["weight_dtype"] = str(cfg.get("weight_dtype") or "default")
+        node["inputs"] = inputs
+        node["class_type"] = loader
+
+
     def build_diffusion_workflow(
         self,
         jobs: list[ImageJob],
@@ -469,6 +547,7 @@ class ComfyClient:
         template = template if template is not None else self._load_workflow(
             self._phase_workflow_path("diffusion")
         )
+        self._apply_unet_override(template)
         patch = self._diffusion_patch_spec()
         branch_src = {
             key: patch[key][0] for key in _DIFFUSION_BRANCH_KEYS if key in patch
@@ -1019,6 +1098,32 @@ class ComfyClient:
 
         return ready
 
+    def _conditioning_for_node(
+        self, project_dir: Path, slug: str, filename: str
+    ) -> Path | None:
+        """The path the diffusion workflow should load this conditioning from.
+
+        Whichever machine ComfyUI is on has to be able to open it. Locally that
+        is the project's own copy; on a pod it is the pod's scratch, because a
+        local path handed to a remote LoadConditioning names a file that machine
+        does not have.
+        """
+        if self._pod() is None:
+            return self.find_project_conditioning(project_dir, filename)
+        found = self.find_comfy_scratch_conditioning(slug, filename)
+        if found is not None:
+            return found
+        # Encoded on an earlier, local run: send it back up to the pod.
+        local = self.find_project_conditioning(project_dir, filename)
+        if local is None:
+            return None
+        from content_machine.remote import push
+
+        pod = self._pod()
+        push(pod, local, f"cm/{slug}/conditionings/{local.name}")
+        return self.find_comfy_scratch_conditioning(slug, filename)
+
+
     def _run_phases(
         self,
         *,
@@ -1066,10 +1171,10 @@ class ComfyClient:
         if need_diffusion:
             cond_paths: dict[str, str] = {}
             for job in need_diffusion:
-                found = self.find_project_conditioning(project_dir, job.filename)
+                found = self._conditioning_for_node(project_dir, slug, job.filename)
                 if found is None:
                     raise FileNotFoundError(
-                        f"No project conditioning for {job.filename!r} "
+                        f"No conditioning for {job.filename!r} "
                         f"(expected {project_conditioning_path(project_dir, job.filename)})"
                     )
                 cond_paths[job.filename] = _load_path_for_node(found)

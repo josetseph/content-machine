@@ -1,0 +1,178 @@
+"""Every ComfyUI stage can run on the pod, inside one rental.
+
+Images, clips and music all go through ComfyClient, and it reads its outputs
+off a local filesystem path. That is right exactly while ComfyUI shares a disk
+with us; pointed at a rented pod it is silently wrong — the render succeeds, the
+files land on the pod, and the finder reports that nothing was produced. So one
+run rendered three plates and a thumbnail locally in 55 minutes while a rented
+Blackwell sat idle waiting for the clips stage.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from content_machine import targets
+from content_machine.comfy_client import ComfyClient
+
+
+@pytest.fixture(autouse=True)
+def _restore():
+    yield
+    targets.set_active_target(None)
+
+
+class _Pod:
+    id = "p"
+
+
+def test_scratch_is_local_when_nothing_is_rented(monkeypatch):
+    client = ComfyClient()
+    monkeypatch.setattr(ComfyClient, "_pod", staticmethod(lambda: None))
+    assert client.scratch_dir("slug", "images") == (
+        client.output_dir / "cm" / "slug" / "images"
+    )
+
+
+def test_scratch_follows_comfyui_onto_the_pod(monkeypatch):
+    client = ComfyClient()
+    monkeypatch.setattr(ComfyClient, "_pod", staticmethod(lambda: _Pod()))
+    got = client.scratch_dir("slug", "images")
+    assert str(got).startswith("/workspace/ComfyUI/output/cm/slug"), got
+    assert client.output_dir not in got.parents
+
+
+def test_a_finished_image_is_brought_home(monkeypatch, tmp_path):
+    """The picture is wanted here; it is the deliverable."""
+    client = ComfyClient()
+    client.output_dir = tmp_path
+    monkeypatch.setattr(ComfyClient, "_pod", staticmethod(lambda: _Pod()))
+    monkeypatch.setattr(
+        "content_machine.remote.newest_remote",
+        lambda pod, d, stem: f"{d}/{stem}_00001.png",
+    )
+
+    pulled: dict = {}
+
+    def _pull(pod, remote, local):
+        local.parent.mkdir(parents=True, exist_ok=True)
+        local.write_bytes(b"\x89PNG" + b"\x00" * 4096)
+        pulled["to"] = local
+        return local
+
+    monkeypatch.setattr("content_machine.remote.pull", _pull)
+    found = client.find_comfy_scratch_image("slug", "plate_x")
+    assert found is not None and found.exists()
+    assert found == pulled["to"]
+
+
+def test_a_conditioning_is_left_where_the_next_phase_needs_it(monkeypatch):
+    """Pulling it down and pushing it back moves gigabytes to no purpose."""
+    client = ComfyClient()
+    monkeypatch.setattr(ComfyClient, "_pod", staticmethod(lambda: _Pod()))
+    monkeypatch.setattr(
+        "content_machine.remote.newest_remote",
+        lambda pod, d, stem: f"{d}/{stem}_00001.conditioning",
+    )
+
+    def _no_pull(*a, **k):
+        raise AssertionError("a conditioning must not be pulled off the pod")
+
+    monkeypatch.setattr("content_machine.remote.pull", _no_pull)
+    found = client.find_comfy_scratch_conditioning("slug", "plate_x")
+    assert found is not None
+    assert str(found).startswith("/workspace/ComfyUI/output")
+
+
+def test_the_remote_target_upgrades_the_image_model():
+    """Local runs a Q5 GGUF because 24 GB holds nothing bigger. A pod does."""
+    targets.set_active_target("remote")
+    client = ComfyClient(backend="krea2")
+    wf = {"157": {"class_type": "UnetLoaderGGUF",
+                  "inputs": {"unet_name": "krea2_turbo-Q5_K_M.gguf"}}}
+    client._apply_unet_override(wf)
+    assert wf["157"]["class_type"] == "UNETLoader"
+    assert wf["157"]["inputs"]["unet_name"].endswith("bf16.safetensors")
+
+
+def test_the_local_target_leaves_the_workflow_alone():
+    targets.set_active_target("local")
+    client = ComfyClient(backend="krea2")
+    wf = {"157": {"class_type": "UnetLoaderGGUF",
+                  "inputs": {"unet_name": "krea2_turbo-Q5_K_M.gguf"}}}
+    client._apply_unet_override(wf)
+    assert wf["157"]["class_type"] == "UnetLoaderGGUF"
+    assert wf["157"]["inputs"]["unet_name"] == "krea2_turbo-Q5_K_M.gguf"
+
+
+def test_the_stage_manifest_names_both_paths():
+    """The repo path and ComfyUI's path differ: ACE nests under split_files/."""
+    from content_machine.remote import _stage_manifest
+
+    entries = _stage_manifest()
+    assert entries, "no stage weights configured"
+    ace = [e for e in entries if "ace" in e["repo"].lower()]
+    assert ace, "music weights missing"
+    for e in ace:
+        assert e["file"].startswith("split_files/"), e
+        assert not e["dest"].startswith("split_files/"), (
+            "ComfyUI looks at the models root, not the repo's own layout"
+        )
+
+
+def test_every_manifest_entry_is_complete():
+    from content_machine.remote import _stage_manifest
+
+    for e in _stage_manifest():
+        assert e["repo"] and e["file"] and e["dest"]
+
+
+def test_one_rental_covers_every_comfyui_stage():
+    """Renting per stage pays provisioning — 117 GB — three times over."""
+    import inspect
+
+    from content_machine import pipeline
+
+    src = inspect.getsource(pipeline.run_pipeline)
+    with_at = src.index("with gpu_session():")
+    assert src.index("generate_clips_for_project") > with_at
+    assert src.index("generate_music_for_project") > with_at
+    assert src.index("generate_plates") > with_at
+    # ffmpeg is local work; the pod must be given back before it.
+    assert src.index('"--- assemble ---"') > src.index("generate_music_for_project")
+    assert "with gpu_session():" in src and src.count("gpu_session") == 2
+
+
+def test_a_stage_run_alone_still_rents_for_itself(monkeypatch):
+    """render_clips is also a CLI command; it must work outside a run."""
+    import inspect
+
+    from content_machine import pipeline
+
+    assert "gpu_session" in inspect.getsource(pipeline.render_clips)
+
+
+def test_gpu_session_is_a_no_op_when_local(monkeypatch):
+    from content_machine import remote
+
+    targets.set_active_target("local")
+    with remote.gpu_session() as pod:
+        assert pod is None
+
+
+def test_gpu_session_reuses_a_pod_that_is_already_up(monkeypatch):
+    """Or the clips stage rents a second pod inside the run's own rental."""
+    from content_machine import remote
+
+    targets.set_active_target("remote")
+    monkeypatch.setattr(remote, "active_pod", lambda: _Pod())
+
+    def _never(*a, **k):
+        raise AssertionError("rented a second pod while one was already held")
+
+    monkeypatch.setattr(remote, "rented_gpu", _never)
+    with remote.gpu_session() as pod:
+        assert isinstance(pod, _Pod)

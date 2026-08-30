@@ -66,6 +66,16 @@ _MUSIC_WORDS = (
     "guitar", "drums", "orchestra", "synth", "violin", "cello",
 )
 _SPEECH_WORDS = ("dialogue", "voiceover", "voice-over", "narration", "narrator", "lyrics")
+
+# Visible speech, which is a different thing from speech in the audio. A shot
+# under narration that merely describes talking must not show a mouth working:
+# the audience sees the character speak seconds before any voice is heard.
+_MOUTH_WORDS = (
+    "beak opens", "beak parts", "mouth opens", "mouth parts", "lips part",
+    "lips move", "opens its beak", "opens his mouth", "opens her mouth",
+    "speaks", "speaking", "talking", "says", "mouthing", "mid-word",
+    "utters", "calls out", "cries out", "shouts", "squawks",
+)
 _TEXT_WORDS = ("subtitle", "caption", "watermark", "logo", "text overlay", "on-screen text")
 _NEGATIONS = (" no ", " not ", " never ", "without ", "avoid ", "free of ")
 
@@ -181,6 +191,7 @@ def plan_motion(
             f"{MOTION_CONTINUITY_RULES}\n{MOTION_STAGING_RULES} {_JSON_ONLY}"
         )
 
+        speakers_by_beat = _speakers_by_beat(project_dir, scenes)
         for i in range(len(beats), len(scenes)):
             scene = scenes[i]
             frames, seconds = clip_frames_for(float(scene.end) - float(scene.start))
@@ -198,6 +209,7 @@ def plan_motion(
                 frames=frames,
                 style_prompt=style_prompt,
                 previous=beats[-1] if beats else None,
+                speakers=speakers_by_beat.get(scene.id),
                 previous_scene=scenes[i - 1] if i else None,
                 project_dir=project_dir,
             )
@@ -238,6 +250,42 @@ def _staging(scene: Scene) -> str:
     return text.strip()
 
 
+# Shorter than this inside a beat is a word clipped by the cut, not a line.
+_AUDIBLE_LINE_SECONDS = 0.15
+
+
+def _speakers_by_beat(project_dir: Path, scenes: list[Scene]) -> dict[int, list[str]]:
+    """scene_id -> the characters who actually say something in that beat.
+
+    Narration that *describes* speech is not a character speaking on screen.
+    One beat played under "The Stork begged the Farmer to let him go" — narrator
+    text, no line — and the planner turned it into "A's beak opens slightly …
+    of pleading". The model rendered exactly that, so the bird was seen talking
+    three seconds before the audio said a word.
+    """
+    try:
+        from content_machine.lipsync import dialogue_spans
+    except ImportError:  # pragma: no cover - lipsync is optional
+        return {}
+    try:
+        spans = [
+            s for s in dialogue_spans(project_dir)
+            if not s.speaker.lower().startswith("narrator")
+        ]
+    except (FileNotFoundError, ValueError):
+        return {}
+    out: dict[int, list[str]] = {}
+    for scene in scenes:
+        start, end = float(scene.start), float(scene.end)
+        here = sorted({
+            s.speaker for s in spans
+            if min(s.end, end) - max(s.start, start) > _AUDIBLE_LINE_SECONDS
+        })
+        if here:
+            out[scene.id] = here
+    return out
+
+
 def _plan_one_beat(
     client: LLMClient,
     system: str,
@@ -251,6 +299,7 @@ def _plan_one_beat(
     project_dir: Path,
     previous: MotionBeat | None = None,
     previous_scene: "Scene | None" = None,
+    speakers: list[str] | None = None,
 ) -> MotionBeat:
     payload: dict[str, Any] = {
         "clip": {
@@ -300,6 +349,15 @@ def _plan_one_beat(
             "This is the first shot. Nothing carries over, so `continuity` "
             "describes only what the staging itself establishes."
         )
+    # Whether anyone actually speaks here, so the planner does not stage a mouth
+    # for narration that merely describes speech.
+    if speakers:
+        payload["speaking_now"] = list(speakers)
+    else:
+        payload["nobody_speaks_here"] = (
+            "No character says anything in this shot. The audio under it is "
+            "narration, so no mouth opens and no one is seen talking."
+        )
     payload["stage_these_characters"] = list(scene.characters)
     payload["note_no_start_image"] = (
         "There is no start image. Every character listed above must appear in "
@@ -324,7 +382,7 @@ def _plan_one_beat(
                 frames=frames,
                 project_dir=project_dir,
             )
-            validate_beat(beat)
+            validate_beat(beat, speaks=bool(speakers))
             break
         except (RuntimeError, ValueError, TypeError) as exc:
             last_error = exc
@@ -404,7 +462,7 @@ def _parse_blocking(raw: Any) -> list[FigureBlocking]:
 _WEAK_SPATIAL = ("near ", "nearby", "beside", "around ", "somewhere", "in the area", "close to")
 
 
-def validate_beat(beat: MotionBeat) -> None:
+def validate_beat(beat: MotionBeat, speaks: bool = True) -> None:
     """Reject the failure modes that cost an hour of rendering to discover.
 
     Blocking is always checked: reference-to-video has no start frame, so if the
@@ -445,6 +503,16 @@ def validate_beat(beat: MotionBeat) -> None:
     hits = [w for w in _SPEECH_WORDS if w in audio]
     if hits:
         raise RuntimeError(f"Audio names speech {hits}; the narration is already recorded.")
+    if not speaks:
+        hits = [w for w in _MOUTH_WORDS if w in picture]
+        if hits:
+            raise RuntimeError(
+                f"Motion shows a mouth working ({hits}) in a shot where no one "
+                "speaks. The audio here is narration describing the character, "
+                "not the character talking — staging it shows the audience "
+                "someone speaking before any voice is heard. Carry it with the "
+                "eyes, head, posture and hands instead."
+            )
     hits = [w for w in _TEXT_WORDS if w in whole]
     if hits:
         raise RuntimeError(f"Motion mentions on-screen text {hits}; captions are burned later.")

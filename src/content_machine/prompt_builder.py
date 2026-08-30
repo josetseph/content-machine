@@ -417,9 +417,15 @@ def _shot_blocks(beat: "MotionBeat", *, audio_lock: str = "") -> list[str]:
 # and laid under the finished video by music_mixer.build_sfx_bed, so an invented
 # voice does not stay in the clip: it arrives under the narration as a second
 # person talking over it.
+# This forbade speech in the AUDIO and said nothing about the picture, so the
+# model dutifully produced a silent clip of a bird visibly talking. The shot ran
+# under "The Stork begged the Farmer to let him go" — narrator text, no line —
+# and the beak opened three seconds before any voice was heard.
 _NO_SPEECH_LOCK = (
     "Ambient sound and foley only: no speech, no voices, no singing, no crowd "
-    "chatter. Narration is recorded separately and mixed over this."
+    "chatter. Narration is recorded separately and mixed over this. Nobody here "
+    "is speaking either: every mouth and beak stays closed and still, with no "
+    "lip movement and no mid-word expressions, whatever the narration describes."
 )
 
 _REF_LOCK = (

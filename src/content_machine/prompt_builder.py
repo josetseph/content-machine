@@ -198,7 +198,26 @@ def _apply_project_seed(jobs: list[ImageJob], style: dict[str, Any]) -> list[Ima
 MOTION_MODE = "scene"
 
 
+_BAKED_ASPECT = re.compile(
+    r"\s*,?\s*\b(?:in\s+)?\d{1,2}\s*:\s*\d{1,2}\b(?:\s+(?:aspect|frame|ratio|format))?",
+    re.IGNORECASE,
+)
+
+
+def strip_baked_aspect(prompt: str) -> str:
+    """Remove an aspect ratio a scene prompt states for itself.
+
+    The profile appends the shape it is rendering, so a ratio in the scene text
+    is a second answer to the same question — and on a plan written for the
+    other profile it is the wrong one. Plans predating this carry "Medium wide
+    16:9 shot"; stripping it lets one scene plan render at either shape, which
+    is what framing_clause was always for.
+    """
+    return " ".join(_BAKED_ASPECT.sub("", prompt).split())
+
+
 def _with_framing(prompt: str) -> str:
+    prompt = strip_baked_aspect(prompt)
     clause = framing_clause()
     return f"{prompt} {clause}".strip() if clause else prompt
 
@@ -388,7 +407,13 @@ def _shot_blocks(beat: "MotionBeat", *, audio_lock: str = "") -> list[str]:
     blocks = [f"FORMAT\n{_FORMAT_LOCK}"]
 
     framing = framing_clause()
-    camera = ". ".join(x.rstrip(". ") for x in (beat.shot, beat.camera) if x)
+    # The beat names the shape it was planned for; the profile appends the one
+    # being rendered. Six of thirteen beats said "9:16" here.
+    camera = ". ".join(
+        strip_baked_aspect(x).rstrip(". ")
+        for x in (beat.shot, beat.camera)
+        if x
+    )
     camera = f"{camera}." if camera else ""
     if camera or framing:
         blocks.append("CAMERA\n" + " ".join(x for x in (camera, framing) if x))
@@ -651,7 +676,13 @@ def build_ref_prompt(
             + " ".join(_sentence(f.line()) for f in beat.blocking)
         )
     described.append(optics_for(beat.shot))
-    camera = ". ".join(x.rstrip(". ") for x in (beat.shot, beat.camera) if x)
+    # The beat names the shape it was planned for; the profile appends the one
+    # being rendered. Six of thirteen beats said "9:16" here.
+    camera = ". ".join(
+        strip_baked_aspect(x).rstrip(". ")
+        for x in (beat.shot, beat.camera)
+        if x
+    )
     framing = framing_clause()
     if camera or framing:
         described.append(" ".join(x for x in (f"{camera}." if camera else "", framing) if x))

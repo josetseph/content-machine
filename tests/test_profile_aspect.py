@@ -26,15 +26,16 @@ def _restore():
 
 
 @pytest.mark.parametrize("name", ["landscape", "shorts"])
-def test_scene_instructions_name_only_the_profile_aspect(name):
+def test_the_scene_text_never_contradicts_the_profile(name):
+    """It used to assert 16:9 outright while the profile appended 9:16. The fix
+    is not to state the other ratio — it is to state none, and let the framing
+    clause be the single answer."""
     profiles.set_active_profile(name)
-    profile = profiles.active_profile()
     text = _scene_detail_system()
-
-    assert profile.aspect in text
-    assert WRONG[name] not in text, (
-        f"{name} scene instructions still name {WRONG[name]} — the model gets "
-        "two contradictory framings in one prompt"
+    assert WRONG[name] not in text
+    assert profiles.active_profile().aspect not in text, (
+        "naming even the RIGHT ratio here re-breaks switching profiles without "
+        "a new planning pass"
     )
 
 
@@ -47,15 +48,15 @@ def test_no_unbound_placeholders_reach_the_model(name):
 
 
 @pytest.mark.parametrize("name", ["landscape", "shorts"])
-def test_worked_examples_follow_the_profile(name):
-    """The examples are copied, so they must not demonstrate the wrong shape."""
+def test_the_worked_examples_demonstrate_no_shape(name):
+    """The examples are copied verbatim, so a ratio in one is a ratio in every
+    scene the model writes."""
     profiles.set_active_profile(name)
-    aspect = profiles.active_profile().aspect
     text = _scene_detail_system()
-    examples = re.findall(r"(?:Medium|Wide) \d+:\d+ [a-z-]+shot", text)
+    examples = re.findall(r"(?:Medium|Wide)[^\\]{0,60}shot", text)
     assert examples, "worked examples disappeared from the rules"
     for example in examples:
-        assert aspect in example, f"example {example!r} contradicts {aspect}"
+        assert not re.search(r"\d+:\d+", example), f"{example!r} names a shape"
 
 
 @pytest.mark.parametrize("name", ["landscape", "shorts"])
@@ -69,8 +70,12 @@ def test_thumbnail_clause_quotes_the_render_size(name):
     assert expected in for_profile(THUMBNAIL_PLANNING_RULES)
 
 
-def test_orientation_word_matches_the_frame():
+def test_the_thumbnail_still_names_its_shape():
+    """A thumbnail is one fixed frame, not a plan rendered at two shapes, so it
+    keeps the orientation and size it is actually rendered at."""
     profiles.set_active_profile("shorts")
-    assert "vertical" in _scene_detail_system()
+    thumb = for_profile(THUMBNAIL_PLANNING_RULES)
+    assert "vertical" in thumb and "9:16" in thumb
     profiles.set_active_profile("landscape")
-    assert "horizontal" in _scene_detail_system()
+    thumb = for_profile(THUMBNAIL_PLANNING_RULES)
+    assert "horizontal" in thumb and "16:9" in thumb

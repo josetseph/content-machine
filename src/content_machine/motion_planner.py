@@ -240,7 +240,12 @@ def _staging(scene: Scene) -> str:
     `style_prompt`, and a still's constraints ("no watermark", an aspect ratio)
     are not this stage's business and only invite the model to echo them.
     """
-    text = " ".join(str(scene.positive_prompt or "").split()).strip()
+    from content_machine.prompt_builder import strip_baked_aspect
+
+    # The staging carries the scene's composition line, which on an older plan
+    # names the aspect it was written for. The clip is rendered at the profile's
+    # shape, so that ratio is either redundant or wrong.
+    text = strip_baked_aspect(str(scene.positive_prompt or ""))
     if not text:
         return ""
     for marker in ("5. Style:", "5. Style", "6. Constraints:", "6. Constraints"):

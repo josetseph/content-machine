@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from content_machine import paths
+from content_machine.timing import slugify
 from content_machine.audio_utils import find_ffmpeg
 from content_machine.dialogue_planner import NARRATOR_SPEAKER, normalize_script_tokens
 from content_machine.models import MotionBeat
@@ -253,13 +254,25 @@ def speaking_handles(beat: MotionBeat, spans: list[SpeechSpan]) -> dict[str, str
 
     A line whose speaker is not staged in the shot is dropped: telling the model
     that someone off-frame is talking invites it to put them on frame.
+
+    Matched on the slug, because the blocking name is whatever the planner wrote
+    and the speaker name comes from the dialogue attribution. Across one 13-beat
+    plan the model returned "The Stork", "the stork" and "the_stork" for the same
+    bird, and an exact lookup here silently dropped every variant: three of six
+    speaking beats got no lip sync at all. Worse than losing the mouth movement,
+    they got no reference audio either, so the model invented its own speech and
+    its own timing — and the clip carrying that invented voice was then not
+    excluded from the foley bed, because exclusion follows the lip-sync cue. The
+    result was MiniMax and the narrator saying the same line, seconds apart.
     """
     by_character = {
-        f.character: f.handle for f in beat.blocking if f.character and f.handle
+        slugify(f.character): f.handle
+        for f in beat.blocking
+        if f.character and f.handle
     }
     found: dict[str, str] = {}
     for span in spans:
-        handle = by_character.get(span.speaker)
+        handle = by_character.get(slugify(span.speaker))
         if handle:
             found[handle] = span.speaker
     return found

@@ -58,6 +58,36 @@ def outro_seconds(plan: MusicPlan) -> float:
     return plan.outro.duration if plan.outro else 0.0
 
 
+def _beats_with_dialogue(project_dir: Path, plan) -> set[int]:
+    """Beats the script gives a character line, cue or no cue.
+
+    Read from the dialogue spans rather than from the lip-sync cues, so a beat
+    that failed to build a cue is still known to be a talking shot.
+    """
+    try:
+        from content_machine.lipsync import dialogue_spans, spans_for_beat
+    except ImportError:  # pragma: no cover - lipsync is optional
+        return set()
+    try:
+        spans = [
+            s for s in dialogue_spans(project_dir)
+            if not s.speaker.lower().startswith("narrator")
+        ]
+    except (FileNotFoundError, ValueError):
+        return set()
+    if not spans:
+        return set()
+    found: set[int] = set()
+    for beat in plan.beats:
+        here = [
+            s for s in spans_for_beat(beat, spans)
+            if not s.speaker.lower().startswith("narrator")
+        ]
+        if here:
+            found.add(beat.scene_id)
+    return found
+
+
 def _run(args: list[str]) -> None:
     ffmpeg = find_ffmpeg()
     cmd = [ffmpeg, *args[1:]] if args[0] == "ffmpeg" else args
@@ -171,12 +201,23 @@ def build_sfx_bed(
     except ImportError:  # pragma: no cover - lipsync is optional
         pass
 
+    # Any beat the script gives a character line, whether or not a lip-sync cue
+    # was built for it. Exclusion used to follow the cue alone, so a beat whose
+    # speaker failed to match its blocking got no reference audio, the model
+    # invented its own delivery, and that invented voice went into the bed under
+    # the narrator saying the same words. The script is the authority on who
+    # speaks; the cue is only how we told the model about it.
+    scripted = _beats_with_dialogue(project_dir, plan)
+
     work = dest.parent
     work.mkdir(parents=True, exist_ok=True)
     tracks: list[tuple[float, Path]] = []
     silent = 0
+    talky = 0
     for beat in plan.beats:
-        if beat.scene_id in spoken:
+        if beat.scene_id in spoken or beat.scene_id in scripted:
+            if beat.scene_id not in spoken:
+                talky += 1
             continue
         clip = clip_path(project_dir, beat.scene_id)
         if not clip.exists() or clip.stat().st_size == 0:
@@ -196,6 +237,11 @@ def build_sfx_bed(
         reporter.log(
             f"    {len(spoken)} lip-synced clip(s) excluded — their audio is the "
             "narration line, which is already on the timeline."
+        )
+    if talky:
+        reporter.log(
+            f"    {talky} clip(s) excluded for carrying scripted dialogue without "
+            "a lip-sync cue — whatever they say is the model's invention."
         )
 
     inputs: list[str] = []

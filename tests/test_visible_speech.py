@@ -95,3 +95,46 @@ def test_the_lock_forbids_the_picture_not_only_the_audio():
     assert "closed and still" in lowered, (
         "a silent clip of a visibly talking character satisfied the old lock"
     )
+
+
+def _two_speaker_beat(staged: list[str]) -> MotionBeat:
+    return MotionBeat(
+        scene_id=9, start=26.76, end=31.22, seconds=4.46, frames=107,
+        subject_motion="A tilts its head back while B's grip tightens.",
+        camera="locked-off static",
+        hold="Both stay in frame throughout.",
+        ambience="wind across the field",
+        effects="rope creaking",
+        motion_reason="the exchange between them",
+        shot="medium two-shot, eye level",
+        lighting="overcast light from above",
+        continuity="The Stork is tangled in a heavy rope net.",
+        blocking=[
+            FigureBlocking(
+                handle=chr(65 + i), character=name, position="screen-centre",
+                depth="midground", facing="toward camera", gaze="forward",
+                anchor="in the net",
+            )
+            for i, name in enumerate(staged)
+        ],
+    )
+
+
+def test_a_speaker_missing_from_the_shot_is_rejected():
+    """Beat 9 carried the Farmer's answer for 2.16s while staging only the
+    Cranes and the Stork, so his line landed on the Stork's beak and he
+    appeared a shot later."""
+    beat = _two_speaker_beat(["The Cranes", "The Stork"])
+    with pytest.raises(RuntimeError, match="not in `blocking`"):
+        validate_beat(beat, speakers=["The Stork", "The Farmer"])
+
+
+def test_staging_both_speakers_is_accepted():
+    """Two speakers in one shot is a normal exchange, not a problem."""
+    beat = _two_speaker_beat(["The Stork", "The Farmer"])
+    validate_beat(beat, speakers=["The Stork", "The Farmer"])
+
+
+def test_the_speaker_check_tolerates_the_planner_s_spelling():
+    beat = _two_speaker_beat(["the_stork", "the_farmer"])
+    validate_beat(beat, speakers=["The Stork", "The Farmer"])

@@ -38,6 +38,7 @@ from content_machine.llm_instructions import (
     MOTION_STAGING_RULES,
     MOTION_PLANNING_RULES,
 )
+from content_machine.timing import slugify
 from content_machine.models import (
     DEPTH_PLANES,
     SCREEN_POSITIONS,
@@ -358,7 +359,17 @@ def _plan_one_beat(
             "No character says anything in this shot. The audio under it is "
             "narration, so no mouth opens and no one is seen talking."
         )
-    payload["stage_these_characters"] = list(scene.characters)
+    # Everyone who speaks in this window has to be in the shot. The cast comes
+    # from the scene plan, which never checked it against who actually talks:
+    # one beat carried the Farmer's line for 2.16 seconds while staging only the
+    # Cranes and the Stork, so his line had no figure to attach to. The Stork
+    # was on screen with a cue of its own, so the audience watched the Stork's
+    # beak move while the Farmer answered — and the Farmer appeared a shot later.
+    staged = list(scene.characters)
+    for name in speakers or []:
+        if not any(slugify(name) == slugify(c) for c in staged):
+            staged.append(name)
+    payload["stage_these_characters"] = staged
     payload["note_no_start_image"] = (
         "There is no start image. Every character listed above must appear in "
         "`blocking`, and the first frame must already contain all of them."
@@ -382,7 +393,7 @@ def _plan_one_beat(
                 frames=frames,
                 project_dir=project_dir,
             )
-            validate_beat(beat, speaks=bool(speakers))
+            validate_beat(beat, speaks=bool(speakers), speakers=speakers)
             break
         except (RuntimeError, ValueError, TypeError) as exc:
             last_error = exc
@@ -462,7 +473,11 @@ def _parse_blocking(raw: Any) -> list[FigureBlocking]:
 _WEAK_SPATIAL = ("near ", "nearby", "beside", "around ", "somewhere", "in the area", "close to")
 
 
-def validate_beat(beat: MotionBeat, speaks: bool = True) -> None:
+def validate_beat(
+    beat: MotionBeat,
+    speaks: bool = True,
+    speakers: list[str] | None = None,
+) -> None:
     """Reject the failure modes that cost an hour of rendering to discover.
 
     Blocking is always checked: reference-to-video has no start frame, so if the
@@ -503,6 +518,14 @@ def validate_beat(beat: MotionBeat, speaks: bool = True) -> None:
     hits = [w for w in _SPEECH_WORDS if w in audio]
     if hits:
         raise RuntimeError(f"Audio names speech {hits}; the narration is already recorded.")
+    for name in speakers or []:
+        if not any(slugify(name) == slugify(f.character) for f in beat.blocking):
+            raise RuntimeError(
+                f"{name} speaks in this shot but is not in `blocking`. The line "
+                "has no figure to attach to, so it lands on whoever else is on "
+                "screen: one beat put the Farmer's answer on the Stork's beak. "
+                "Stage everyone who speaks."
+            )
     if not speaks:
         hits = [w for w in _MOUTH_WORDS if w in picture]
         if hits:

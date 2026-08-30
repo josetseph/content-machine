@@ -677,8 +677,8 @@ def build_ref_prompt(
             )
             described.append(
                 f"{cue.handle} ({sid}) speaks with natural lip movement, matching "
-                f"<Audio {i}> in timbre and pace. {when} and is the only thing "
-                f"said:{spoken}"
+                f"<Audio {i}> in timbre and pace. {when}. It is the only thing "
+                f"said in this shot:{spoken}"
             )
         # Lips still when not speaking, and no invented voices. Both are in the
         # guidance verbatim, and both are failures we have seen: a mouth moving

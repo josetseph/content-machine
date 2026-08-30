@@ -71,56 +71,83 @@ def plan_dir(p: Path | str) -> Path:
     return project(p) / "plan"
 
 
+# plan/ is grouped by the stage that writes each file. Flat, it was eleven loose
+# files in which the narrative spine, the shot list, the soundtrack cue sheet and
+# the YouTube metadata all looked alike — and the two you actually hand-edit
+# (style, characters) sat in the middle of nine you never touch. Those two stay
+# at the top for that reason; everything read by one stage lives under it.
+
+
+def story_dir(p: Path | str) -> Path:
+    """The narrative spine: what happens, who says it, and when."""
+    return plan_dir(p) / "story"
+
+
+def shots_dir(p: Path | str) -> Path:
+    """How the spine is filmed."""
+    return plan_dir(p) / "shots"
+
+
+def sound_dir(p: Path | str) -> Path:
+    """What is heard under it."""
+    return plan_dir(p) / "sound"
+
+
+def publish_dir(p: Path | str) -> Path:
+    """What YouTube is told. Nothing downstream of the render reads these."""
+    return plan_dir(p) / "publish"
+
+
 def style(p: Path | str) -> Path:
     return plan_dir(p) / "style.yaml"
 
 
 def story_bible(p: Path | str) -> Path:
-    return plan_dir(p) / "story_bible.json"
+    return story_dir(p) / "bible.json"
 
 
 def scenes(p: Path | str) -> Path:
-    return plan_dir(p) / "scenes.json"
-
-
-def motion_plan(p: Path | str) -> Path:
-    return plan_dir(p) / "motion.json"
-
-
-def motion_plan_partial(p: Path | str) -> Path:
-    return plan_dir(p) / "motion.partial.json"
-
-
-def music_plan(p: Path | str) -> Path:
-    return plan_dir(p) / "music.json"
-
-
-def thumbnail_plan(p: Path | str) -> Path:
-    return plan_dir(p) / "thumbnail.json"
+    return story_dir(p) / "scenes.json"
 
 
 def dialogue(p: Path | str) -> Path:
-    return plan_dir(p) / "dialogue.json"
+    return story_dir(p) / "dialogue.json"
 
 
 def cues(p: Path | str) -> Path:
-    return plan_dir(p) / "cues.json"
+    return story_dir(p) / "cues.json"
+
+
+def motion_plan(p: Path | str) -> Path:
+    return shots_dir(p) / "motion.json"
+
+
+def motion_plan_partial(p: Path | str) -> Path:
+    return shots_dir(p) / "motion.partial.json"
+
+
+def music_plan(p: Path | str) -> Path:
+    return sound_dir(p) / "music.json"
+
+
+def thumbnail_plan(p: Path | str) -> Path:
+    return publish_dir(p) / "thumbnail.json"
 
 
 def title_json(p: Path | str) -> Path:
-    return plan_dir(p) / "title.json"
+    return publish_dir(p) / "title.json"
 
 
 def title_text(p: Path | str) -> Path:
-    return plan_dir(p) / "title.txt"
+    return publish_dir(p) / "title.txt"
 
 
 def description_json(p: Path | str) -> Path:
-    return plan_dir(p) / "description.json"
+    return publish_dir(p) / "description.json"
 
 
 def description_text(p: Path | str) -> Path:
-    return plan_dir(p) / "description.txt"
+    return publish_dir(p) / "description.txt"
 
 
 def characters_dir(p: Path | str) -> Path:
@@ -132,7 +159,7 @@ def character(p: Path | str, slug: str) -> Path:
 
 
 def image_manifest(p: Path | str, motion_mode: str) -> Path:
-    return plan_dir(p) / "images" / f"{motion_mode}.json"
+    return shots_dir(p) / "images" / f"{motion_mode}.json"
 
 
 # --- audio -----------------------------------------------------------------
@@ -333,6 +360,15 @@ def _profiles() -> list[str]:
     return [p.name for p in list_profiles()]
 
 
+def _recorded_profile(root: Path) -> str:
+    """The profile this project was bound to, from profile.txt. "" if unset."""
+    try:
+        name = profile_file(root).read_text().strip().lower()
+    except OSError:
+        return ""
+    return name if name in _profiles() else ""
+
+
 def migration_moves(p: Path | str) -> list[tuple[Path, Path]]:
     """(source, destination) for everything an old project has in the old place.
 
@@ -385,8 +421,11 @@ def migration_moves(p: Path | str) -> list[tuple[Path, Path]]:
         ]
 
     # Unscoped leftovers from before profiles existed, and single-profile
-    # artifacts that never carried a name.
-    default = _profiles()[0] if _profiles() else "landscape"
+    # artifacts that never carried a name. The project records the shape it was
+    # bound to, and that is the only thing that knows which profile these belong
+    # to — guessing the first configured profile files a shorts deliverable
+    # under landscape/, where nothing will look for it.
+    default = _recorded_profile(root) or (_profiles()[0] if _profiles() else "landscape")
     moves += [
         (root / "images", images_dir(root, default)),
         (root / "motion", clips_dir(root, default)),
@@ -399,8 +438,29 @@ def migration_moves(p: Path | str) -> list[tuple[Path, Path]]:
         (root / "thumbnails" / "thumbnail.png", thumbnail(root, default)),
         (root / "thumbnails" / "thumbnail_raw.png", thumbnail_raw(root, default)),
         (root / "output.mp4", video(root, default)),
-        (root / "image_manifests", plan_dir(root) / "images"),
+        (root / "image_manifests", shots_dir(root) / "images"),
         (root / "benchmark_results.json", benchmark_results(root)),
+    ]
+
+    # plan/ was flat: eleven files in which the story, the shot list, the cue
+    # sheet and the YouTube metadata were indistinguishable. Grouping them by
+    # the stage that writes them is the second move, so a project migrated
+    # before this still lands in the right place.
+    plan = plan_dir(root)
+    moves += [
+        (plan / "story_bible.json", story_bible(root)),
+        (plan / "scenes.json", scenes(root)),
+        (plan / "dialogue.json", dialogue(root)),
+        (plan / "cues.json", cues(root)),
+        (plan / "motion.json", motion_plan(root)),
+        (plan / "motion.partial.json", motion_plan_partial(root)),
+        (plan / "music.json", music_plan(root)),
+        (plan / "thumbnail.json", thumbnail_plan(root)),
+        (plan / "title.json", title_json(root)),
+        (plan / "title.txt", title_text(root)),
+        (plan / "description.json", description_json(root)),
+        (plan / "description.txt", description_text(root)),
+        (plan / "images", shots_dir(root) / "images"),
     ]
     return [(src, dest) for src, dest in moves if src.exists() and src != dest]
 
@@ -442,7 +502,8 @@ def ensure_project(p: Path | str) -> Path:
     skeleton is made once, at the top of any command that touches a project.
     """
     root = project(p)
-    for d in (plan_dir(root), plan_dir(root) / "images", characters_dir(root),
+    for d in (plan_dir(root), story_dir(root), shots_dir(root), sound_dir(root),
+              publish_dir(root), shots_dir(root) / "images", characters_dir(root),
               audio_dir(root), voices_dir(root), render_dir(root), plates_dir(root),
               music_dir(root), out_dir(root), cache_dir(root), logs_dir(root)):
         try:

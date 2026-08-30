@@ -68,11 +68,42 @@ def test_no_module_rebuilds_a_project_path_by_hand(module: str):
 
 
 def test_plans_live_together(tmp_path):
-    """The editable layer is one directory, so it can be read, diffed or kept."""
+    """The editable layer is one directory, so it can be read, diffed or kept.
+
+    Grouped into subdirectories by the stage that writes each file, but still
+    all under plan/ — "keep the planning, drop the rest" stays one path.
+    """
+    plan = paths.plan_dir(tmp_path)
     for fn in (paths.style, paths.scenes, paths.motion_plan, paths.music_plan,
                paths.thumbnail_plan, paths.dialogue, paths.cues, paths.title_json,
                paths.description_json, paths.story_bible):
-        assert fn(tmp_path).parent == paths.plan_dir(tmp_path)
+        assert plan in fn(tmp_path).parents, f"{fn.__name__} escaped plan/"
+
+
+def test_each_plan_file_is_grouped_by_the_stage_that_writes_it(tmp_path):
+    """Flat, the story, the shot list and the YouTube metadata looked alike."""
+    expected = {
+        paths.story_bible: paths.story_dir,
+        paths.scenes: paths.story_dir,
+        paths.dialogue: paths.story_dir,
+        paths.cues: paths.story_dir,
+        paths.motion_plan: paths.shots_dir,
+        paths.music_plan: paths.sound_dir,
+        paths.thumbnail_plan: paths.publish_dir,
+        paths.title_json: paths.publish_dir,
+        paths.description_json: paths.publish_dir,
+    }
+    for fn, group in expected.items():
+        assert fn(tmp_path).parent == group(tmp_path), (
+            f"{fn.__name__} is not under {group.__name__}"
+        )
+
+
+def test_the_hand_edited_files_stay_at_the_top_of_plan(tmp_path):
+    """style.yaml and characters/ are the two a person opens; don't bury them."""
+    plan = paths.plan_dir(tmp_path)
+    assert paths.style(tmp_path).parent == plan
+    assert paths.characters_dir(tmp_path).parent == plan
 
 
 def test_everything_disposable_is_under_one_directory(tmp_path):
@@ -206,3 +237,41 @@ def test_the_deliverable_defaults_to_the_profile_named_path():
     block = block[: block.index("def assemble(")]
     m = re.search(r'"--output",\s*"output_name",\s*default=(\w+)', block)
     assert m and m.group(1) == "None", "must default to None so paths.video() applies"
+
+
+def test_unscoped_artifacts_migrate_to_the_project_s_own_profile(tmp_path):
+    """A shorts deliverable must not be filed under landscape/.
+
+    captions.srt, captions.ass and output.mp4 predate profiles, so nothing in
+    the filename says which shape they are. The project records it in
+    profile.txt; guessing the first configured profile instead puts a shorts
+    render where only the landscape pipeline will look.
+    """
+    paths.ensure_project(tmp_path)
+    paths.profile_file(tmp_path).write_text("shorts\n")
+    (tmp_path / "output.mp4").write_bytes(b"x")
+    (tmp_path / "captions.srt").write_text("1")
+
+    moves = dict(paths.migration_moves(tmp_path))
+    assert moves[tmp_path / "output.mp4"] == paths.video(tmp_path, "shorts")
+    assert moves[tmp_path / "captions.srt"] == paths.captions_srt(tmp_path, "shorts")
+
+
+def test_an_unrecorded_profile_falls_back_without_raising(tmp_path):
+    paths.ensure_project(tmp_path)
+    (tmp_path / "output.mp4").write_bytes(b"x")
+    moves = dict(paths.migration_moves(tmp_path))
+    assert moves[tmp_path / "output.mp4"].parent == paths.out_dir(tmp_path)
+
+
+def test_a_flat_plan_migrates_into_its_groups(tmp_path):
+    """Projects migrated before the regroup still land in the right place."""
+    plan = paths.plan_dir(tmp_path)
+    paths.ensure_project(tmp_path)
+    for name in ("scenes.json", "cues.json", "motion.json", "title.txt"):
+        (plan / name).write_text("{}")
+    moves = dict(paths.migration_moves(tmp_path))
+    assert moves[plan / "scenes.json"] == paths.scenes(tmp_path)
+    assert moves[plan / "cues.json"] == paths.cues(tmp_path)
+    assert moves[plan / "motion.json"] == paths.motion_plan(tmp_path)
+    assert moves[plan / "title.txt"] == paths.title_text(tmp_path)

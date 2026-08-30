@@ -44,12 +44,19 @@ class CaptionSettings:
     burn: bool = True
 
 
-def captions_srt_path(project_dir: Path) -> Path:
-    return Path(project_dir) / CAPTIONS_SRT
+# These used to build their own path from the project root, which put both
+# files beside script.txt and left build/ — where paths.py has always said they
+# belong — empty. Two definitions of one location, and the wrong one won because
+# it was the one the assembler imported. Captions are per profile: a 9:16 cue is
+# positioned for a 9:16 frame.
 
 
-def captions_ass_path(project_dir: Path) -> Path:
-    return Path(project_dir) / CAPTIONS_ASS
+def captions_srt_path(project_dir: Path, profile: str | None = None) -> Path:
+    return paths.captions_srt(project_dir, profile)
+
+
+def captions_ass_path(project_dir: Path, profile: str | None = None) -> Path:
+    return paths.captions_ass(project_dir, profile)
 
 
 def load_caption_settings() -> CaptionSettings:

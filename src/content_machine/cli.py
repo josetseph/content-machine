@@ -826,7 +826,12 @@ def mix_soundtrack_cmd(project_dir: Path, force: bool) -> None:
 
 @main.command()
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
-@click.option("--output", "output_name", default="output.mp4", help="Video filename under the project dir")
+@click.option(
+    "--output",
+    "output_name",
+    default=None,
+    help="Video filename under the project. Default is out/<profile>.mp4.",
+)
 @click.option(
     "--reauth",
     is_flag=True,
@@ -834,7 +839,7 @@ def mix_soundtrack_cmd(project_dir: Path, force: bool) -> None:
 )
 def upload(
     project_dir: Path,
-    output_name: str,
+    output_name: str | None,
     reauth: bool,
 ) -> None:
     """Upload output.mp4 + title/description/thumbnail to YouTube as PUBLIC.
@@ -923,8 +928,11 @@ def generate_captions_cmd(project_dir: Path) -> None:
 @click.option(
     "--output",
     "output_name",
-    default="output.mp4",
-    help="Video filename; give a second profile its own (e.g. output-shorts.mp4)",
+    default=None,
+    help=(
+        "Filename under the project. Default is out/<profile>.mp4, so the two "
+        "shapes coexist instead of overwriting each other."
+    ),
 )
 @click.option("--max-scenes", type=int, default=None)
 @click.option("--force", is_flag=True)

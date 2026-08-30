@@ -80,10 +80,24 @@ class SpeechSpan:
     text: str
     start: float
     end: float
+    # The words this line is made of, each with its own window. A span clipped
+    # to a shot has to clip its TEXT too: one turn ran 18.12-28.36s across three
+    # beats, and every one of them was handed the whole ten-second line, so the
+    # model chose which part to say. One clip's mouth said "Besides, I had no
+    # idea the cranes were going to steal" while the audio under it said "I
+    # belong to the Stork family". Same line, different halves.
+    words: tuple[tuple[float, float, str], ...] = ()
 
     @property
     def seconds(self) -> float:
         return max(0.0, self.end - self.start)
+
+    def text_between(self, lo: float, hi: float) -> str:
+        """Just the words audible in ``lo``-``hi``. Whole text if unknown."""
+        if not self.words:
+            return self.text
+        kept = [w for a, b, w in self.words if (a + b) / 2 >= lo and (a + b) / 2 <= hi]
+        return " ".join(kept).strip() or self.text
 
 
 def _load_json(path: Path) -> Any | None:
@@ -91,6 +105,38 @@ def _load_json(path: Path) -> Any | None:
         return json.loads(path.read_text())
     except (OSError, json.JSONDecodeError):
         return None
+
+
+def _words_between(
+    project_dir: Path, start: float, end: float
+) -> tuple[tuple[float, float, str], ...]:
+    """Word windows inside ``start``-``end``, from the aligned transcript.
+
+    This is what lets a span clipped to a shot clip its text as well. Empty when
+    there is no alignment, in which case the clipped span keeps the whole line —
+    worse, but no worse than before this existed.
+    """
+    timing = _load_json(paths.aligned(Path(project_dir)))
+    if not isinstance(timing, dict):
+        return ()
+    words = timing.get("words")
+    if not isinstance(words, list):
+        return ()
+    out: list[tuple[float, float, str]] = []
+    for w in words:
+        if not isinstance(w, dict):
+            continue
+        try:
+            a, b = float(w.get("start", 0.0)), float(w.get("end", 0.0))
+        except (TypeError, ValueError):
+            continue
+        mid = (a + b) / 2
+        if b <= a or mid < start or mid > end:
+            continue
+        surface = str(w.get("surface") or w.get("word") or "").strip()
+        if surface:
+            out.append((a, b, surface))
+    return tuple(out)
 
 
 def dialogue_spans(project_dir: Path) -> list[SpeechSpan]:
@@ -141,6 +187,7 @@ def _spans_from_manifest(project_dir: Path) -> list[SpeechSpan] | None:
                 text=" ".join(str(turn.get("text") or "").split()).strip(),
                 start=start,
                 end=end,
+                words=_words_between(project_dir, start, end),
             )
         )
     return spans
@@ -210,6 +257,7 @@ def _spans_from_alignment(project_dir: Path) -> list[SpeechSpan]:
                 text=" ".join(str(turn.get("text") or "").split()).strip(),
                 start=start,
                 end=end,
+                words=_words_between(project_dir, start, end),
             )
         )
     return spans
@@ -241,9 +289,14 @@ def spans_for_beat(beat: MotionBeat, spans: list[SpeechSpan]) -> list[SpeechSpan
         out.append(
             SpeechSpan(
                 speaker=span.speaker,
-                text=span.text,
+                text=span.text_between(lo, hi),
                 start=lo - clip_start,
                 end=hi - clip_start,
+                words=tuple(
+                    (a - clip_start, b - clip_start, w)
+                    for a, b, w in span.words
+                    if (a + b) / 2 >= lo and (a + b) / 2 <= hi
+                ),
             )
         )
     return out

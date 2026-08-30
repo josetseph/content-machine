@@ -220,3 +220,58 @@ def test_the_preflight_runs_before_the_rental():
 
     src = inspect.getsource(remote.gpu_session)
     assert src.index("verify_stage_weights") < src.index("rented_gpu")
+
+
+def test_each_upload_lands_under_the_name_it_must_have(monkeypatch, tmp_path):
+    """The launcher runs /root/provision.sh by name. Sending the file to a
+    directory instead put it at /root/provision_pod.sh, so nothing started and
+    the pod idled until the state-file check gave up."""
+    from content_machine import remote
+
+    seen: list[str] = []
+
+    class _Done:
+        returncode = 0
+        stderr = ""
+        stdout = ""
+
+    def _run(cmd, **kw):
+        if cmd and cmd[0] == "scp":
+            seen.append(cmd[-1])
+        return _Done()
+
+    class _Proc:
+        def poll(self): return 0
+        def wait(self, timeout=None): return 0
+
+    monkeypatch.setattr(remote.subprocess, "run", _run)
+    monkeypatch.setattr(remote.subprocess, "Popen", lambda *a, **k: _Proc())
+    monkeypatch.setattr(remote, "_ssh_key", lambda: tmp_path / "key")
+    monkeypatch.setattr(remote, "_stage_manifest", lambda: [])
+    monkeypatch.setattr(remote, "provisioning_alive", lambda pod: False)
+    # The confirmation loop spins on a real deadline; stubbing sleep alone just
+    # makes it a busy-wait for the same three minutes.
+    clock = {"t": 0.0}
+
+    def _sleep(seconds=0.0):
+        clock["t"] += max(float(seconds), 10.0)
+
+    monkeypatch.setattr(remote.time, "sleep", _sleep)
+    monkeypatch.setattr(remote.time, "time", lambda: clock["t"])
+
+    class _Pod:
+        id = "p"
+        def ssh(self): return ("1.2.3.4", 22)
+
+    try:
+        remote.provision(_Pod())
+    except Exception:
+        pass  # the launch step is not what this asserts
+
+    assert seen, "nothing was uploaded"
+    assert any(d.endswith(":/root/provision.sh") for d in seen), (
+        f"the script must land as /root/provision.sh, got {seen}"
+    )
+    assert not any(d.endswith(":/root/") for d in seen), (
+        "uploading to a directory renames the script to its local filename"
+    )

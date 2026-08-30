@@ -401,16 +401,23 @@ def provision(pod: Pod) -> None:
         kinds = ", ".join(sorted({e["stage"] for e in manifest}))
         reporter.log(f"    plus weights for: {kinds}")
 
-    scp = subprocess.run(
-        ["scp", "-i", str(_ssh_key()), "-P", str(port),
-         "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
-         "-o", "ConnectTimeout=20",
-         *[str(src) for src, _ in uploads],
-         f"root@{host}:/root/"],
-        capture_output=True, text=True, timeout=600,
-    )
-    if scp.returncode != 0:
-        raise RemoteError(f"Could not upload provisioning script: {scp.stderr.strip()[:300]}")
+    # One call per file, each to the name it must land under. Sending them all
+    # to a directory instead put the script at /root/provision_pod.sh while the
+    # launcher ran /root/provision.sh, so nothing started and the pod idled
+    # until the state-file check gave up on it.
+    for src, dest in uploads:
+        scp = subprocess.run(
+            ["scp", "-i", str(_ssh_key()), "-P", str(port),
+             "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+             "-o", "ConnectTimeout=20",
+             str(src), f"root@{host}:{dest}"],
+            capture_output=True, text=True, timeout=600,
+        )
+        if scp.returncode != 0:
+            raise RemoteError(
+                f"Could not upload {Path(src).name} to {dest}: "
+                f"{scp.stderr.strip()[:300]}"
+            )
 
     cfg = runpod_cfg()
     env = (

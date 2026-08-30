@@ -227,3 +227,26 @@ def test_foley_can_be_turned_off(tmp_path: Path):
         out = build_soundtrack(tmp_path, plan=plan)
 
     assert get_audio_duration(out) == pytest.approx(10.0, abs=0.4)
+
+
+def test_a_profile_with_no_end_card_gets_no_outro():
+    """The outro plays under the end card. Without one there is nothing to
+    show for those seconds, and the assembler covers the gap by holding the
+    last scene — twelve seconds of frozen frame after the story ended, under
+    music still playing.
+    """
+    from content_machine import profiles
+    from content_machine.models import MusicCue, MusicPlan
+    from content_machine.music_mixer import outro_seconds
+
+    plan = MusicPlan(
+        bpm=90, keyscale="C major", cues=[],
+        outro=MusicCue(index=0, start=40.0, end=52.0, caption="outro"),
+    )
+    try:
+        profiles.set_active_profile("shorts")
+        assert outro_seconds(plan) == 0.0
+        profiles.set_active_profile("landscape")
+        assert outro_seconds(plan) == 12.0
+    finally:
+        profiles.set_active_profile(None)

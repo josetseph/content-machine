@@ -72,3 +72,26 @@ def test_spans_are_made_relative_to_the_clip():
     spans = [SpeechSpan(speaker="The Farmer", text="hi", start=12.0, end=13.0)]
     out = spans_for_beat(_beat(start=10.0, seconds=5.0), spans)
     assert abs(out[0].start - 2.0) < 1e-6
+
+
+def test_the_clause_names_when_the_line_is_over():
+    """Clip length rounds UP onto the frame grid, so the timeline shows only
+    the first ~85% of a speaking clip. A model that paces the line to fill the
+    clip it was given is behind the sound for the whole shot, and the part
+    trimmed at the cut is the part where it would have caught up."""
+    out = dialogue_onset_clause(0.0, 3.2)
+    assert "finished speaking by 3.2 seconds" in out
+    assert "closed and still from then" in out
+
+
+def test_a_line_that_runs_to_the_end_says_nothing_extra():
+    assert dialogue_onset_clause(0.0, 0.0).endswith("of the shot")
+
+
+def test_the_end_is_carried_on_the_cue():
+    cue = VoiceCue(
+        handle="A", speaker="s", track=Path("/tmp/a"), line="hi", start=0.5, ends=2.5
+    )
+    out = dialogue_onset_clause(cue.start, cue.ends)
+    assert "still for the first 0.5" in out
+    assert "finished speaking by 2.5" in out

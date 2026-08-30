@@ -39,6 +39,22 @@ def _cfg() -> dict:
 
 
 def outro_seconds(plan: MusicPlan) -> float:
+    """The scored tail after the narration — zero when nothing will show it.
+
+    The outro exists to play under the end card. A profile without one has
+    nothing to put on screen for those seconds, and the assembler covers the
+    gap by holding the last scene: `tpad=stop_mode=clone` freezes its final
+    frame. On a 40 second vertical short that produced twelve seconds of still
+    picture after the story had ended, under music still playing — which reads
+    exactly as the video running on after everything else finished, because it
+    is.
+
+    So the tail is a property of both the plan and the shape being rendered.
+    """
+    from content_machine.profiles import active_profile
+
+    if not active_profile().end_card:
+        return 0.0
     return plan.outro.duration if plan.outro else 0.0
 
 

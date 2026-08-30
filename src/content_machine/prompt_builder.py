@@ -517,8 +517,8 @@ def identity_anchor(sheet: str, limit: int = 200) -> str:
     return out if len(out) <= limit else out[: limit - 1].rsplit(" ", 1)[0] + "."
 
 
-def dialogue_onset_clause(onset: float) -> str:
-    """How to tell the model when this line starts.
+def dialogue_onset_clause(onset: float, ends: float = 0.0) -> str:
+    """How to tell the model when this line starts, and when it is over.
 
     When the line starts is a fact about this clip, not a constant. Every cue
     used to assert "begins within the first 0.3 seconds"; on a finished run that
@@ -526,13 +526,28 @@ def dialogue_onset_clause(onset: float) -> str:
     2.16s. The model got that sentence alongside a reference track silent for
     the whole of that opening — instruction and audio disagreeing about when the
     mouth should move.
+
+    The end matters for a second reason. Clip length is rounded UP onto
+    MiniMax's frame grid, so a 3.88s beat is rendered as 4.46s and the timeline
+    shows the first 87% of it. That leftover is invisible for ordinary motion,
+    which is why it is trimmed at the cut — but a model that paces a line to
+    fill the clip it was given puts the mouth behind the sound for the whole
+    shot, and the part that is cut is the part where it would have caught up.
+    Naming the moment the line ends is what stops it stretching.
     """
     if onset < 0.3:
-        return "The line begins within the first 0.3 seconds of the shot"
-    return (
-        f"The lips stay closed and still for the first {onset:.1f} seconds, "
-        f"then the line begins {onset:.1f} seconds into the shot"
-    )
+        opening = "The line begins within the first 0.3 seconds of the shot"
+    else:
+        opening = (
+            f"The lips stay closed and still for the first {onset:.1f} seconds, "
+            f"then the line begins {onset:.1f} seconds into the shot"
+        )
+    if ends > onset:
+        opening += (
+            f", is finished speaking by {ends:.1f} seconds, and the lips are "
+            f"closed and still from then to the end of the shot"
+        )
+    return opening
 
 
 def canonical_character(name: str, known: "dict[str, Any] | set[str]") -> str:
@@ -650,7 +665,10 @@ def build_ref_prompt(
             sid = speaker_of.get(cue.handle, f"S{i}")
             line = " ".join(str(getattr(cue, "line", "") or "").split()).strip(' "')
             spoken = f" <d>[English] {line}</d>" if line else ""
-            when = dialogue_onset_clause(float(getattr(cue, "start", 0.0) or 0.0))
+            when = dialogue_onset_clause(
+                float(getattr(cue, "start", 0.0) or 0.0),
+                float(getattr(cue, "ends", 0.0) or 0.0),
+            )
             described.append(
                 f"{cue.handle} ({sid}) speaks with natural lip movement, matching "
                 f"<Audio {i}> in timbre and pace. {when} and is the only thing "

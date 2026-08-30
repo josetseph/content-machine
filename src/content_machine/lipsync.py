@@ -65,6 +65,10 @@ class VoiceCue:
     # disagreeing about when the mouth should move. Last, so the existing
     # positional VoiceCue(handle, speaker, track, line) keeps working.
     start: float = 0.0
+    # When the line is over. Clip length is rounded up onto the frame grid, so
+    # the timeline shows only the first ~85% of a speaking clip; a model that
+    # paces the line to fill the whole clip is behind the sound throughout.
+    ends: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -402,6 +406,7 @@ def prepare_lip_sync(
                         speaker=speaker,
                         track=track,
                         start=min(s.start for s in mine),
+                        ends=max(s.end for s in mine),
                         line=spoken,
                     )
                 )

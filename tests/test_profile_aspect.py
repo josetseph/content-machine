@@ -79,3 +79,19 @@ def test_the_thumbnail_still_names_its_shape():
     profiles.set_active_profile("landscape")
     thumb = for_profile(THUMBNAIL_PLANNING_RULES)
     assert "horizontal" in thumb and "16:9" in thumb
+
+
+def test_the_thumbnail_plan_is_per_profile(tmp_path):
+    """A scene plan is one description rendered at whatever shape is asked for.
+    A thumbnail is not: its composition and the corner its lettering sits in are
+    chosen for one frame. The shorts plan says "vertical 9:16" in its own text,
+    so rendering it at 1920x1080 composes for a frame that is not there."""
+    from content_machine import paths
+
+    profiles.set_active_profile("shorts")
+    vertical = paths.thumbnail_plan(tmp_path)
+    profiles.set_active_profile("landscape")
+    horizontal = paths.thumbnail_plan(tmp_path)
+    assert vertical != horizontal, "one plan cannot serve both shapes"
+    assert "shorts" in vertical.name and "landscape" in horizontal.name
+    assert vertical.parent == horizontal.parent == paths.publish_dir(tmp_path)

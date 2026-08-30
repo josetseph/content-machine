@@ -130,8 +130,15 @@ def music_plan(p: Path | str) -> Path:
     return sound_dir(p) / "music.json"
 
 
-def thumbnail_plan(p: Path | str) -> Path:
-    return publish_dir(p) / "thumbnail.json"
+def thumbnail_plan(p: Path | str, profile: str | None = None) -> Path:
+    """Per profile, unlike the story plans.
+
+    A scene plan is one description rendered at whatever shape is asked for. A
+    thumbnail is not: its composition, and the corner its lettering sits in, are
+    chosen for one frame. The shorts plan said "vertical 9:16" in its own text,
+    so rendering it at 1920x1080 would compose for a frame that is not there.
+    """
+    return publish_dir(p) / f"thumbnail.{_profile_name(profile)}.json"
 
 
 def title_json(p: Path | str) -> Path:

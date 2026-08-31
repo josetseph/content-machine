@@ -294,3 +294,57 @@ def test_the_gpu_is_rechecked_after_comfyui_replaces_torch():
     assert any(i < install for i in checks), (
         "the first check must still run before anything is downloaded"
     )
+
+
+def test_a_missing_node_type_is_reported_not_rendered_into(monkeypatch, tmp_path):
+    """Weights were checked before renting; node types were not. One run
+    downloaded 135 GB, came up, and failed the first image on
+    missing_node_type — a custom pack the workflow used and provisioning never
+    installed."""
+    import json as _json
+    from content_machine import remote
+
+    wf = tmp_path / "krea2_diffusion.json"
+    wf.write_text(_json.dumps({
+        "17": {"class_type": "KSampler", "inputs": {}},
+        "54": {"class_type": "Seed (rgthree)", "inputs": {}},
+    }))
+
+    class _Resp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return _json.dumps({"KSampler": {}, "VAELoader": {}}).encode()
+
+    monkeypatch.setattr(remote.urllib.request, "urlopen", lambda *a, **k: _Resp())
+    with pytest.raises(remote.RemoteError) as exc:
+        remote.verify_nodes([wf])
+    assert "Seed (rgthree)" in str(exc.value)
+    assert "krea2_diffusion.json" in str(exc.value)
+
+
+def test_a_workflow_the_pod_can_run_passes(monkeypatch, tmp_path):
+    import json as _json
+    from content_machine import remote
+
+    wf = tmp_path / "ok.json"
+    wf.write_text(_json.dumps({"17": {"class_type": "KSampler", "inputs": {}}}))
+
+    class _Resp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return _json.dumps({"KSampler": {}}).encode()
+
+    monkeypatch.setattr(remote.urllib.request, "urlopen", lambda *a, **k: _Resp())
+    remote.verify_nodes([wf])
+
+
+def test_the_shipped_workflows_need_no_custom_seed_node():
+    """The one that caused this: nothing needed it, the seed is patched anyway."""
+    import glob
+    import json as _json
+
+    for f in glob.glob("comfy-ui/*.json"):
+        wf = _json.loads(Path(f).read_text())
+        for node in (wf.values() if isinstance(wf, dict) else []):
+            if isinstance(node, dict):
+                assert "rgthree" not in str(node.get("class_type", "")), f

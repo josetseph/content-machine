@@ -33,7 +33,10 @@ DEFAULT_CLIP_PATCH = {
 }
 
 DEFAULT_DIFFUSION_PATCH = {
-    "seed": ("54", "seed"),
+    # The sampler owns its seed. It used to come from a "Seed (rgthree)" node,
+    # a custom pack installed here and absent on the pod, so every remote image
+    # render failed with missing_node_type. Nothing needed the extra node.
+    "seed": ("17", "seed"),
     "width": ("167", "width"),
     "height": ("167", "height"),
     "load_conditioning": ("209", "path"),

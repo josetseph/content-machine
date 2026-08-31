@@ -2,38 +2,54 @@
   "2": {
     "inputs": {
       "shift": 3,
-      "model": ["157", 0]
+      "model": [
+        "157",
+        0
+      ]
     },
     "class_type": "ModelSamplingAuraFlow",
-    "_meta": {"title": "Model Sampling"}
+    "_meta": {
+      "title": "Model Sampling"
+    }
   },
   "17": {
     "inputs": {
-      "seed": ["54", 0],
+      "seed": 497347554595577,
       "steps": 8,
       "cfg": 1,
       "sampler_name": "res_multistep",
       "scheduler": "simple",
       "denoise": 1,
-      "model": ["2", 0],
-      "positive": ["209", 0],
-      "negative": ["182", 0],
-      "latent_image": ["167", 0]
+      "model": [
+        "2",
+        0
+      ],
+      "positive": [
+        "209",
+        0
+      ],
+      "negative": [
+        "182",
+        0
+      ],
+      "latent_image": [
+        "167",
+        0
+      ]
     },
     "class_type": "KSampler",
-    "_meta": {"title": "Generate Latent"}
-  },
-  "54": {
-    "inputs": {"seed": 497347554595577},
-    "class_type": "Seed (rgthree)",
-    "_meta": {"title": "Seed Control"}
+    "_meta": {
+      "title": "Generate Latent"
+    }
   },
   "157": {
     "inputs": {
       "unet_name": "krea2_turbo-Q5_K_M.gguf"
     },
     "class_type": "UnetLoaderGGUF",
-    "_meta": {"title": "Load Diffusion Model (GGUF Q5_K_M)"}
+    "_meta": {
+      "title": "Load Diffusion Model (GGUF Q5_K_M)"
+    }
   },
   "167": {
     "inputs": {
@@ -42,20 +58,34 @@
       "batch_size": 1
     },
     "class_type": "EmptySD3LatentImage",
-    "_meta": {"title": "Image Size"}
+    "_meta": {
+      "title": "Image Size"
+    }
   },
   "182": {
-    "inputs": {"conditioning": ["209", 0]},
+    "inputs": {
+      "conditioning": [
+        "209",
+        0
+      ]
+    },
     "class_type": "ConditioningZeroOut",
-    "_meta": {"title": "Conditioning Zero Out"}
+    "_meta": {
+      "title": "Conditioning Zero Out"
+    }
   },
   "205": {
     "inputs": {
       "filename_prefix": "latents/placeholder",
-      "samples": ["17", 0]
+      "samples": [
+        "17",
+        0
+      ]
     },
     "class_type": "SaveLatent",
-    "_meta": {"title": "Save Latent"}
+    "_meta": {
+      "title": "Save Latent"
+    }
   },
   "209": {
     "inputs": {
@@ -63,6 +93,8 @@
       "path": ""
     },
     "class_type": "LoadConditioning",
-    "_meta": {"title": "Load Conditioning"}
+    "_meta": {
+      "title": "Load Conditioning"
+    }
   }
 }

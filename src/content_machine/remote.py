@@ -586,6 +586,7 @@ def rented_gpu(keep: bool = False) -> Iterator[Pod]:
         with tunnel(running):
             wait_comfy(pod=running)
             adopt_weights()
+            verify_nodes()
             yield running
     finally:
         _ACTIVE_POD = None
@@ -620,6 +621,53 @@ def gpu_session(keep: bool = False) -> Iterator[Any]:
     verify_stage_weights()
     with rented_gpu(keep=keep) as pod:
         yield pod
+
+
+def verify_nodes(workflows: "list[Path] | None" = None, port: int | None = None) -> None:
+    """Every node type our workflows use must exist on the pod.
+
+    Weights were checked before renting; node types were not, and the pod runs a
+    fresh ComfyUI with only the custom packs provisioning installs. One run
+    downloaded 135 GB, came up, and failed the first image on
+    missing_node_type — twenty-four minutes of billing to learn that a workflow
+    referenced a custom pack that was never installed there.
+
+    Asked once, right after ComfyUI answers, so the answer costs seconds.
+    """
+    import json as _json
+    import glob
+
+    port = int(port or os.environ.get("COMFY_PORT") or 8189)
+    try:
+        with urllib.request.urlopen(
+            f"http://127.0.0.1:{port}/object_info", timeout=60
+        ) as resp:
+            available = set(_json.loads(resp.read().decode()))
+    except Exception:
+        return  # cannot ask; not evidence of a problem
+
+    files = workflows or [Path(f) for f in glob.glob("comfy-ui/*.json")]
+    missing: dict[str, set[str]] = {}
+    for f in files:
+        try:
+            wf = _json.loads(Path(f).read_text())
+        except (OSError, ValueError):
+            continue
+        for node in (wf.values() if isinstance(wf, dict) else []):
+            if not isinstance(node, dict):
+                continue
+            ct = node.get("class_type")
+            if ct and ct not in available:
+                missing.setdefault(str(ct), set()).add(Path(f).name)
+
+    if missing:
+        lines = [f"{ct} (used by {', '.join(sorted(w))})" for ct, w in sorted(missing.items())]
+        raise RemoteError(
+            "The pod's ComfyUI does not have these node types:\n  "
+            + "\n  ".join(lines)
+            + "\nInstall the pack in scripts/provision_pod.sh, or take the node "
+            "out of the workflow if nothing needs it."
+        )
 
 
 def adopt_weights(port: int | None = None) -> tuple[str, str]:

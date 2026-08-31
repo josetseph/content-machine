@@ -172,7 +172,12 @@ comfyui:
         prompt: ["20", "text"]
         save_conditioning: ["211", "filename_prefix"]
       diffusion_patch:
-        seed: ["54", "seed"]
+        # The sampler owns its seed. It used to come from a "Seed (rgthree)"
+        # node, a custom pack that is installed here and was not on the pod —
+        # so every image render there failed with missing_node_type after
+        # twenty minutes of provisioning. Nothing needed the extra node: the
+        # seed is patched per job anyway.
+        seed: ["17", "seed"]
         width: ["167", "width"]
         height: ["167", "height"]
         load_conditioning: ["209", "path"]

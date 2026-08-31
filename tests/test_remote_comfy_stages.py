@@ -315,11 +315,15 @@ def test_a_missing_node_type_is_reported_not_rendered_into(monkeypatch, tmp_path
         def __exit__(self, *a): return False
         def read(self): return _json.dumps({"KSampler": {}, "VAELoader": {}}).encode()
 
+    logged: list[str] = []
     monkeypatch.setattr(remote.urllib.request, "urlopen", lambda *a, **k: _Resp())
-    with pytest.raises(remote.RemoteError) as exc:
-        remote.verify_nodes([wf])
-    assert "Seed (rgthree)" in str(exc.value)
-    assert "krea2_diffusion.json" in str(exc.value)
+    monkeypatch.setattr(
+        remote, "current_reporter",
+        lambda: type("R", (), {"log": lambda _self, m: logged.append(m)})(),
+    )
+    remote.verify_nodes([wf])          # reports, never refuses
+    assert any("Seed (rgthree)" in m for m in logged)
+    assert any("krea2_diffusion.json" in m for m in logged)
 
 
 def test_a_workflow_the_pod_can_run_passes(monkeypatch, tmp_path):
@@ -389,8 +393,42 @@ def test_a_genuinely_missing_node_is_still_caught(monkeypatch, tmp_path):
         def __exit__(self, *a): return False
         def read(self): return _json.dumps({"UNETLoader": {}}).encode()
 
+    logged: list[str] = []
     monkeypatch.setattr(remote.urllib.request, "urlopen", lambda *a, **k: _Resp())
-    with pytest.raises(remote.RemoteError) as exc:
-        remote.verify_nodes([wf])
-    assert "Seed (rgthree)" in str(exc.value)
-    assert "UnetLoaderGGUF" not in str(exc.value)
+    monkeypatch.setattr(
+        remote, "current_reporter",
+        lambda: type("R", (), {"log": lambda _self, m: logged.append(m)})(),
+    )
+    remote.verify_nodes([wf])
+    assert any("Seed (rgthree)" in m for m in logged)
+    assert not any("UnetLoaderGGUF" in m for m in logged)
+
+
+def test_the_node_check_never_refuses_a_pod(monkeypatch, tmp_path):
+    """It refused two healthy pods in a row before this. The files name nodes
+    the client replaces or omits per target, so checking files against a
+    rebuilt workflow keeps producing false positives — and each one throws away
+    twenty minutes of provisioning. A genuinely missing node still fails at the
+    first prompt, seconds later."""
+    import inspect
+    import json as _json
+    from content_machine import remote
+
+    assert "raise" not in inspect.getsource(remote.verify_nodes).split('"""')[2], (
+        "verify_nodes must report, not refuse"
+    )
+
+    wf = tmp_path / "w.json"
+    wf.write_text(_json.dumps({"1": {"class_type": "TotallyUnknown", "inputs": {}}}))
+
+    class _Resp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return _json.dumps({"KSampler": {}}).encode()
+
+    monkeypatch.setattr(remote.urllib.request, "urlopen", lambda *a, **k: _Resp())
+    monkeypatch.setattr(
+        remote, "current_reporter",
+        lambda: type("R", (), {"log": lambda _self, m: None})(),
+    )
+    remote.verify_nodes([wf])   # must not raise

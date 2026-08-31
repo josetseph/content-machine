@@ -690,7 +690,17 @@ def verify_nodes(workflows: "list[Path] | None" = None, port: int | None = None)
     missing_node_type — twenty-four minutes of billing to learn that a workflow
     referenced a custom pack that was never installed there.
 
-    Asked once, right after ComfyUI answers, so the answer costs seconds.
+    Reported, not enforced. This began as a hard check and refused two healthy
+    pods in a row: the files name UnetLoaderGGUF and ClipProjLoader, and the
+    client replaces the first and omits the second on a remote target, so
+    neither is ever sent. Checking files against a workflow that is rebuilt per
+    target will keep producing that answer, and a false positive here throws
+    away twenty minutes of provisioning.
+
+    A genuinely missing node still fails, at the first prompt, seconds after
+    this runs — so the cost of not enforcing is small and the cost of enforcing
+    wrongly is not. The list is worth printing because it is the first place to
+    look when that happens.
     """
     import json as _json
     import glob
@@ -730,11 +740,9 @@ def verify_nodes(workflows: "list[Path] | None" = None, port: int | None = None)
 
     if missing:
         lines = [f"{ct} (used by {', '.join(sorted(w))})" for ct, w in sorted(missing.items())]
-        raise RemoteError(
-            "The pod's ComfyUI does not have these node types:\n  "
-            + "\n  ".join(lines)
-            + "\nInstall the pack in scripts/provision_pod.sh, or take the node "
-            "out of the workflow if nothing needs it."
+        current_reporter().log(
+            "  the pod does not have these node types, which matters only if a "
+            "workflow actually sends them:\n    " + "\n    ".join(lines)
         )
 
 

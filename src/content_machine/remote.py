@@ -657,8 +657,18 @@ def verify_nodes(workflows: "list[Path] | None" = None, port: int | None = None)
             if not isinstance(node, dict):
                 continue
             ct = node.get("class_type")
-            if ct and ct not in available:
-                missing.setdefault(str(ct), set()).add(Path(f).name)
+            if not ct or ct in available:
+                continue
+            # A node that declares `unet_name` has its loader class chosen at
+            # run time, not taken from the file: krea2 through
+            # _apply_unet_override and MiniMax through CM_UNET_LOADER, both of
+            # which select UNETLoader on a remote target. The file still says
+            # UnetLoaderGGUF, so checking the file reports a node that is never
+            # sent — which is how this check failed a healthy pod on its first
+            # outing.
+            if "unet_name" in (node.get("inputs") or {}):
+                continue
+            missing.setdefault(str(ct), set()).add(Path(f).name)
 
     if missing:
         lines = [f"{ct} (used by {', '.join(sorted(w))})" for ct, w in sorted(missing.items())]

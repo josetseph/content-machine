@@ -348,3 +348,49 @@ def test_the_shipped_workflows_need_no_custom_seed_node():
         for node in (wf.values() if isinstance(wf, dict) else []):
             if isinstance(node, dict):
                 assert "rgthree" not in str(node.get("class_type", "")), f
+
+
+def test_a_runtime_swapped_loader_is_not_reported_missing(monkeypatch, tmp_path):
+    """The file says UnetLoaderGGUF; remote rewrites it to UNETLoader before
+    sending. Checking the file failed a perfectly healthy pod in 6m30s."""
+    import json as _json
+    from content_machine import remote
+
+    wf = tmp_path / "krea2_diffusion.json"
+    wf.write_text(_json.dumps({
+        "157": {"class_type": "UnetLoaderGGUF",
+                "inputs": {"unet_name": "krea2_turbo-Q5_K_M.gguf"}},
+        "17": {"class_type": "KSampler", "inputs": {}},
+    }))
+
+    class _Resp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self):
+            return _json.dumps({"KSampler": {}, "UNETLoader": {}}).encode()
+
+    monkeypatch.setattr(remote.urllib.request, "urlopen", lambda *a, **k: _Resp())
+    remote.verify_nodes([wf])  # must not raise
+
+
+def test_a_genuinely_missing_node_is_still_caught(monkeypatch, tmp_path):
+    """The exemption is for loaders chosen at run time, not a blanket pass."""
+    import json as _json
+    from content_machine import remote
+
+    wf = tmp_path / "w.json"
+    wf.write_text(_json.dumps({
+        "54": {"class_type": "Seed (rgthree)", "inputs": {}},
+        "157": {"class_type": "UnetLoaderGGUF", "inputs": {"unet_name": "x.gguf"}},
+    }))
+
+    class _Resp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return _json.dumps({"UNETLoader": {}}).encode()
+
+    monkeypatch.setattr(remote.urllib.request, "urlopen", lambda *a, **k: _Resp())
+    with pytest.raises(remote.RemoteError) as exc:
+        remote.verify_nodes([wf])
+    assert "Seed (rgthree)" in str(exc.value)
+    assert "UnetLoaderGGUF" not in str(exc.value)

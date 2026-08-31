@@ -500,6 +500,37 @@ def provision_log(pod: Pod, lines: int = 25) -> str:
         return f"(could not read the provisioning log: {exc})"
 
 
+# A pod whose link is this slow is not worth provisioning: the work is the same
+# on every machine, so the only thing being bought is download time.
+_SLOW_LINK_AFTER = 300.0   # seconds before judging — early rates are noisy
+_SLOW_LINK_TRIES = 3       # machines to try before concluding it is not the pod
+_SLOW_LINK_MB_S = 25.0
+
+
+class SlowPodError(RemoteError):
+    """The pod works; its network does not. Rent another rather than wait."""
+
+
+def _download_rate(pod: Pod, elapsed: float) -> float | None:
+    """MB/s of weights landing on the pod so far. None if it cannot be read."""
+    endpoint = pod.ssh()
+    if endpoint is None or elapsed <= 0:
+        return None
+    host, port = endpoint
+    try:
+        out = subprocess.run(
+            ["ssh", "-i", str(_ssh_key()), "-p", str(port),
+             "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+             "-o", "ConnectTimeout=15",
+             f"root@{host}", "du -sm /workspace/ComfyUI/models 2>/dev/null | cut -f1"],
+            capture_output=True, text=True, timeout=60,
+        )
+        megabytes = float((out.stdout or "0").strip().splitlines()[0])
+    except (subprocess.SubprocessError, OSError, ValueError, IndexError):
+        return None
+    return megabytes / elapsed
+
+
 def wait_comfy(port: int | None = None, timeout: float = 2400.0, pod: Pod | None = None) -> None:
     """Block until ComfyUI answers. Long, because provisioning pulls the weights."""
     port = int(port or os.environ.get("COMFY_PORT") or 8189)
@@ -527,6 +558,19 @@ def wait_comfy(port: int | None = None, timeout: float = 2400.0, pod: Pod | None
                     f"Last lines from the pod:\n{provision_log(pod)}\n"
                     "The pod is being released; nothing is left billing."
                 )
+            # Measured across four pods doing identical work: 577, 90, 90 and
+            # 10 MB/s. The slow one would have taken 3.7 h to pull 135 GB —
+            # about $7.75 of billed time before a frame rendered, against $0.15
+            # for the fast one. The card is fine; the link is not, and no amount
+            # of waiting fixes a link. Give it back and rent another.
+            if pod is not None and time.time() - started > _SLOW_LINK_AFTER:
+                rate = _download_rate(pod, time.time() - started)
+                if rate is not None and rate < _SLOW_LINK_MB_S:
+                    raise SlowPodError(
+                        f"This pod is pulling weights at {rate:.0f} MB/s. At "
+                        f"that rate provisioning alone costs hours of billed "
+                        f"time. Renting a different machine."
+                    )
     detail = provision_log(pod) if pod is not None else ""
     raise RemoteError(
         f"ComfyUI did not answer within {timeout / 60:.0f} min.\n"
@@ -619,8 +663,22 @@ def gpu_session(keep: bool = False) -> Iterator[Any]:
     if not have_ssh():
         raise RuntimeError("ssh is not on PATH, and the ComfyUI tunnel needs it.")
     verify_stage_weights()
-    with rented_gpu(keep=keep) as pod:
-        yield pod
+    # A pod with a slow link is given back and another rented. The work is
+    # identical on every machine, so waiting out a 10 MB/s link buys nothing but
+    # billed hours. Bounded, because "rent another" against a datacentre-wide
+    # problem is just spending money in a loop.
+    for attempt in range(1, _SLOW_LINK_TRIES + 1):
+        try:
+            with rented_gpu(keep=keep) as pod:
+                yield pod
+            return
+        except SlowPodError as exc:
+            if attempt == _SLOW_LINK_TRIES:
+                raise RemoteError(
+                    f"{exc} Gave up after {attempt} machines — the slowness is "
+                    "not this pod, so try later or raise runpod.min_link_mb_s."
+                ) from exc
+            current_reporter().log(f"  {exc}")
 
 
 def verify_nodes(workflows: "list[Path] | None" = None, port: int | None = None) -> None:

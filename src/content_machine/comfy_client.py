@@ -52,10 +52,11 @@ DEFAULT_VAE_PATCH = {
 }
 
 _CLIP_BRANCH_KEYS = ("prompt", "save_conditioning")
+# Nodes cloned once per job. `seed` is deliberately absent: it is an input on
+# the sampler, and listing it here clones whatever node it names a second time.
 _DIFFUSION_BRANCH_KEYS = (
     "load_conditioning",
     "zero_out",
-    "seed",
     "sampler",
     "save_latent",
 )
@@ -605,15 +606,20 @@ class ComfyClient:
                 0,
             ]
 
+            # The seed is a field on the sampler, not a node of its own. It used
+            # to come from a "Seed (rgthree)" node cloned alongside the sampler;
+            # removing that pack left `seed` and `sampler` both naming node 17,
+            # so the cloner made two copies of the KSampler and wired one's
+            # LATENT output into the other's seed input. ComfyUI rejected the
+            # prompt: received_type(LATENT) mismatch input_type(INT).
             seed_val = (
                 clamp_comfy_seed(job.seed)
                 if job.seed is not None
-                else int(template[branch_src["seed"]]["inputs"].get("seed", 0))
+                else int(template[branch_src["sampler"]]["inputs"].get("seed", 0))
             )
-            self._set_input(wf, ids["seed"], "seed", seed_val)
 
             samp = wf[ids["sampler"]]["inputs"]
-            samp["seed"] = [ids["seed"], 0]
+            samp["seed"] = seed_val
             samp["model"] = ["2", 0]
             samp["positive"] = [ids["load_conditioning"], 0]
             samp["negative"] = [ids["zero_out"], 0]

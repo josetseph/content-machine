@@ -826,11 +826,16 @@ def mix_soundtrack_cmd(project_dir: Path, force: bool) -> None:
 
 @main.command()
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@_profile_option
 @click.option(
     "--output",
     "output_name",
     default=None,
-    help="Video filename under the project. Default is out/<profile>.mp4.",
+    help=(
+        "Video filename under the project. Default is out/<profile>.mp4. "
+        "Prefer --profile: this names only the video, while the thumbnail, "
+        "category and hashtags still follow the active profile."
+    ),
 )
 @click.option(
     "--reauth",

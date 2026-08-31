@@ -210,10 +210,39 @@ def collect_upload_payload(
     return YoutubeUploadPayload(
         video_path=video,
         title=_apply_title_suffix(title),
-        description=description,
+        description=_apply_profile_hashtags(description),
         thumbnail_path=thumb,
         tags=_tags_from_project(project_dir),
     )
+
+
+def _apply_profile_hashtags(description: str) -> str:
+    """Add the profile's own hashtags to the description, if not already there.
+
+    #Shorts used to be appended to the title. YouTube decides what is a Short
+    from the aspect ratio and length, not from a word in the title, so the
+    suffix only spent 8 of the 100 characters a title gets and pushed the hook
+    further from the left edge where it is read. The description already ends
+    in a hashtag line; that is where a hashtag belongs.
+    """
+    from content_machine.profiles import active_profile
+
+    tags = active_profile().upload.get("hashtags") or []
+    if not tags:
+        return description
+    lowered = description.lower()
+    wanted = [f"#{t.lstrip('#')}" for t in tags]
+    missing = [t for t in wanted if t.lower() not in lowered]
+    if not missing:
+        return description
+
+    lines = description.rstrip().splitlines()
+    # Append to the trailing hashtag line when there is one, so the tags stay
+    # together instead of accumulating one line each.
+    if lines and lines[-1].lstrip().startswith("#"):
+        lines[-1] = f"{lines[-1].rstrip()} {' '.join(missing)}"
+        return "\n".join(lines)
+    return "\n".join(lines + ["", " ".join(missing)])
 
 
 def _category_id() -> str:

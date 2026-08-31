@@ -436,7 +436,12 @@ video:
         upload_height: 1280
       upload:
         category_id: "22"
-        title_suffix: " #Shorts"
+        # Not on the title. YouTube decides what is a Short from the aspect and
+        # length, not from a word in the title, so the suffix only ate 8 of the
+        # 100 characters a title gets and pushed the actual hook further left.
+        # It goes in the description's hashtag line instead, where hashtags live.
+        title_suffix: ""
+        hashtags: ["Shorts"]
 
   # MiniMax H3 reference-to-video. Every measurement behind these numbers is in
   # docs/motion-plan.md — they are load-bearing, not taste.

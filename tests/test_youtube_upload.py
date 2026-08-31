@@ -102,3 +102,60 @@ def test_cli_registers_upload() -> None:
     from content_machine.cli import main
 
     assert "upload" in {cmd.name for cmd in main.commands.values()}
+
+
+def test_shorts_does_not_put_the_hashtag_in_the_title():
+    """YouTube decides what is a Short from aspect and length, not from a word
+    in the title. The suffix spent 8 of the 100 characters a title gets and
+    pushed the hook away from the left edge, where it is read."""
+    from content_machine import profiles
+    from content_machine.youtube_upload import _apply_title_suffix
+
+    try:
+        profiles.set_active_profile("shorts")
+        title = "A Stork Begged for Mercy. The Farmer Said No."
+        assert _apply_title_suffix(title) == title
+        assert "#Shorts" not in _apply_title_suffix(title)
+    finally:
+        profiles.set_active_profile(None)
+
+
+def test_the_hashtag_goes_on_the_description_instead():
+    from content_machine import profiles
+    from content_machine.youtube_upload import _apply_profile_hashtags
+
+    desc = "A stork pleads.\n\n0:00 intro\n\n#fables #wisdom"
+    try:
+        profiles.set_active_profile("shorts")
+        out = _apply_profile_hashtags(desc)
+        assert out.splitlines()[-1] == "#fables #wisdom #Shorts"
+        assert _apply_profile_hashtags(out) == out, "must not stack on re-runs"
+        profiles.set_active_profile("landscape")
+        assert _apply_profile_hashtags(desc) == desc, "landscape adds nothing"
+    finally:
+        profiles.set_active_profile(None)
+
+
+def test_a_description_with_no_hashtag_line_gets_one():
+    from content_machine import profiles
+    from content_machine.youtube_upload import _apply_profile_hashtags
+
+    try:
+        profiles.set_active_profile("shorts")
+        out = _apply_profile_hashtags("Just prose, no tags.")
+        assert out.splitlines()[-1] == "#Shorts"
+    finally:
+        profiles.set_active_profile(None)
+
+
+def test_upload_takes_a_profile_so_the_pieces_cannot_disagree():
+    """It was the only stage without one, while the thumbnail, category and
+    hashtags all follow the active profile — so --output out/shorts.mp4 would
+    upload the shorts video with the landscape thumbnail."""
+    import inspect
+
+    from content_machine import cli
+
+    assert "profile" in inspect.signature(cli.upload.callback).parameters or any(
+        p.name == "profile" for p in cli.upload.params
+    ), "upload must accept --profile"

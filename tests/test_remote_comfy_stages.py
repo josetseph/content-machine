@@ -275,3 +275,22 @@ def test_each_upload_lands_under_the_name_it_must_have(monkeypatch, tmp_path):
     assert not any(d.endswith(":/root/") for d in seen), (
         "uploading to a directory renames the script to its local filename"
     )
+
+
+def test_the_gpu_is_rechecked_after_comfyui_replaces_torch():
+    """ComfyUI's requirements.txt pins its own torch and uninstalls the image's
+    — one run swapped torch 2.9.1+cu129 for 2.13.0. The capability check exists
+    to catch "no kernels for this card" BEFORE 117 GB downloads; running it only
+    against the image's torch validates a build that is then thrown away."""
+    from pathlib import Path
+
+    script = Path("scripts/provision_pod.sh").read_text()
+    install = script.index("requirements.txt")
+    checks = [i for i in range(len(script)) if script.startswith("gpu_check ", i)]
+    assert len(checks) >= 2, "the GPU must be checked again after the torch swap"
+    assert any(i > install for i in checks), (
+        "every capability check runs before ComfyUI replaces torch"
+    )
+    assert any(i < install for i in checks), (
+        "the first check must still run before anything is downloaded"
+    )

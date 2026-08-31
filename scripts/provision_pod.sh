@@ -31,7 +31,8 @@ trap 'rc=$?; [ "$(cat "$STATE_FILE" 2>/dev/null)" = ready ] || mark "failed:$rc"
 # ~99 GB has landed — so a five-second check here is worth ten minutes and a
 # rented GPU. It has already caught one: torch 2.4/cu124 on a compute
 # capability 12.0 Blackwell, which has no sm_120 kernels.
-python3 - <<'PYCHECK' || { log "this image cannot drive this GPU — refusing to provision"; exit 1; }
+gpu_check() {  # $1 = what we are checking, for the message
+  python3 - <<'PYCHECK' || { log "$1 cannot drive this GPU — refusing to provision"; exit 1; }
 import sys, torch
 if not torch.cuda.is_available():
     print("[provision] torch reports no CUDA device"); sys.exit(1)
@@ -45,6 +46,9 @@ if major * 10 + minor not in built:
 torch.zeros(8, device="cuda").sum().item()   # prove a kernel actually launches
 print("[provision] GPU usable")
 PYCHECK
+}
+
+gpu_check "this image"
 
 # --- software --------------------------------------------------------------
 
@@ -52,6 +56,11 @@ if [ ! -d "$COMFY_DIR" ]; then
   log "cloning ComfyUI"
   git clone --depth 1 https://github.com/comfyanonymous/ComfyUI "$COMFY_DIR"
   pip install --break-system-packages --no-cache-dir -r "$COMFY_DIR/requirements.txt"
+  # ComfyUI's requirements pin their own torch and uninstall the image's — one
+  # run swapped torch 2.9.1+cu129 for 2.13.0. The check above validated a torch
+  # that no longer exists, so the thing it exists to prevent could still happen,
+  # now with 117 GB of downloads behind it. Check what is actually installed.
+  gpu_check "ComfyUI's torch"
 fi
 
 # The only custom pack the remote graph needs. GGUF and ClipProj are local-only:

@@ -844,6 +844,7 @@ def mix_soundtrack_cmd(project_dir: Path, force: bool) -> None:
 )
 def upload(
     project_dir: Path,
+    profile: str | None,
     output_name: str | None,
     reauth: bool,
 ) -> None:
@@ -856,6 +857,11 @@ def upload(
 
     Does not delete project files — use `cleanup-project` when you are done.
     """
+    # Bound here rather than by _with_project_log: upload opens its own logging
+    # session, and wearing both would nest one inside the other.
+    bound = bind_project_profile(project_dir, profile)
+    if profile:
+        click.echo(f"Profile: {bound.name} ({bound.resolution})", err=True)
     with project_logging(project_dir, "upload") as session:
         result = upload_project(
             project_dir,

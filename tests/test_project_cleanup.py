@@ -70,3 +70,50 @@ def test_cleanup_refuses_a_path_that_is_not_a_project(tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundError):
         cleanup_project(tmp_path / "nope")
+
+
+def test_keep_plan_survives_a_cleanup(tmp_path):
+    """The LLM passes are the slow, expensive part of a rebuild — and the part
+    a person hand-edits. The flag existed on the function and not on the CLI,
+    so the only way to use it was to import it."""
+    from content_machine import paths
+    from content_machine.project_cleanup import cleanup_project
+
+    paths.ensure_project(tmp_path)
+    paths.script(tmp_path).write_text("a script")
+    paths.style(tmp_path).write_text("medium: 2D")
+    paths.scenes(tmp_path).write_text("{}")
+    (tmp_path / "out").mkdir(exist_ok=True)
+    (tmp_path / "out" / "landscape.mp4").write_bytes(b"video")
+
+    cleanup_project(tmp_path, keep_plan=True)
+
+    assert paths.script(tmp_path).exists()
+    assert paths.style(tmp_path).exists(), "style.yaml is hand-edited"
+    assert paths.scenes(tmp_path).exists()
+    assert not (tmp_path / "out" / "landscape.mp4").exists(), "the render goes"
+
+
+def test_the_cli_exposes_keep_plan():
+    import inspect
+
+    from content_machine import cli
+
+    src = inspect.getsource(cli.cleanup_project_cmd.callback)
+    assert "--keep-plan" in src
+    assert "keep_plan=keep_plan" in src
+
+
+def test_the_help_does_not_promise_to_keep_what_it_deletes():
+    """It said "keep script.txt, style.yaml, and style_brief.txt". style.yaml
+    lives in plan/ and is deleted; profile.txt is kept and went unmentioned."""
+    import inspect
+
+    from content_machine import cli
+    from content_machine.project_cleanup import KEEP_FILES
+
+    doc = inspect.getdoc(cli.cleanup_project_cmd.callback) or ""
+    for name in KEEP_FILES:
+        assert name in doc, f"{name} is kept but the help does not say so"
+    head = doc.split("Removed:")[0]
+    assert "style.yaml" not in head, "style.yaml is not kept — it is under plan/"

@@ -842,7 +842,7 @@ def upload(
     output_name: str | None,
     reauth: bool,
 ) -> None:
-    """Upload output.mp4 + title/description/thumbnail to YouTube as PUBLIC.
+    """Upload out/<profile>.mp4 + title/description/thumbnail to YouTube as PUBLIC.
 
     Separate from `run` so you can review artifacts first. Requires:
       pip install -e '.[youtube]'
@@ -864,14 +864,31 @@ def upload(
 
 @main.command("cleanup-project")
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
-def cleanup_project_cmd(project_dir: Path) -> None:
-    """Remove generated artifacts; keep script.txt, style.yaml, and style_brief.txt."""
-    removed = cleanup_project(project_dir)
+@click.option(
+    "--keep-plan",
+    is_flag=True,
+    help=(
+        "Keep plan/ — the LLM passes and the files you hand-edit (style.yaml, "
+        "characters/). Re-runs then re-render without re-planning."
+    ),
+)
+def cleanup_project_cmd(project_dir: Path, keep_plan: bool) -> None:
+    """Remove everything a re-run can rebuild; keep the sources.
+
+    Kept: script.txt, style_brief.txt, profile.txt — the two files a project
+    cannot be rebuilt from anything else, plus the shape it was bound to.
+
+    Removed: audio/, render/, build/, out/, .cache/, logs/, and plan/ unless
+    --keep-plan. That includes the finished video, so upload first if you want
+    it.
+    """
+    removed = cleanup_project(project_dir, keep_plan=keep_plan)
     if not removed:
         click.echo("Nothing to clean.")
         return
     click.echo(f"Removed: {', '.join(removed)}")
-    click.echo("Kept: " + ", ".join(sorted(KEEP_FILES)))
+    kept = sorted(KEEP_FILES) + (["plan/"] if keep_plan else [])
+    click.echo("Kept: " + ", ".join(kept))
 
 
 @main.command()

@@ -1107,6 +1107,32 @@ class ComfyClient:
 
         return ready
 
+    def _latent_for_node(
+        self, project_dir: Path, slug: str, filename: str
+    ) -> Path | None:
+        """The path the VAE workflow should load this latent from.
+
+        The same rule as a conditioning, and it was missed when that one was
+        fixed: a latent stays wherever ComfyUI wrote it, so on a pod the VAE
+        phase must be given the pod's path. Looking locally finds nothing —
+        because nothing was ever brought down, by design — and the run dies
+        after CLIP and diffusion have both already succeeded there.
+        """
+        if self._pod() is None:
+            return self.find_project_latent(project_dir, filename)
+        found = self.find_comfy_scratch_latent(slug, filename)
+        if found is not None:
+            return found
+        # Sampled on an earlier, local run: send it back up.
+        local = self.find_project_latent(project_dir, filename)
+        if local is None:
+            return None
+        from content_machine.remote import push
+
+        push(self._pod(), local, f"cm/{slug}/latents/{local.name}")
+        return self.find_comfy_scratch_latent(slug, filename)
+
+
     def _conditioning_for_node(
         self, project_dir: Path, slug: str, filename: str
     ) -> Path | None:
@@ -1224,10 +1250,10 @@ class ComfyClient:
         if need_vae:
             lat_paths: dict[str, str] = {}
             for job in need_vae:
-                found = self.find_project_latent(project_dir, job.filename)
+                found = self._latent_for_node(project_dir, slug, job.filename)
                 if found is None:
                     raise FileNotFoundError(
-                        f"No project latent for {job.filename!r} "
+                        f"No latent for {job.filename!r} "
                         f"(expected {project_latent_path(project_dir, job.filename)})"
                     )
                 lat_paths[job.filename] = _load_path_for_node(found)

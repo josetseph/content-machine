@@ -432,3 +432,63 @@ def test_the_node_check_never_refuses_a_pod(monkeypatch, tmp_path):
         lambda: type("R", (), {"log": lambda _self, m: None})(),
     )
     remote.verify_nodes([wf])   # must not raise
+
+
+def test_every_phase_input_resolves_where_comfyui_can_open_it(monkeypatch):
+    """A conditioning and a latent both stay wherever ComfyUI wrote them, so on
+    a pod both must be handed the pod's path. Only the conditioning was fixed;
+    the VAE phase still looked locally, found nothing — by design, nothing is
+    ever brought down — and the run died after CLIP and diffusion had already
+    succeeded on the pod."""
+    client = ComfyClient(backend="krea2")
+    monkeypatch.setattr(ComfyClient, "_pod", staticmethod(lambda: _Pod()))
+    monkeypatch.setattr(
+        "content_machine.remote.newest_remote",
+        lambda pod, d, stem: f"{d}/{stem}_00001.bin",
+    )
+    monkeypatch.setattr(
+        "content_machine.remote.pull",
+        lambda *a, **k: (_ for _ in ()).throw(
+            AssertionError("phase inputs must not be pulled off the pod")
+        ),
+    )
+    for resolve in (client._conditioning_for_node, client._latent_for_node):
+        got = resolve(Path("/proj"), "slug", "thumbnail")
+        assert got is not None, f"{resolve.__name__} found nothing on the pod"
+        assert str(got).startswith("/workspace/ComfyUI/output"), (
+            f"{resolve.__name__} returned {got} — a path the pod cannot open"
+        )
+
+
+def test_locally_the_phase_inputs_stay_local(monkeypatch, tmp_path):
+    client = ComfyClient(backend="krea2")
+    monkeypatch.setattr(ComfyClient, "_pod", staticmethod(lambda: None))
+    monkeypatch.setattr(ComfyClient, "find_project_latent", lambda s, d, f: tmp_path / "l")
+    monkeypatch.setattr(
+        ComfyClient, "find_project_conditioning", lambda s, d, f: tmp_path / "c"
+    )
+    assert client._latent_for_node(tmp_path, "slug", "x") == tmp_path / "l"
+    assert client._conditioning_for_node(tmp_path, "slug", "x") == tmp_path / "c"
+
+
+def test_the_phases_actually_call_the_pod_aware_resolvers():
+    """A resolver nothing calls is the same as no resolver. The first version of
+    this test only exercised the helpers, so reverting the VAE call site to the
+    local-only lookup still passed — which is exactly the bug it was written
+    for."""
+    import inspect
+
+    from content_machine.comfy_client import ComfyClient
+
+    src = inspect.getsource(ComfyClient._run_phases)
+    assert "self._conditioning_for_node(" in src, (
+        "the diffusion phase must resolve its conditioning per machine"
+    )
+    assert "self._latent_for_node(" in src, (
+        "the VAE phase must resolve its latent per machine"
+    )
+    # And not fall back to the local-only lookups for a workflow input.
+    body = src[src.index("if need_vae"):]
+    assert "find_project_latent(" not in body, (
+        "the VAE phase reads the latent locally again"
+    )

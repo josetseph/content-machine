@@ -71,3 +71,44 @@ def test_swapping_machines_is_bounded():
     src = inspect.getsource(remote.gpu_session)
     assert "_SLOW_LINK_TRIES" in src
     assert remote._SLOW_LINK_TRIES <= 4
+
+
+def test_a_gpu_the_image_cannot_drive_is_swapped_not_fatal():
+    """Scarcity pushed one run down to an L40S — Ada, sm_89 — while the image's
+    torch was built for [70, 75, 80, 86, 90, 100, 120]. The capability check
+    refused it in seconds, correctly, but killed the whole run over a fact about
+    that one machine."""
+    import inspect
+
+    assert issubclass(remote.UnusableGpuError, remote.RemoteError)
+    src = inspect.getsource(remote.gpu_session)
+    assert "UnusableGpuError" in src, "an unusable GPU must be retried"
+
+
+def test_every_configured_gpu_is_one_the_image_can_drive():
+    """Two of six entries were sm_89 and could never work, so a third of the
+    fallback list burned a rental each time scarcity reached it."""
+    from content_machine.config import load_config
+
+    # Compute capability of every card the config is willing to rent.
+    known = {
+        "NVIDIA RTX PRO 6000 Blackwell Server Edition": 120,
+        "NVIDIA RTX PRO 6000 Blackwell Workstation Edition": 120,
+        "NVIDIA H100 PCIe": 90,
+        "NVIDIA H100 80GB HBM3": 90,
+        "NVIDIA A100 80GB PCIe": 80,
+        "NVIDIA A100-SXM4-80GB": 80,
+        "NVIDIA L40S": 89,
+        "NVIDIA RTX 6000 Ada Generation": 89,
+        "NVIDIA RTX 4090": 89,
+    }
+    built = {70, 75, 80, 86, 90, 100, 120}
+    configured = (load_config().get("runpod") or {}).get("gpu_types") or []
+    for name in configured:
+        sm = known.get(name)
+        if sm is None:
+            continue  # unknown card: the pod-side check is the backstop
+        assert sm in built, (
+            f"{name} is sm_{sm}, which this image's torch has no kernels for — "
+            "renting it can only ever waste a minute"
+        )

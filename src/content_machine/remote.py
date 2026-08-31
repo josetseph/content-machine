@@ -452,8 +452,18 @@ def provision(pod: Pod) -> None:
         except Exception:  # noqa: BLE001 - a flaky probe is not a failure
             continue
         if state.startswith("failed"):
+            log = provision_log(pod)
+            # Scarcity pushes the rental down a list that crosses architectures,
+            # so the card we get may be one this image's torch has no kernels
+            # for. That is a fact about the machine, not the run: give it back
+            # and try another, exactly as with a slow link.
+            if "cannot drive this GPU" in log or "no kernels for" in log:
+                raise UnusableGpuError(
+                    "This machine's GPU is not one the image can drive. "
+                    "Renting a different one."
+                )
             raise RemoteError(
-                f"Provisioning failed immediately ({state}).\n{provision_log(pod)}"
+                f"Provisioning failed immediately ({state}).\n{log}"
             )
         if state and state != "none":
             break
@@ -509,6 +519,10 @@ _SLOW_LINK_MB_S = 25.0
 
 class SlowPodError(RemoteError):
     """The pod works; its network does not. Rent another rather than wait."""
+
+
+class UnusableGpuError(RemoteError):
+    """The machine is fine; this image cannot drive its GPU. Rent another."""
 
 
 def _download_rate(pod: Pod, elapsed: float) -> float | None:
@@ -672,7 +686,7 @@ def gpu_session(keep: bool = False) -> Iterator[Any]:
             with rented_gpu(keep=keep) as pod:
                 yield pod
             return
-        except SlowPodError as exc:
+        except (SlowPodError, UnusableGpuError) as exc:
             if attempt == _SLOW_LINK_TRIES:
                 raise RemoteError(
                     f"{exc} Gave up after {attempt} machines — the slowness is "

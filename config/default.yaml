@@ -72,8 +72,12 @@ runpod:
     - NVIDIA RTX PRO 6000 Blackwell Workstation Edition
     - NVIDIA H100 PCIe                               # 80 GB
     - NVIDIA A100 80GB PCIe
-    - NVIDIA L40S                                    # 48 GB
-    - NVIDIA RTX 6000 Ada Generation                 # 48 GB
+    # L40S and RTX 6000 Ada are Ada Lovelace, sm_89, and the image's torch is
+    # built for [70, 75, 80, 86, 90, 100, 120] — no sm_89. A run that fell back
+    # to an L40S was refused by the capability check in seconds, which is the
+    # check working, but renting a card that can never work is a wasted minute
+    # every time scarcity pushes us down the list. Restore them behind an image
+    # whose torch includes sm_89.
 
   # The DiT that fits the card we actually get. The fallback list above crosses
   # VRAM tiers, so the weights have to cross with it: a 66 GB bf16 model on a
@@ -91,6 +95,8 @@ runpod:
     - min_vram_gb: 80
       unet: minimax_h3_ref2va_bf16.safetensors        # 66.3 GB
       unet_loader: UNETLoader
+    # Unreachable while the list above has no 44-79 GB card — both were sm_89.
+    # Kept because it is correct the moment a supported one is added.
     - min_vram_gb: 44
       unet: minimax_h3_ref2va_int8_convrot.safetensors  # 34.0 GB
       unet_loader: UNETLoader

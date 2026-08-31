@@ -124,11 +124,13 @@ def test_the_hashtag_goes_on_the_description_instead():
     from content_machine import profiles
     from content_machine.youtube_upload import _apply_profile_hashtags
 
-    desc = "A stork pleads.\n\n0:00 intro\n\n#fables #wisdom"
+    # #shortstories contains "#shorts": a substring test calls the tag present
+    # and adds nothing, which is exactly what happened on the real description.
+    desc = "A stork pleads.\n\n0:00 intro\n\n#fables #wisdom #shortstories"
     try:
         profiles.set_active_profile("shorts")
         out = _apply_profile_hashtags(desc)
-        assert out.splitlines()[-1] == "#fables #wisdom #Shorts"
+        assert out.splitlines()[-1] == "#fables #wisdom #shortstories #Shorts"
         assert _apply_profile_hashtags(out) == out, "must not stack on re-runs"
         profiles.set_active_profile("landscape")
         assert _apply_profile_hashtags(desc) == desc, "landscape adds nothing"

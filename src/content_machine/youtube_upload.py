@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -230,9 +232,12 @@ def _apply_profile_hashtags(description: str) -> str:
     tags = active_profile().upload.get("hashtags") or []
     if not tags:
         return description
-    lowered = description.lower()
+    # Matched as whole tags, not as substrings: this description already ends
+    # in "#shortstories", which contains "#shorts", so a substring test decided
+    # the tag was present and silently added nothing.
+    present = {t.lower() for t in re.findall(r"#\w+", description)}
     wanted = [f"#{t.lstrip('#')}" for t in tags]
-    missing = [t for t in wanted if t.lower() not in lowered]
+    missing = [t for t in wanted if t.lower() not in present]
     if not missing:
         return description
 

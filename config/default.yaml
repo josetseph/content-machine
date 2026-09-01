@@ -227,14 +227,13 @@ punctuation:
   chunk_words: 230
 
 whisper:
-  # Shared models root on NAS (faster-whisper downloads CT2 bundles here when needed).
+  # Shared models root on NAS (MLX repos download to <models_root>/huggingface).
   models_root: /Volumes/NAS/Projects/models
-  # CTranslate2 bundle on NAS (must contain model.bin). Do not point at HF safetensors folders.
-  model_path: /Volumes/NAS/Projects/models/faster-whisper-large-v3
-  # CT2 id; used only when model_path is unset/invalid.
-  model_id: Systran/faster-whisper-large-v3
-  device: auto
-  compute_type: int8
+  # MLX bundle on NAS (config.json + weights.safetensors). Runs on the Apple GPU.
+  model_path: /Volumes/NAS/Projects/models/whisper-large-v3-turbo-mlx
+  # MLX id; used only when model_path is unset/invalid.
+  model_id: mlx-community/whisper-large-v3-turbo
+  # Required by alignment: plan-dialogue maps script tokens onto these timings.
   word_timestamps: true
 
 # Quote speaker attribution for plan-dialogue (ModernBookNLP joint first, LLM fills gaps).

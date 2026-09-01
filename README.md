@@ -80,7 +80,7 @@ Requires:
 - Shared voice pool at `voice samples/{male,female}/` + `script.txt`
 - Local GGUF LLM via llama-cpp-python (default: `gemma-4-12B-it-Q4_K_M.gguf`)
   - Apple Silicon: `CMAKE_ARGS="-DGGML_METAL=on" pip install llama-cpp-python`
-- Whisper (faster-whisper), ModernBookNLP and FullStop weights on the NAS
+- Whisper (mlx-whisper, runs on the Apple GPU), ModernBookNLP and FullStop weights on the NAS
 - `ffmpeg` on PATH — caption burn-in prefers a build with **libass**; without
   it captions are drawn with Pillow and overlaid instead, so burn-in still works
 

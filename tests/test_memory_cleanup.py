@@ -1,5 +1,4 @@
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from content_machine import paths
@@ -49,15 +48,16 @@ def test_transcribe_audio_unloads_whisper(tmp_path: Path, monkeypatch) -> None:
     out = paths.whisper_raw(tmp_path)
     released: list[bool] = []
 
-    word = SimpleNamespace(word=" hello ", start=0.0, end=0.4)
-    seg = SimpleNamespace(text=" hello ", start=0.0, end=0.4, words=[word])
-
-    class FakeModel:
-        def __init__(self, *_args, **_kwargs) -> None:
-            pass
-
-        def transcribe(self, *_args, **_kwargs):
-            return iter([seg]), None
+    fake_result = {
+        "segments": [
+            {
+                "text": " hello ",
+                "start": 0.0,
+                "end": 0.4,
+                "words": [{"word": " hello ", "start": 0.0, "end": 0.4}],
+            }
+        ]
+    }
 
     monkeypatch.setattr(
         "content_machine.transcribe.load_config",
@@ -65,8 +65,6 @@ def test_transcribe_audio_unloads_whisper(tmp_path: Path, monkeypatch) -> None:
             "whisper": {
                 "model_path": "",
                 "model_id": "tiny",
-                "device": "cpu",
-                "compute_type": "int8",
                 "word_timestamps": True,
             }
         },
@@ -76,7 +74,7 @@ def test_transcribe_audio_unloads_whisper(tmp_path: Path, monkeypatch) -> None:
         lambda: released.append(True),
     )
 
-    with patch("faster_whisper.WhisperModel", FakeModel):
+    with patch("mlx_whisper.transcribe", lambda *_a, **_kw: fake_result):
         result = transcribe_audio(audio, out)
 
     assert len(result.segments) == 1

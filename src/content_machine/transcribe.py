@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -9,39 +10,35 @@ from content_machine.models import WhisperRaw, WhisperSegment, WordTiming
 
 
 def transcribe_audio(audio_path: Path, output_path: Path) -> WhisperRaw:
-    from faster_whisper import WhisperModel
-
     cfg = load_config()["whisper"]
-    model_ref = _resolve_whisper_model(cfg)
-    model_kwargs: dict = {}
+
+    # Route HuggingFace downloads to the shared models root. Must be set before
+    # huggingface_hub is imported (it reads the cache path at import time), and
+    # mlx_whisper pulls it in, so this stays ahead of the import below.
     models_root = cfg.get("models_root")
     if models_root:
-        model_kwargs["download_root"] = str(models_root)
+        os.environ.setdefault("HF_HUB_CACHE", str(Path(models_root) / "huggingface"))
 
-    model = None
+    import mlx_whisper
+
     try:
-        model = WhisperModel(
-            model_ref,
-            device=cfg.get("device", "auto"),
-            compute_type=cfg.get("compute_type", "int8"),
-            **model_kwargs,
-        )
-        segments_iter, _ = model.transcribe(
+        raw = mlx_whisper.transcribe(
             str(audio_path),
+            path_or_hf_repo=_resolve_whisper_model(cfg),
             word_timestamps=cfg.get("word_timestamps", True),
+            verbose=None,
         )
-        # Exhaust the iterator while the model is still alive.
         segments: list[WhisperSegment] = []
-        for seg in segments_iter:
+        for seg in raw.get("segments", []):
             words = [
-                WordTiming(word=w.word.strip(), start=w.start, end=w.end)
-                for w in (seg.words or [])
+                WordTiming(word=w["word"].strip(), start=w["start"], end=w["end"])
+                for w in (seg.get("words") or [])
             ]
             segments.append(
                 WhisperSegment(
-                    text=seg.text.strip(),
-                    start=seg.start,
-                    end=seg.end,
+                    text=seg["text"].strip(),
+                    start=seg["start"],
+                    end=seg["end"],
                     words=words,
                 )
             )
@@ -50,8 +47,6 @@ def transcribe_audio(audio_path: Path, output_path: Path) -> WhisperRaw:
         output_path.write_text(result.model_dump_json(indent=2))
         return result
     finally:
-        if model is not None:
-            del model
         release_accelerator_memory()
 
 
@@ -73,12 +68,16 @@ def find_audio(project_dir: Path) -> Path:
 
 
 def _resolve_whisper_model(cfg: dict) -> str:
-    """Use local CTranslate2 bundle if present, else HuggingFace model id."""
+    """Use the local MLX bundle if present, else the HuggingFace model id.
+
+    An MLX bundle is a directory holding ``config.json`` beside the weights.
+    """
     raw = cfg.get("model_path") or ""
     local = Path(str(raw).strip()) if raw else Path()
-    if local.is_dir() and (local / "model.bin").exists():
-        return str(local)
-    return cfg.get("model_id", "Systran/faster-whisper-large-v3-turbo")
+    if local.is_dir() and (local / "config.json").exists():
+        if any((local / n).exists() for n in ("weights.safetensors", "weights.npz")):
+            return str(local)
+    return cfg.get("model_id", "mlx-community/whisper-large-v3-turbo")
 
 
 def split_sentences(script_text: str) -> list[str]:

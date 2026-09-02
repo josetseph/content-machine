@@ -77,7 +77,7 @@ def _resolve_whisper_model(cfg: dict) -> str:
     if local.is_dir() and (local / "config.json").exists():
         if any((local / n).exists() for n in ("weights.safetensors", "weights.npz")):
             return str(local)
-    return cfg.get("model_id", "mlx-community/whisper-large-v3-turbo")
+    return cfg.get("model_id", "mlx-community/whisper-large-v3-mlx")
 
 
 def split_sentences(script_text: str) -> list[str]:

@@ -230,9 +230,9 @@ whisper:
   # Shared models root on NAS (MLX repos download to <models_root>/huggingface).
   models_root: /Volumes/NAS/Projects/models
   # MLX bundle on NAS (config.json + weights.safetensors). Runs on the Apple GPU.
-  model_path: /Volumes/NAS/Projects/models/whisper-large-v3-turbo-mlx
+  model_path: /Volumes/NAS/Projects/models/whisper-large-v3-mlx
   # MLX id; used only when model_path is unset/invalid.
-  model_id: mlx-community/whisper-large-v3-turbo
+  model_id: mlx-community/whisper-large-v3-mlx
   # Required by alignment: plan-dialogue maps script tokens onto these timings.
   word_timestamps: true
 

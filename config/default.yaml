@@ -4,7 +4,7 @@
 # Either way the brief is expanded into style.yaml by plan-style, so the rest of
 # the pipeline is unchanged. --style on plan-style overrides this for one run.
 style:
-  template:  adult-animation-flat
+  template: neo-noir
 
 # Where a run executes, and what quality it may ask for. Those are one decision.
 #
@@ -212,6 +212,15 @@ tts:
   dtype: auto
   unload_after_use: true
   chunk_chars: 420
+  # A dialogue tag ("he pleaded") tells a reader who spoke; a listener heard
+  # the voice change. Read aloud it is a two-word fragment between two other
+  # speakers, and it cannot be cut out of a longer read either — at a
+  # mid-sentence speaker switch there is no silence to cut at. Dropped, what
+  # remains merges into one continuous run per speaker and is synthesised whole.
+  drop_dialogue_tags: true
+  # Silence inserted where the voice changes. Every unit is one speaker, so
+  # every boundary between units is a change. Chosen by ear over 200/300/450.
+  voice_gap_ms: 350
   batch_size: 4
   do_sample: true
   top_p: 0.8

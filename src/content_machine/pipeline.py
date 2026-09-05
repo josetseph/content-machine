@@ -34,7 +34,12 @@ from content_machine.video_assembler import assemble_video, images_dir_for
 
 
 def align_project(project_dir: Path, force: bool = False, proportional: bool = False) -> AlignedTiming:
-    script = paths.script(project_dir)
+    # Align against what was SPOKEN. Dialogue tags are dropped before synthesis,
+    # so script.txt contains words the audio does not — aligning to it would
+    # place timings for words nobody said, and captions would show them.
+    script = paths.spoken_script(project_dir)
+    if not script.exists():
+        script = paths.script(project_dir)
     if not script.exists():
         raise FileNotFoundError(f"Missing {script}")
     audio = find_audio(project_dir)
@@ -209,6 +214,27 @@ def generate_voice_for_project(
     turns_raw = dialogue.get("turns") or []
     if not turns_raw:
         raise RuntimeError("dialogue_script.json has no turns.")
+
+    # What will actually be spoken: dialogue tags dropped, because the voice
+    # change already says who spoke, and each speaker's runs merged so every
+    # unit can be synthesised whole instead of as a fragment between two other
+    # voices. Written down because it no longer matches script.txt, and
+    # alignment, captions and lip sync all have to key off what was said.
+    from content_machine.spoken import build_spoken_units, spoken_text
+
+    tts_cfg = load_config().get("tts") or {}
+    if bool(tts_cfg.get("drop_dialogue_tags", True)):
+        units = build_spoken_units(turns_raw)
+        if units and len(units) < len(turns_raw):
+            print(
+                f"Spoken script: {len(turns_raw)} turns → {len(units)} unit(s) "
+                "(dialogue tags dropped; the voice is the attribution).",
+                flush=True,
+            )
+        turns_raw = units
+        paths.spoken_script(project_dir).write_text(
+            spoken_text(units).rstrip() + "\n", encoding="utf-8"
+        )
 
     speakers = unique_speakers(turns_raw)
     print(

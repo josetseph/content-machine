@@ -248,18 +248,32 @@ def _set_seed(seed: int | None) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
-def _concat_wavs(wavs: list[np.ndarray], sr: int, gap_ms: int = 120) -> np.ndarray:
+def _concat_wavs(
+    wavs: list[np.ndarray],
+    sr: int,
+    gap_ms: int = 120,
+    gaps_ms: "list[int] | None" = None,
+) -> np.ndarray:
+    """Join chunks, optionally with a different pause at each boundary.
+
+    ``gaps_ms`` gives the pause after each chunk, so a speaker change can get a
+    real breath while chunks inside one speaker's run stay tight. A single
+    uniform gap treats "…spare me," / "he pleaded" — one sentence — the same as
+    a change of character, and it does not sound like either.
+    """
     if not wavs:
         raise RuntimeError("No audio chunks to concatenate.")
     cleaned = [np.asarray(w, dtype=np.float32).reshape(-1) for w in wavs]
     if len(cleaned) == 1:
         return cleaned[0]
-    gap = np.zeros(max(0, int(sr * gap_ms / 1000.0)), dtype=np.float32)
     pieces: list[np.ndarray] = []
     for i, w in enumerate(cleaned):
         pieces.append(w)
-        if i < len(cleaned) - 1 and gap.size:
-            pieces.append(gap)
+        if i < len(cleaned) - 1:
+            ms = gaps_ms[i] if gaps_ms is not None and i < len(gaps_ms) else gap_ms
+            n = max(0, int(sr * ms / 1000.0))
+            if n:
+                pieces.append(np.zeros(n, dtype=np.float32))
     return np.concatenate(pieces)
 
 
@@ -274,6 +288,7 @@ def _write_turn_manifest(
     sr: int,
     dest: Path,
     gap_ms: int = 120,
+    gaps_ms: "list[int] | None" = None,
 ) -> Path | None:
     """Record where each turn starts and ends in the concatenated narration.
 
@@ -286,7 +301,10 @@ def _write_turn_manifest(
     """
     import json
 
-    gap = max(0, int(sr * gap_ms / 1000.0))
+    def _gap_samples(index: int) -> int:
+        ms = gaps_ms[index] if gaps_ms is not None and index < len(gaps_ms) else gap_ms
+        return max(0, int(sr * ms / 1000.0))
+
     turns: list[dict[str, Any]] = []
     chunk = 0
     cursor = 0
@@ -299,13 +317,16 @@ def _write_turn_manifest(
         for k in range(n):
             cursor += int(np.asarray(wavs[chunk + k]).reshape(-1).size)
             if chunk + k < len(wavs) - 1:
-                cursor += gap
+                cursor += _gap_samples(chunk + k)
         turns.append(
             {
                 "speaker": turn.get("speaker") or "",
                 "text": str(turn.get("text") or ""),
                 "start": round(start / sr, 4),
-                "end": round((cursor - (gap if chunk + n <= len(wavs) - 1 else 0)) / sr, 4),
+                "end": round(
+                    (cursor - (_gap_samples(chunk + n - 1)
+                               if chunk + n <= len(wavs) - 1 else 0)) / sr, 4
+                ),
             }
         )
         chunk += n
@@ -588,9 +609,22 @@ class QwenTtsClient:
                         all_wavs.extend(out)
                     reporter.advance(1)
 
-            wav = _concat_wavs(all_wavs, int(sr))
+            # A real breath where the voice changes, tight between chunks of
+            # one speaker's run. Every turn here is one speaker, so a turn
+            # boundary is a voice change.
+            chunk_gap = int(self.cfg.get("chunk_gap_ms") or 120)
+            voice_gap = int(self.cfg.get("voice_gap_ms") or chunk_gap)
+            gaps_ms: list[int] = []
+            for turn in prepared:
+                n = len(turn.get("chunks") or [])
+                for k in range(n):
+                    last_of_turn = k == n - 1
+                    gaps_ms.append(voice_gap if last_of_turn else chunk_gap)
+            gaps_ms = gaps_ms[: max(0, len(all_wavs) - 1)]
+
+            wav = _concat_wavs(all_wavs, int(sr), gaps_ms=gaps_ms)
             path = _write_audio(wav, int(sr), dest)
-            _write_turn_manifest(prepared, all_wavs, int(sr), dest)
+            _write_turn_manifest(prepared, all_wavs, int(sr), dest, gaps_ms=gaps_ms)
             return path, time.time() - start
         finally:
             if self.cfg.get("unload_after_use", True):

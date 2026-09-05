@@ -307,3 +307,55 @@ class TestWiderAttributionTags:
         assert "replied the other angrily" not in text
         assert "Two men were traveling together." in text
         assert "I found it and I am going to keep it." in text
+
+
+class TestFragmentsThatRunIntoTheNextTurn:
+    """Each turn is punctuated alone, which closes half-sentences.
+
+    'Just then they heard a shout of "Stop, thief!"' splits into a narrator
+    turn and a character turn. FullStop sees the narrator's half by itself,
+    treats it as a whole sentence, and closes it — so the narration read
+    "Just then they heard a shout of." aloud, stop and all.
+    """
+
+    def test_a_turn_ending_on_a_preposition_is_reopened(self):
+        from content_machine.punctuate import unterminate_fragments
+
+        out = unterminate_fragments(
+            ["Just then they heard a shout of.", '"Stop, thief!"']
+        )
+
+        assert out[0] == "Just then they heard a shout of"
+
+    def test_a_turn_that_is_a_real_sentence_keeps_its_stop(self):
+        from content_machine.punctuate import unterminate_fragments
+
+        out = unterminate_fragments(["He walked home.", "She followed."])
+
+        assert out == ["He walked home.", "She followed."]
+
+    def test_the_last_turn_is_never_reopened(self):
+        """Nothing follows it, so it is not running into anything."""
+        from content_machine.punctuate import unterminate_fragments
+
+        assert unterminate_fragments(["and then there was."]) == ["and then there was."]
+
+    def test_a_dangling_article_or_conjunction_counts_too(self):
+        from content_machine.punctuate import unterminate_fragments
+
+        assert unterminate_fragments(["he said the.", "x"])[0] == "he said the"
+        assert unterminate_fragments(["they laughed and.", "x"])[0] == "they laughed and"
+
+    def test_a_content_word_ending_is_left_alone(self):
+        """'saw a mob.' ends on a noun and is a finished clause."""
+        from content_machine.punctuate import unterminate_fragments
+
+        out = unterminate_fragments(["and looking around, saw a mob.", "x"])
+
+        assert out[0] == "and looking around, saw a mob."
+
+    def test_empty_and_single_turn_inputs_do_not_raise(self):
+        from content_machine.punctuate import unterminate_fragments
+
+        assert unterminate_fragments([]) == []
+        assert unterminate_fragments([""]) == [""]

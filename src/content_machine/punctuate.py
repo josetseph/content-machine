@@ -425,6 +425,43 @@ def unload_punctuation_pipeline(pipe: Any | None = None) -> None:
     release_accelerator_memory()
 
 
+
+# Words that cannot end a sentence. A narrator turn ending on one of them is a
+# fragment running into the next speaker's quote, not a sentence.
+_CANNOT_END_A_SENTENCE = frozenset(
+    """
+    of that to and but or with for at in on as like from by into onto upon
+    about over under near through between saying shouting crying asking
+    replying answering the a an his her their its our your my
+    """.split()
+)
+
+
+def unterminate_fragments(texts: list[str]) -> list[str]:
+    """Drop the full stop from a turn that runs into the next one.
+
+    Each turn is punctuated alone, so FullStop closes every one as if it were a
+    whole sentence. That is right for a turn that is one, and wrong for the
+    half-sentence that introduces a quotation: 'Just then they heard a shout of
+    "Stop, thief!"' splits into a narrator turn and a character turn, and the
+    narrator's half came back as 'Just then they heard a shout of.' — read
+    aloud, with the stop.
+
+    Only the ending is touched, and only when the last word is one that cannot
+    end an English sentence, so a turn that genuinely finishes is left alone.
+    """
+    out: list[str] = []
+    for index, text in enumerate(texts):
+        cleaned = (text or "").rstrip()
+        has_next = index + 1 < len(texts)
+        if has_next and cleaned.endswith((".", ",", ";", ":")):
+            body = cleaned[:-1].rstrip()
+            last = re.sub(r"[^\w']", "", body.split()[-1]).lower() if body.split() else ""
+            if last in _CANNOT_END_A_SENTENCE:
+                cleaned = body
+        out.append(cleaned)
+    return out
+
 def punctuate_turns(texts: list[str]) -> list[str]:
     """Load FullStop once, punctuate each turn, unload before TTS."""
     if not texts:
@@ -436,4 +473,6 @@ def punctuate_turns(texts: list[str]) -> list[str]:
         out = [punctuate_text(t, restore_words=_model_restore_words) for t in texts]
     finally:
         unload_punctuation_pipeline(pipe)
-    return out
+    # Each turn was punctuated alone, so a half-sentence that runs into the
+    # next speaker's quote came back closed. Reopen those.
+    return unterminate_fragments(out)

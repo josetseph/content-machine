@@ -147,3 +147,26 @@ def test_a_template_without_a_medium_is_rejected(tmp_path, monkeypatch):
     monkeypatch.setattr(style_templates, "templates_dir", lambda: tmp_path)
     with pytest.raises(RuntimeError, match="no medium"):
         load_template("broken")
+
+
+def test_a_template_says_which_project_brief_it_is_overriding(tmp_path, capsys):
+    """The config sat on neo-noir while a project's brief asked for anime, and a
+    fable came back as live-action on wet asphalt. The override is correct — a
+    template is the more specific instruction — but it has to be visible."""
+    from content_machine.style_planner import _resolve_brief
+
+    (tmp_path / "style_brief.txt").write_text("Anime style with anime characters.")
+    _resolve_brief(tmp_path, "anime-cel")
+    out = capsys.readouterr().out
+
+    assert "anime-cel" in out
+    assert "ignoring style_brief.txt" in out
+    assert "Anime style with anime characters." in out
+
+
+def test_with_no_project_brief_there_is_nothing_to_announce(tmp_path, capsys):
+    from content_machine.style_planner import _resolve_brief
+
+    _resolve_brief(tmp_path, "anime-cel")
+
+    assert "ignoring" not in capsys.readouterr().out

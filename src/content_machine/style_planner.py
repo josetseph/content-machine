@@ -40,7 +40,22 @@ def _resolve_brief(
         slug = str((load_config().get("style") or {}).get("template") or "").strip()
     if slug:
         tpl = load_template(slug)
-        print(f"Style template: {tpl.slug} ({tpl.label}, motion:{tpl.motion})", flush=True)
+        source = "--style" if (template or "").strip() else "config style.template"
+        print(
+            f"Style template: {tpl.slug} ({tpl.label}, motion:{tpl.motion}) "
+            f"[{source}]",
+            flush=True,
+        )
+        # A template beats the project's own brief, which is right — it is the
+        # more specific instruction. But it must say so. A config left on
+        # neo-noir rendered a barnyard fable as live-action on wet asphalt for a
+        # project whose brief asked for anime, and the only clue was a slug.
+        own = style_brief_path(project_dir)
+        if own.exists() and own.read_text().strip():
+            print(
+                f"  ignoring {own.name}: {own.read_text().strip()[:80]}",
+                flush=True,
+            )
         return tpl.brief, tpl.medium
 
     path = style_brief_path(project_dir)

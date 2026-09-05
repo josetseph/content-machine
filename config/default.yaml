@@ -4,7 +4,7 @@
 # Either way the brief is expanded into style.yaml by plan-style, so the rest of
 # the pipeline is unchanged. --style on plan-style overrides this for one run.
 style:
-  template: neo-noir
+  template: anime-cel
 
 # Where a run executes, and what quality it may ask for. Those are one decision.
 #

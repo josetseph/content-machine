@@ -38,14 +38,28 @@ _SPEECH_VERBS = (
     "murmured", "murmurs", "muttered", "mutters", "exclaimed", "exclaims",
     "responded", "responds", "continued", "continues",
 )
+# Who the tag names. Three shapes, and the case rules are load-bearing: an
+# uppercase name is a name, but a bare lowercase word after the verb is not a
+# speaker. Without that distinction "he said nothing" parses as an attribution
+# and a line of narration disappears.
+_SPEAKER = (
+    r"(?:"
+    r"(?:he|she|they|it|another)"           # bare pronoun
+    r"|(?:the|his|her|their|its|one)\s+(?:[a-z]+|[A-Z][\w']*)"  # the other, his companion
+    r"|[A-Z][\w']*"                         # the Farmer, Aesop
+    r")"
+)
+# The verb may be capitalised when the tag stands as its own sentence, so the
+# verb list alone is case-insensitive; nothing around it is.
 _TAG = re.compile(
     r"^[\s,.\"“”]*"
-    r"(?:(?:he|she|they|it|the\s+\w+|[A-Z][\w']*)\s+)?"
-    rf"(?:{'|'.join(_SPEECH_VERBS)})"
-    r"(?:\s+(?:the\s+)?[A-Z][\w']*)?"
-    r"[\s,.!?\"“”]*$",
-    re.IGNORECASE,
+    rf"(?:{_SPEAKER}\s+)?"
+    rf"(?i:{'|'.join(_SPEECH_VERBS)})"
+    rf"(?:\s+{_SPEAKER})?"
+    r"(?:\s+\w+ly)?"                        # angrily, quietly
+    r"[\s,.!?\"“”]*$"
 )
+
 
 # A run that opens with one of these continues the previous sentence, so the
 # comma the tag left behind is correct and must not become a full stop.

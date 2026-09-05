@@ -235,3 +235,75 @@ def test_generate_voice_skips_punctuation_when_disabled(tmp_path: Path):
         generate_voice_for_project(tmp_path, force=True)
 
     assert captured["tts"][0]["text"] == "Hello world how are you"
+
+
+# --- attribution tags the old pattern let through -------------------------
+
+
+class TestWiderAttributionTags:
+    """The first pattern allowed exactly one word after the speech verb.
+
+    So "he pleaded." was caught and "said his companion." was not, and a run
+    whose script attributed with two words spoke every tag aloud — the exact
+    behaviour dropping tags exists to remove. Both of this script's tags got
+    through: "said his companion." and "replied the other angrily."
+    """
+
+    def test_a_two_word_speaker_is_still_a_tag(self):
+        from content_machine.spoken import is_dialogue_tag
+
+        assert is_dialogue_tag("said his companion.")
+        assert is_dialogue_tag("replied the other.")
+
+    def test_a_manner_adverb_does_not_hide_the_tag(self):
+        from content_machine.spoken import is_dialogue_tag
+
+        assert is_dialogue_tag("replied the other angrily.")
+        assert is_dialogue_tag("he added quietly.")
+
+    def test_a_tag_standing_as_its_own_sentence_may_be_capitalised(self):
+        from content_machine.spoken import is_dialogue_tag
+
+        assert is_dialogue_tag("Said the Fox.")
+
+    def test_the_shapes_that_already_worked_still_do(self):
+        from content_machine.spoken import is_dialogue_tag
+
+        for tag in ("he pleaded.", "answered the Farmer.", "she whispered.",
+                    "the stork answered.", "said Aesop."):
+            assert is_dialogue_tag(tag), tag
+
+    def test_narration_that_merely_contains_a_speech_verb_survives(self):
+        """The widening must not start eating the story. Case carries this: a
+        bare lowercase word after the verb is not a speaker, so "he said
+        nothing" stays narration while "said his companion" does not."""
+        from content_machine.spoken import is_dialogue_tag
+
+        for line in (
+            "he said nothing.",
+            "They said their goodbyes and walked on.",
+            "The farmer said the harvest would fail.",
+            "Just then they heard a shout of.",
+            "and looking around, saw a mob of people armed with clubs.",
+        ):
+            assert not is_dialogue_tag(line), line
+
+    def test_the_whole_script_that_exposed_this_comes_out_clean(self):
+        from content_machine.spoken import build_spoken_units, spoken_text
+
+        turns = [
+            {"speaker": "Narrator", "text": "Two men were traveling together."},
+            {"speaker": "The Greedy", "text": '"How lucky I am!"'},
+            {"speaker": "The Principled", "text": '"Do not say: I have found a purse."'},
+            {"speaker": "Narrator", "text": "said his companion."},
+            {"speaker": "The Principled", "text": '"Say rather we have found a purse."'},
+            {"speaker": "The Greedy", "text": '"No no."'},
+            {"speaker": "Narrator", "text": "replied the other angrily."},
+            {"speaker": "The Greedy", "text": '"I found it and I am going to keep it."'},
+        ]
+        text = spoken_text(build_spoken_units(turns))
+
+        assert "said his companion" not in text
+        assert "replied the other angrily" not in text
+        assert "Two men were traveling together." in text
+        assert "I found it and I am going to keep it." in text

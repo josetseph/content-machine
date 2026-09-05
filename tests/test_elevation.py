@@ -103,3 +103,15 @@ def test_the_planner_is_told_the_axis_exists_and_what_it_is_for():
         "naming the axis is not enough — the shot has to be framed to hold both "
         "figures, which is the half that was actually visible in the output"
     )
+
+
+def test_the_character_sheet_has_to_settle_clothing_and_stance():
+    """Both were left open — clothing was 'optional' and stance was banned as a
+    pose — and both drifted shot to shot in the same run."""
+    from content_machine.llm_instructions import CHARACTER_PLANNING_RULES as rules
+
+    assert "wears nothing at all" in rules, "clothing must be settled, not optional"
+    assert "stance is not a pose" in rules, (
+        "the pose ban was reading as a ban on saying how many legs it walks on"
+    )
+    assert "two legs or on four" in rules

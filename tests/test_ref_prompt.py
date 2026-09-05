@@ -78,7 +78,18 @@ def test_a_reference_says_what_it_defines():
     old document named pictures without saying what they were for."""
     prompt = _shot().prompt
     assert "<Picture 1> defines The Stork (S1)" in prompt
-    assert "source of truth for face, body, proportions and markings" in prompt
+    assert "source of truth for face, body, proportions, markings" in prompt
+
+
+def test_the_plate_is_the_authority_on_clothing_and_stance_too():
+    """It used to claim only face, body, proportions and markings, and the two
+    things left off the list are exactly the two that drifted: a fox wore a
+    vest in half his shots, and walked on two legs in some and four in others.
+    The plate settles both; it just never said so."""
+    prompt = _shot().prompt
+
+    assert "including wearing nothing" in prompt
+    assert "stands on two legs or four" in prompt
 
 
 def test_identity_is_reinforced_by_anchors_not_by_the_whole_sheet():

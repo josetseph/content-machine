@@ -662,7 +662,8 @@ def build_ref_prompt(
             subjects.append(
                 f"<Picture {n}> defines {label} ({speaker_of[fig.handle]}): {anchor}"
                 f"{state} 100% matches the reference — it is the source of truth "
-                "for face, body, proportions and markings."
+                "for face, body, proportions, markings, what it wears (including "
+                "wearing nothing) and whether it stands on two legs or four."
             )
         elif anchor:
             subjects.append(f"{label} ({speaker_of[fig.handle]}): {anchor}")

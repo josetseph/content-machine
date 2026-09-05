@@ -198,15 +198,15 @@ CHARACTER_PLANNING_RULES = (
     "- ONE small unique marking pinned to an exact location — the identity anchor.\n"
     "- Extremities that match the species/style (hands, paws, wings, feet, etc.): shape + color, "
     "unique to THIS character.\n"
-    "- Any clothing or body covering only if it fits the style AND is unique to this character; "
-    "otherwise rely on body design. Do not give the whole cast the same outfit template.\n"
+    "- Clothing: settle it, do not leave it open. Either name the exact garments and their colours, or say plainly that this character wears nothing at all. Treating it as optional is what put a vest on a fox in half his shots and left him bare in the rest. Dress a character only if it fits the style and the outfit is unique to them — do not give the whole cast the same outfit template.\n"
+    "- Stance, which is anatomy and not a pose: say whether this character stands and moves on two legs or on four, and keep it fixed forever. A talking animal is ambiguous until you say so, and one run gave the same fox two legs in some shots and four in others. For birds, say whether it perches upright, walks, or is on the wing.\n"
     "- Optional: one more silhouette standout (tail, ears, horns, neck shape, etc.).\n"
     "Distinctiveness: characters must differ via silhouette + palette + markings (and clothing "
     "only when each outfit is individually invented). Same-species pairs (two ducks, two foxes, "
     "etc.) MUST NOT be palette swaps of one template — give each a different body shape, "
     "head/face anchors, and a DIFFERENT pinned marking in a DIFFERENT location.\n"
     "Hard bans: no lighting/camera/render jargon (that lives in style/scenes). No pose, emotion, "
-    "or 'holding X' props. Morphology words the style needs are allowed.\n"
+    "or 'holding X' props — but stance is not a pose: how many legs a character walks on is a fact about its body and belongs here. Morphology words the style needs are allowed.\n"
     "When the script is thin on looks, invent stable original traits (same forever across scenes)."
 )
 

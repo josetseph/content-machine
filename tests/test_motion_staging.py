@@ -69,8 +69,11 @@ def test_the_payload_carries_staging_not_just_empty_fields():
     )
 
 
-def test_scene_planner_still_does_not_populate_the_structured_fields():
-    """If this ever fails, the empty-field workaround can be reconsidered."""
+def test_the_scene_planner_now_populates_location():
+    """It used to return only characters and positive_prompt, so location was
+    empty on every scene and each shot re-invented its background. It is now
+    bound to a story-bible place, which is what the location plate keys off."""
     from content_machine.scene_planner import _SCENE_DETAIL_SYSTEM_TEMPLATE as tpl
 
-    assert "The scene object fields: characters, positive_prompt." in tpl
+    assert "characters, location, positive_prompt" in tpl
+    assert "story_bible.locations" in tpl

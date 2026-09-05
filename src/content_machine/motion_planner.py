@@ -41,6 +41,7 @@ from content_machine.llm_instructions import (
 from content_machine.timing import slugify
 from content_machine.models import (
     DEPTH_PLANES,
+    ELEVATIONS,
     SCREEN_POSITIONS,
     FigureBlocking,
     MotionBeat,
@@ -450,6 +451,9 @@ def _assemble_beat(
         # Asking for a field is only half of it: this constructor named every
         # field but this one, so the model's answer was parsed and dropped.
         continuity=_clean(detail.get("continuity")),
+        # From the scene, not the model: the scene is already bound to a bible
+        # location and the beat only needs to carry it to the render.
+        location=_clean(getattr(scene, "location", "")),
     )
 
 
@@ -470,6 +474,7 @@ def _parse_blocking(raw: Any) -> list[FigureBlocking]:
                 character=_clean(item.get("character")),
                 position=position,
                 depth=_clean(item.get("depth")).lower() or "midground",
+                elevation=_clean(item.get("elevation")).lower() or "ground-level",
                 facing=_clean(item.get("facing")),
                 gaze=_clean(item.get("gaze")),
                 anchor=_clean(item.get("anchor")),
@@ -596,10 +601,21 @@ def _validate_blocking(beat: MotionBeat, has_cast: bool = True) -> None:
             raise RuntimeError(
                 f"{fig.handle}: depth {fig.depth!r} is not one of {', '.join(DEPTH_PLANES)}."
             )
+        if fig.elevation not in ELEVATIONS:
+            raise RuntimeError(
+                f"{fig.handle}: elevation {fig.elevation!r} is not one of "
+                f"{', '.join(ELEVATIONS)}."
+            )
         if not fig.facing:
             raise RuntimeError(
                 f"{fig.handle}: facing is required — body direction and gaze are "
                 "separate axes and a video model guesses both without it."
+            )
+        if fig.elevation != "ground-level" and not fig.anchor:
+            raise RuntimeError(
+                f"{fig.handle}: elevation {fig.elevation!r} with no anchor. Name "
+                "what holds it up ('claws closed around a high branch') — height "
+                "without a support renders a floating figure."
             )
         weak = [w.strip() for w in _WEAK_SPATIAL if w in f" {fig.anchor.lower()} "]
         if weak:

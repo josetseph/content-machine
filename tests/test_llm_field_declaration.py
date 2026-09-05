@@ -38,7 +38,10 @@ MOTION_INSTRUCTIONS = "\n".join(
 )
 
 # Set by the pipeline from the scene and the clock, never by the model.
-CODE_OWNED = {"scene_id", "start", "end", "seconds", "frames", "seed"}
+# Set by the pipeline from the scene and the clock, never by the model.
+# `location` is among them: the scene is already bound to a story-bible place,
+# and asking the model to name it again invites a second, different answer.
+CODE_OWNED = {"scene_id", "start", "end", "seconds", "frames", "seed", "location"}
 
 MODEL_OWNED = sorted(set(MotionBeat.model_fields) - CODE_OWNED)
 

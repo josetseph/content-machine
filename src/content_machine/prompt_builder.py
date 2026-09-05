@@ -615,6 +615,7 @@ def build_ref_prompt(
     plates: dict[str, Path],
     voice: "list[Any] | None" = None,
     fps: int = 24,
+    locations: "dict[str, Path] | None" = None,
 ) -> RefShot:
     """Assemble one reference-to-video document and its ordered reference list.
 
@@ -629,6 +630,14 @@ def build_ref_prompt(
     ordered: list[Path] = []
     audios: list[Path] = []
     blocks: list[str] = []
+
+    # The place goes in FIRST, so <Picture 1> is the world and the cast follow
+    # into it. A background carried only in prose is re-invented every shot —
+    # one run cut between a forest and a street inside a single scene.
+    place_name = canonical_character(beat.location or "", locations or {})
+    place_plate = (locations or {}).get(place_name) if place_name else None
+    if place_plate is not None:
+        ordered.append(Path(place_plate))
 
     # --- who is who, and what each reference is for -------------------------
     picture_of: dict[str, int] = {}
@@ -647,7 +656,7 @@ def build_ref_prompt(
         if plate is not None:
             if who not in picture_of:
                 ordered.append(Path(plate))
-                picture_of[who] = len(ordered)
+                picture_of[who] = len(ordered)  # 1-based; the place may be #1
             n = picture_of[who]
             state = f" {fig.anchor}." if getattr(fig, "anchor", "") else ""
             subjects.append(
@@ -659,6 +668,15 @@ def build_ref_prompt(
             subjects.append(f"{label} ({speaker_of[fig.handle]}): {anchor}")
     if subjects:
         blocks.append("SUBJECTS\n" + "\n".join(subjects))
+
+    if place_plate is not None:
+        blocks.append(
+            "SETTING\n"
+            f"<Picture 1> is the place this shot happens: {place_name}. It is "
+            "the same place in every shot set there, so match its ground, "
+            "vegetation, structures, materials and time of day exactly. It is "
+            "shown empty; the figures above are placed into it."
+        )
 
     # --- the shot, in the order it plays ------------------------------------
     def _sentence(text: str) -> str:

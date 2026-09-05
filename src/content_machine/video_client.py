@@ -482,6 +482,7 @@ def _shot_for(
     project_dir: Path,
     plates: dict[str, Path],
     voice: "list[Any] | None" = None,
+    locations: "dict[str, Path] | None" = None,
 ):
     """The shot document and its ordered plate list, built together.
 
@@ -499,6 +500,7 @@ def _shot_for(
         characters=load_character_prompt_map(project_dir),
         plates=plates,
         voice=voice,
+        locations=locations,
     )
 
 
@@ -910,6 +912,16 @@ def generate_ref_clips(
         )
 
     plates = load_plate_map(project_dir)
+    from content_machine.locations import load_location_map, missing_locations
+
+    locations = load_location_map(project_dir)
+    absent_places = missing_locations(project_dir)
+    if absent_places:
+        reporter.log(
+            f"  {len(absent_places)} location(s) have no plate and will be "
+            f"re-invented per shot: {', '.join(absent_places)}. "
+            "Run generate-plates to hold them still."
+        )
     # Same canonicalisation the prompt uses, or this warns about spellings
     # rather than about characters: one run listed eight "missing" plates for
     # three characters that all had one.
@@ -940,7 +952,9 @@ def generate_ref_clips(
         voices = prepare_lip_sync(project_dir, plan.beats)
 
     shots = {
-        b.scene_id: _shot_for(b, project_dir, plates, voices.get(b.scene_id))
+        b.scene_id: _shot_for(
+            b, project_dir, plates, voices.get(b.scene_id), locations
+        )
         for b in plan.beats
     }
     steps = int(ref_cfg().get("steps", 4))

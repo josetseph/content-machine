@@ -637,20 +637,26 @@ MOTION_CONTINUITY_RULES = (
 )
 
 MOTION_BLOCKING_RULES = (
-    "THIS CLIP HAS NO START IMAGE. Nothing exists until you describe it, so you are also  When stage_these_characters is empty this shot has nobody in it — an establishing frame of a place. Then `blocking` is an empty list and the motion describes the world (light moving, branches shifting), not a lettered figure.\n"
-    "staging the shot — who stands where, pointed which way. Return these EXTRA fields:\n"
+    "THIS CLIP HAS NO START IMAGE. Nothing exists until you describe it, so you are "
+    "also staging the shot — who stands where, pointed which way. Return these EXTRA "
+    "fields:\n"
     "{\n"
     '  "blocking": [{"handle": "A", "character": "<canonical name>", '
     '"position": "screen-left|screen-centre|screen-right", '
     '"depth": "foreground|midground|background", '
+    '"elevation": "ground-level|raised|high-above", '
     '"facing": "...", "gaze": "...", "anchor": "..."}],\n'
     '  "shot": "shot size and camera height",\n'
     '  "lighting": "direction and quality"\n'
     "}\n"
     "\n"
     "BLOCKING (this is what stops the wrong character performing the action):\n"
+    "- When stage_these_characters is empty this shot has nobody in it — an establishing frame of a place. Then `blocking` is an empty list and the motion describes the world (light moving, branches shifting), not a lettered figure.\n"
     "- EVERY character in the scene gets exactly one entry, lettered A, B, C in that order.\n"
-    "- `position` and `depth` must be one of the listed values exactly. Nothing else.\n"
+    "- `position`, `depth` and `elevation` must be one of the listed values exactly. Nothing else.\n"
+    "- `elevation` is the axis a flat left/right staging cannot express. A bird on a high branch is `high-above`; a figure on a wall, a roof or a low bough is `raised`; everyone else is `ground-level`. Take it from the story: if the script has one character up somewhere and another below, they are NOT both `ground-level`, and saying so is what put a fox shoulder to shoulder with a cock that was supposed to be up a tree.\n"
+    "- A figure that is not `ground-level` MUST have an `anchor` naming what holds it up ('claws closed around a high branch', 'both feet on the wall's top course'). Height without a support is a floating figure.\n"
+    "- When two figures differ in `elevation`, they are separated VERTICALLY in frame, not side by side, and the `shot` must say so: it has to be wide or tall enough to hold both, and the camera height has to look up or down between them. Write the vertical relation into `subject_motion` and `hold` too ('B looks up at A on the branch').\n"
     "- `facing` is where the BODY points; `gaze` is where the EYES go. They are separate and "
     "often differ — write both. Point them at a handle ('toward B') or a screen direction.\n"
     "- `anchor` pins the figure to something physical: 'one hand closed on the net's rope', "

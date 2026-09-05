@@ -106,6 +106,10 @@ class ImageManifest(BaseModel):
 # whole technique exists to eliminate.
 SCREEN_POSITIONS = ("screen-left", "screen-centre", "screen-right")
 DEPTH_PLANES = ("foreground", "midground", "background")
+# The third axis. Without it a figure "high up on a branch" was placed
+# beside the one on the ground, because screen-left/centre/right and
+# foreground/midground/background between them cannot say "above".
+ELEVATIONS = ("ground-level", "raised", "high-above")
 
 
 class FigureBlocking(BaseModel):
@@ -121,6 +125,9 @@ class FigureBlocking(BaseModel):
     character: str = ""
     position: str
     depth: str = "midground"
+    # Horizontal and depth alone flatten the staging: a cock on a high branch
+    # and a fox on the ground both came out standing side by side.
+    elevation: str = "ground-level"
     # Body direction and eye direction are separate axes and routinely disagree.
     facing: str = ""
     gaze: str = ""
@@ -131,7 +138,14 @@ class FigureBlocking(BaseModel):
         who = self.character or "the figure"
         # "positioned", not "stands": characters can be plural ("The Cranes")
         # and a number-agreement slip is noise in a prompt that is otherwise precise.
-        parts = [f"{self.handle} — {who}: positioned {self.position} in the {self.depth}"]
+        height = {
+            "raised": ", raised well above the ground",
+            "high-above": ", high above the ground near the top of the frame",
+        }.get(self.elevation, "")
+        parts = [
+            f"{self.handle} — {who}: positioned {self.position} "
+            f"in the {self.depth}{height}"
+        ]
         if self.facing:
             parts.append(f"body facing {self.facing}")
         if self.gaze:
@@ -173,6 +187,11 @@ class MotionBeat(BaseModel):
     blocking: list[FigureBlocking] = Field(default_factory=list)
     shot: str = ""      # shot size and camera height
     lighting: str = ""  # direction and quality
+    # The place this shot happens, named from story_bible.locations. Carried
+    # from the scene so the render can hand the model that place's plate: a
+    # background described in prose is re-invented every shot, which is how one
+    # run cut between a forest and a street.
+    location: str = ""
     # What is already true when this shot opens, carried from the shot before:
     # who is holding what, what is caught in what, what has already been done.
     # Without it every shot is planned in isolation and the model re-invents the

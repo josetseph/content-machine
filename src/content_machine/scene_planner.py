@@ -49,7 +49,12 @@ _SCENE_DETAIL_SYSTEM_TEMPLATE = (
     "Honor story_bible motifs, locations, and emotional beat for continuity; "
     "do not invent plot beyond the current narration. "
     'Return JSON only: {"scene": {...}}. '
-    "The scene object fields: characters, positive_prompt. "
+    "The scene object fields: characters, location, positive_prompt. "
+    "location = the exact `name` of one entry in story_bible.locations, so every "
+    "shot in the same place is bound to the same place. Copy the name verbatim; "
+    "do not invent a new one, and do not leave it empty — a shot with no "
+    "location is a shot whose background is reinvented from scratch, which is "
+    "how one run cut between a forest and a street inside one scene. "
     "Do NOT include id, start, end, cue_text, narration, sentence_ids, or negative_prompt — "
     "those are set or unused. "
     "positive_prompt = the FULL labeled 6-part Z-Image prompt "
@@ -82,7 +87,15 @@ _STORY_BIBLE_SYSTEM = (
     'acts: [{"name","summary","approx_start_sec","approx_end_sec"}] '
     "(approx_* may be null). "
     'character_entrances: [{"name","around","note"}] — use only known character names. '
-    'locations: [{"name","visual"}]. '
+    'locations: [{"name","visual"}] — every distinct place the story visits. '
+    "A location's `visual` must be built only from what the script's world "
+    "contains: surfaces, weather, vegetation, light. One run described the tree "
+    "in a barnyard fable as having 'wet asphalt reflections, neon-tinted "
+    "sunset', and the finished video cut between a forest and a street, because "
+    "the bible had put a street there. Name the period and materials the story "
+    "implies, nothing the art style merely suggests. "
+    "Keep the list short: places the story returns to, not every camera angle. "
+
     "emotional_arc / visual_motifs / cut_guidance: short string arrays. "
     f"{_JSON_ONLY}"
 )

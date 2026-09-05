@@ -269,6 +269,19 @@ def generate_plates(
         f"plate_{slugify(name)}": name for name in characters
     }
 
+    # Places ride the same batch as people: one model load for both, and a
+    # background that is held still the way a face is.
+    from content_machine.locations import (
+        build_location_jobs,
+        location_path,
+        load_story_locations,
+    )
+
+    place_jobs = build_location_jobs(project_dir)
+    places_by_file = {
+        f"place_{slugify(name)}": name for name in load_story_locations(project_dir)
+    }
+
     if only:
         wanted = slugify(only)
         jobs = [job for job in jobs if job.filename == f"plate_{wanted}"]
@@ -278,6 +291,25 @@ def generate_plates(
 
     width, height = plate_resolution()
     manifest = _read_manifest(project_dir)
+
+    # A location plate is stale on the same terms as a character plate.
+    for job in place_jobs:
+        name = places_by_file.get(job.filename)
+        if name is None:
+            continue
+        dest = location_path(project_dir, name)
+        signature = plate_signature(job.prompt, width, height)
+        if force or not dest.exists() or manifest.get(job.filename, {}).get(
+            "signature"
+        ) != signature:
+            extra = list(extra or []) + [(job, dest)]
+            manifest[job.filename] = {
+                "name": name,
+                "file": dest.name,
+                "signature": signature,
+                "width": width,
+                "height": height,
+            }
 
     stale: list[ImageJob] = []
     fresh: dict[str, Path] = {}

@@ -344,7 +344,7 @@ class ComfyClient:
             return Path(f"{comfy_root()}/output/cm/{slug}/{kind}")
         return self.output_dir / "cm" / slug / kind
 
-    def _find_scratch(
+    def find_scratch(
         self, slug: str, filename: str, kind: str, ext: str, *, fetch: bool
     ) -> Path | None:
         """Locate one artifact, bringing it home only when it has to come home.
@@ -377,15 +377,15 @@ class ComfyClient:
     def find_comfy_scratch_conditioning(
         self, slug: str, filename: str
     ) -> Path | None:
-        return self._find_scratch(
+        return self.find_scratch(
             slug, filename, "conditionings", "conditioning", fetch=False
         )
 
     def find_comfy_scratch_latent(self, slug: str, filename: str) -> Path | None:
-        return self._find_scratch(slug, filename, "latents", "latent", fetch=False)
+        return self.find_scratch(slug, filename, "latents", "latent", fetch=False)
 
     def find_comfy_scratch_image(self, slug: str, filename: str) -> Path | None:
-        return self._find_scratch(slug, filename, "images", "png", fetch=True)
+        return self.find_scratch(slug, filename, "images", "png", fetch=True)
 
     def _harvest(self, src: Path, dest: Path) -> Path:
         """Copy ``src`` → ``dest`` atomically; refuse empty/truncated sources."""

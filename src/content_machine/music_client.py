@@ -112,9 +112,36 @@ def repair_conditioning(path: Path) -> tuple[Path, int, float]:
     return out, bad, ratio
 
 
-def _newest(directory: Path, stem: str) -> Path | None:
-    files = sorted(directory.glob(f"{stem}*"), key=lambda p: p.stat().st_mtime)
-    return files[-1] if files else None
+def _find(client: ComfyClient, slug: str, stem: str, ext: str, *, fetch: bool) -> Path | None:
+    """One music artifact, wherever ComfyUI actually wrote it.
+
+    This used to glob ``client.output_dir`` directly, which is correct exactly
+    while ComfyUI shares a disk with us. Pointed at a rented pod it is silently
+    wrong in the worst way: the render succeeds, the files land on the pod, and
+    the phase reports that nothing was produced.
+    """
+    return client.find_scratch(slug, stem, "music", ext, fetch=fetch)
+
+
+def _hand_back(client: ComfyClient, local: Path, slug: str) -> Path:
+    """Return a path the *sampler* can open, which is not always this disk.
+
+    The conditioning is the one music artifact that has to make the round trip.
+    Repairing it is a torch load and a rewrite of out-of-range codes, so it runs
+    here; the sampler that reads the result runs wherever ComfyUI does. Latents
+    and audio need no such trip — latents are consumed pod-side and audio only
+    ever comes home.
+    """
+    from content_machine.remote import active_pod
+
+    pod = active_pod()
+    if pod is None:
+        return local
+    from content_machine.remote import comfy_root, push
+
+    rel = f"cm/{slug}/music/{local.name}"
+    push(pod, local, rel)
+    return Path(f"{comfy_root()}/input/{rel}")
 
 
 def generate_music(
@@ -147,16 +174,15 @@ def generate_music(
         raise RuntimeError("ComfyUI is not reachable. Start ComfyUI before generate-music.")
 
     slug = project_slug(project_dir)
-    out_root = client.output_dir
     total_audio = sum(c.duration for c in pending)
     reporter.log(
         f"  {len(pending)} cues, {total_audio / 60:.1f} min of audio "
         f"@ {plan.bpm} bpm {plan.keyscale}"
     )
 
-    conds = _phase_encode(client, plan, pending, slug, out_root)
-    lats = _phase_sample(client, plan, pending, slug, out_root, conds)
-    _phase_decode(client, pending, slug, out_root, lats, project_dir)
+    conds = _phase_encode(client, plan, pending, slug)
+    lats = _phase_sample(client, plan, pending, slug, conds)
+    _phase_decode(client, pending, slug, lats, project_dir)
 
     return [cue_audio_path(project_dir, c.index) for c in cues]
 
@@ -166,7 +192,6 @@ def _phase_encode(
     plan: MusicPlan,
     cues: list[MusicCue],
     slug: str,
-    out_root: Path,
 ) -> list[Path]:
     wf = _workflow("encode")
     batch = {"149": wf["149"]}
@@ -189,11 +214,11 @@ def _phase_encode(
             batch, label="music-encode", timeout=_timeout(cues, per_second=4.0)
         )
 
-    cond_dir = out_root / "cm" / slug / "music"
+    cond_dir = client.scratch_dir(slug, "music")
     resolved: list[Path] = []
     pad_max = float(_cfg().get("pad_ratio_max", 0.15))
     for cue in cues:
-        src = _newest(cond_dir, f"cond_{cue.index:03d}")
+        src = _find(client, slug, f"cond_{cue.index:03d}", "conditioning", fetch=True)
         if src is None:
             raise FileNotFoundError(f"No conditioning for cue {cue.index} in {cond_dir}")
         fixed, repaired, ratio = repair_conditioning(src)
@@ -202,7 +227,7 @@ def _phase_encode(
             f"    cue {cue.index}: repaired {repaired} codes, "
             f"pad {ratio * 100:.0f}%{flag}"
         )
-        resolved.append(fixed)
+        resolved.append(_hand_back(client, fixed, slug))
     return resolved
 
 
@@ -211,7 +236,6 @@ def _phase_sample(
     plan: MusicPlan,
     cues: list[MusicCue],
     slug: str,
-    out_root: Path,
     conds: list[Path],
 ) -> list[Path]:
     wf = _workflow("sample")
@@ -231,10 +255,10 @@ def _phase_sample(
             batch, label="music-sample", timeout=_timeout(cues, per_second=1.0)
         )
 
-    lat_dir = out_root / "cm" / slug / "music"
+    lat_dir = client.scratch_dir(slug, "music")
     lats: list[Path] = []
     for cue in cues:
-        src = _newest(lat_dir, f"lat_{cue.index:03d}")
+        src = _find(client, slug, f"lat_{cue.index:03d}", "latent", fetch=False)
         if src is None:
             raise FileNotFoundError(f"No latent for cue {cue.index} in {lat_dir}")
         lats.append(src)
@@ -245,7 +269,6 @@ def _phase_decode(
     client: ComfyClient,
     cues: list[MusicCue],
     slug: str,
-    out_root: Path,
     lats: list[Path],
     project_dir: Path,
 ) -> None:
@@ -264,9 +287,9 @@ def _phase_decode(
             batch, label="music-decode", timeout=_timeout(cues, per_second=0.5)
         )
 
-    audio_dir = out_root / "cm" / slug / "music"
+    audio_dir = client.scratch_dir(slug, "music")
     for cue in cues:
-        src = _newest(audio_dir, f"cue_{cue.index:03d}")
+        src = _find(client, slug, f"cue_{cue.index:03d}", "flac", fetch=True)
         if src is None:
             raise FileNotFoundError(f"No audio for cue {cue.index} in {audio_dir}")
         dest = cue_audio_path(project_dir, cue.index)

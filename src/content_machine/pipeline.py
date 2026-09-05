@@ -540,7 +540,10 @@ def run_pipeline(
             # each of dead work — but the plates and the thumbnail both still come
             # from the image backend, and putting them through together is one model
             # load instead of two. That is what the phase split is for.
-            print("--- generate-plates + thumbnail (one image batch) ---", flush=True)
+            print(
+                "--- generate-plates + locations + thumbnail (one image batch) ---",
+                flush=True,
+            )
             from content_machine.plates import generate_plates
             from content_machine.thumbnail_generator import (
                 build_thumbnail_job,

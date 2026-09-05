@@ -16,6 +16,7 @@ from content_machine.characters import (
 )
 from content_machine.config import load_config
 from content_machine.cue_timing import (
+    merge_short_holds,
     build_display_windows,
     resolve_cues,
     script_slice_between,
@@ -319,6 +320,7 @@ def _plan_cue_based(
     # null disables splitting entirely: beats follow the natural length of the
     # scene. split_long_holds treats <= 0 as "off".
     raw_hold = cfg.get("max_hold_sec", 7.0)
+    min_hold_sec = float(cfg.get("min_hold_sec") or 0.0)
     max_hold_sec = 0.0 if raw_hold is None else float(raw_hold)
 
     story_bible = plan_story_bible(
@@ -361,6 +363,16 @@ def _plan_cue_based(
             aligned.words,
             audio_duration=audio_duration,
             max_hold_sec=max_hold_sec,
+        )
+        # Splitting has a ceiling and no floor, so it can leave a shot on screen
+        # for under a second — too short for the video model to complete a
+        # movement, which is what produced clips of a fox running without
+        # travelling. The floor merges those into the shot before them.
+        cue_texts = merge_short_holds(
+            cue_texts,
+            aligned.words,
+            audio_duration=audio_duration,
+            min_hold_sec=min_hold_sec,
         )
         resolved = resolve_cues(cue_texts, aligned.words)
         windows = build_display_windows(

@@ -264,7 +264,14 @@ alignment:
   words_per_minute: 150
 
 scene_planner:
-  max_scenes_per_minute: 20
+  # Shots per minute of narration. At 20 a 1.7 minute story planned 37 shots —
+  # a cut every 3 seconds, which is commercial pacing, not storytelling pacing.
+  # Narrated storytelling runs 5-15s per shot with a new visual beat every 5-7s;
+  # coherent AI video sits at 3-10s. 9/min puts a shot near 7s, inside both.
+  #
+  # Fewer shots also means fewer cuts for a character or a location to change
+  # across, which is where the inconsistency between shots comes from.
+  max_scenes_per_minute: 9
   # THE limit on how long one shot stays on screen, and the only editorial one.
   # Everything downstream follows it: a motion clip exists to cover its beat, so
   # this decides clip length too — the engines do not carry their own idea of
@@ -272,10 +279,14 @@ scene_planner:
   #
   # Auto-inserts mid-cues until no beat holds longer than this. null removes the
   # limit entirely and beats follow the script's own pauses.
-  #
-  # There is deliberately no floor. A short beat gets a short clip; padding one
-  # out renders frames that are thrown away at the cut.
-  max_hold_sec: 7.0
+  max_hold_sec: 10.0
+  # And a floor. This used to say there deliberately was none, on the grounds
+  # that a short beat only wastes frames at the cut. It does worse than that:
+  # one run produced beats of 0.92s, and a clip that brief cannot show a
+  # movement completing — the model rendered a fox running without travelling,
+  # because there was no room to travel. A shot under this merges into the one
+  # before it.
+  min_hold_sec: 3.0
 
 character_planning:
   similarity_threshold: 0.72

@@ -283,3 +283,48 @@ def timeline_duration(aligned: AlignedTiming) -> float:
     if aligned.sentences:
         return float(aligned.sentences[-1].end)
     return 0.0
+
+def merge_short_holds(
+    cue_texts: list[str],
+    words: list[ScriptWordTiming],
+    *,
+    audio_duration: float,
+    min_hold_sec: float,
+) -> list[str]:
+    """Drop cues that would put a picture on screen for less than ``min_hold_sec``.
+
+    There was a ceiling on how long a shot may run and no floor on how short it
+    may be, so one run produced beats of 0.92s. A clip that brief cannot show a
+    movement completing: the reference-to-video model renders a figure running
+    without going anywhere, because there is no room for it to travel. Measured
+    guidance puts coherent AI video at 3-10s and narrated storytelling at 5-15s
+    per shot, so anything under a few seconds is below both floors.
+
+    Dropping a cue merges its window into the shot before it, which is the
+    conservative direction: a picture held slightly longer reads as a held shot,
+    while one held too briefly reads as a glitch.
+    """
+    cues = list(cue_texts)
+    if len(cues) < 2 or min_hold_sec <= 0:
+        return cues
+
+    while len(cues) > 1:
+        resolved = resolve_cues(cues, words)
+        if len(resolved) != len(cues):
+            return cues  # a cue no longer resolves; leave the list alone
+        windows = build_display_windows(
+            resolved, audio_duration=audio_duration, lead_with_first=True
+        )
+        # The first window is the opening shot and has no predecessor to merge
+        # into, so it is never dropped.
+        short = [
+            i for i, (a, b) in enumerate(windows)
+            if i > 0 and (b - a) < min_hold_sec
+        ]
+        if not short:
+            return cues
+        # Drop the shortest first: merging it may lift its neighbours over the
+        # floor, so re-measuring each round removes fewer cues than one pass.
+        worst = min(short, key=lambda i: windows[i][1] - windows[i][0])
+        cues.pop(worst)
+    return cues

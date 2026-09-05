@@ -362,15 +362,21 @@ def test_a_short_beat_gets_a_short_clip():
 # --- one editorial limit ---------------------------------------------------
 
 
-def test_the_scene_limit_is_set_in_config_not_defaulted_in_code():
-    """It was defaulting to 7.0 from a fallback in scene_planner, so the number
-    governing every shot in the pipeline was invisible in config."""
+def test_the_scene_limits_are_set_in_config_not_defaulted_in_code():
+    """They were defaulting from fallbacks in scene_planner, so the numbers
+    governing every shot in the pipeline were invisible in config. The values
+    themselves are asserted against the researched range in test_shot_pacing;
+    here the point is only that config states them."""
     from content_machine.config import load_config
 
-    assert (load_config().get("scene_planner") or {})["max_hold_sec"] == 7.0
+    cfg = load_config().get("scene_planner") or {}
+    for key in ("max_hold_sec", "min_hold_sec", "max_scenes_per_minute"):
+        assert cfg.get(key) is not None, f"{key} must be stated in config"
 
 
-def test_clip_length_follows_the_beat_with_no_floor():
+def test_clip_length_follows_the_beat():
+    """The clip covers its beat. The floor is applied earlier, when the beat is
+    planned — by then a short window means the shot really is short."""
     from content_machine.motion_planner import clip_frames_for
 
     for window in (0.9, 1.4, 3.0, 4.6):

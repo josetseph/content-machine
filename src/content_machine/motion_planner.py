@@ -345,6 +345,11 @@ def _plan_one_beat(
         previous_shot: dict[str, Any] = {
             "ended_with": previous.subject_motion,
             "was_already_true": previous.continuity,
+            # The lens, so this shot can be a different one. Without it the
+            # planner had no way to know what it just did: one run came back
+            # with "slow push in" on eight of nine consecutive shots.
+            "camera_was": previous.camera,
+            "shot_was": previous.shot,
         }
         if previous_scene is not None:
             previous_shot["staging"] = _staging(previous_scene)

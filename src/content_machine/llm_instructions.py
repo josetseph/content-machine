@@ -637,7 +637,7 @@ MOTION_CONTINUITY_RULES = (
 )
 
 MOTION_BLOCKING_RULES = (
-    "THIS CLIP HAS NO START IMAGE. Nothing exists until you describe it, so you are also "
+    "THIS CLIP HAS NO START IMAGE. Nothing exists until you describe it, so you are also  When stage_these_characters is empty this shot has nobody in it — an establishing frame of a place. Then `blocking` is an empty list and the motion describes the world (light moving, branches shifting), not a lettered figure.\n"
     "staging the shot — who stands where, pointed which way. Return these EXTRA fields:\n"
     "{\n"
     '  "blocking": [{"handle": "A", "character": "<canonical name>", '

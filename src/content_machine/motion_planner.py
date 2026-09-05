@@ -398,7 +398,12 @@ def _plan_one_beat(
                 frames=frames,
                 project_dir=project_dir,
             )
-            validate_beat(beat, speaks=bool(speakers), speakers=speakers)
+            validate_beat(
+                beat,
+                speaks=bool(speakers),
+                speakers=speakers,
+                has_cast=bool(scene.characters),
+            )
             break
         except (RuntimeError, ValueError, TypeError) as exc:
             last_error = exc
@@ -482,6 +487,7 @@ def validate_beat(
     beat: MotionBeat,
     speaks: bool = True,
     speakers: list[str] | None = None,
+    has_cast: bool = True,
 ) -> None:
     """Reject the failure modes that cost an hour of rendering to discover.
 
@@ -551,16 +557,24 @@ def validate_beat(
             "here, so naming what to avoid makes it likelier. Say what happens instead."
         )
 
-    _validate_blocking(beat)
+    _validate_blocking(beat, has_cast=has_cast)
 
 
-def _validate_blocking(beat: MotionBeat) -> None:
+def _validate_blocking(beat: MotionBeat, has_cast: bool = True) -> None:
     """Checks that only apply when the prompt owns the whole shot.
 
     Blocking is only worth having if it can be checked — that is the entire
     argument for a closed vocabulary over free prose.
+
+    ``has_cast`` is False for an establishing shot with nobody in it. A scene
+    planned with characters=[] — "One bright evening, as the sun was sinking
+    over a glorious world" — has nothing to block and no letter to name, so
+    demanding both is a rule the planner cannot satisfy at any temperature. It
+    burned three retries and killed a run before this said so.
     """
     if not beat.blocking:
+        if not has_cast:
+            return
         raise RuntimeError(
             "blocking is required with no start image: nothing places the figures "
             "in frame unless you do."

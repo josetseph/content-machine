@@ -138,3 +138,44 @@ def test_staging_both_speakers_is_accepted():
 def test_the_speaker_check_tolerates_the_planner_s_spelling():
     beat = _two_speaker_beat(["the_stork", "the_farmer"])
     validate_beat(beat, speakers=["The Stork", "The Farmer"])
+
+
+def _empty_shot() -> MotionBeat:
+    """An establishing frame with nobody in it."""
+    return MotionBeat(
+        scene_id=0, start=0.0, end=1.62, seconds=1.62, frames=39,
+        subject_motion="The last light slides down the field and the grass stills.",
+        camera="slow push in",
+        hold="The horizon stays level throughout.",
+        ambience="wind over open ground",
+        effects="a distant rustle",
+        motion_reason="the evening settling before the story starts",
+        shot="wide establishing shot, horizon-level",
+        lighting="low sun from the left, long shadows",
+        blocking=[],
+    )
+
+
+def test_a_shot_with_no_cast_needs_no_blocking():
+    """Scene 0 was planned with characters=[] — "One bright evening, as the sun
+    was sinking over a glorious world". It has nothing to block and no letter to
+    name, so demanding both is unsatisfiable: it burned three retries and killed
+    a 43-minute run."""
+    validate_beat(_empty_shot(), speaks=False, has_cast=False)
+
+
+def test_a_shot_with_a_cast_still_requires_blocking():
+    """The exemption is for empty shots, not a way to skip staging."""
+    with pytest.raises(RuntimeError, match="blocking is required"):
+        validate_beat(_empty_shot(), speaks=False, has_cast=True)
+
+
+def test_the_planner_tells_the_validator_whether_there_is_a_cast():
+    import inspect
+
+    from content_machine import motion_planner
+
+    src = inspect.getsource(motion_planner._plan_one_beat)
+    assert "has_cast=bool(scene.characters)" in src, (
+        "a validator that is never told about empty shots will reject them"
+    )

@@ -404,6 +404,7 @@ def _plan_one_beat(
                 speaks=bool(speakers),
                 speakers=speakers,
                 has_cast=bool(scene.characters),
+                strict=attempt < 3,
             )
             break
         except (RuntimeError, ValueError, TypeError) as exc:
@@ -487,12 +488,60 @@ def _parse_blocking(raw: Any) -> list[FigureBlocking]:
 # their staging survives where a plain caption's does not.
 _WEAK_SPATIAL = ("near ", "nearby", "beside", "around ", "somewhere", "in the area", "close to")
 
+# Locomotion in a locked-off shot with nowhere to arrive renders as a treadmill:
+# one run had a fox running in place across several shots. These are the forms
+# that travel, matched only after a handle letter so the figure doing it is the
+# one the shot is about.
+_TRAVELS = (
+    "walks", "walking", "runs", "running", "trots", "trotting", "strides",
+    "striding", "paces", "pacing", "flies", "flying", "crosses", "crossing",
+    "approaches", "approaching", "retreats", "retreating", "advances",
+    "advancing", "circles", "circling", "wanders", "wandering",
+)
+# "A runs a claw down the bark" is not travel. A determiner after the verb means
+# the verb took an object and the figure stayed where it was.
+_TAKES_AN_OBJECT = (
+    "a", "an", "the", "his", "her", "its", "their", "one", "both", "two", "three",
+)
+# Somewhere to arrive: a named endpoint, or an edge of frame to leave through.
+_ARRIVES = (
+    "to screen-", "into screen-", "out of frame", "off frame", "out of shot",
+    "into frame", "into the frame", "into shot", "toward the camera",
+    "towards the camera", "away from the camera", "past the camera",
+    "and stops", "and halts", "and settles", "until he", "until she", "until it",
+    "until they", "stopping", "halting", "coming to rest", "arriving",
+)
+
+
+def _travels_nowhere(beat: MotionBeat) -> str:
+    """The locomotion verb in this beat that has nowhere to arrive, if any."""
+    import re
+
+    motion = beat.subject_motion.lower()
+    if any(marker in motion for marker in _ARRIVES):
+        return ""
+    camera = beat.camera.lower()
+    moving_camera = any(
+        word in camera
+        for word in ("track", "dolly", "follow", "pan", "push", "pull", "crane", "truck")
+    )
+    if moving_camera:
+        return ""
+    for verb in _TRAVELS:
+        for match in re.finditer(rf"\b[A-Ca-c]\s+{verb}\b", beat.subject_motion):
+            rest = beat.subject_motion[match.end():].strip().split()
+            if rest and rest[0].lower().strip(",.") in _TAKES_AN_OBJECT:
+                continue  # took an object; the figure did not move
+            return verb
+    return ""
+
 
 def validate_beat(
     beat: MotionBeat,
     speaks: bool = True,
     speakers: list[str] | None = None,
     has_cast: bool = True,
+    strict: bool = True,
 ) -> None:
     """Reject the failure modes that cost an hour of rendering to discover.
 
@@ -514,6 +563,19 @@ def validate_beat(
         raise RuntimeError(
             "Both ambience (the continuous bed) and effects (tied to this action) "
             "are required; the model samples audio jointly with the picture."
+        )
+
+    # A quality rule, not a correctness one: a treadmill shot is a bad shot,
+    # not a broken one. The last attempt takes what it is given rather than
+    # failing the run over it — the planner has already been told twice.
+    travelling = _travels_nowhere(beat) if strict else ""
+    if travelling:
+        raise RuntimeError(
+            f"The action has a figure {travelling} with a locked-off camera and "
+            "nowhere to arrive, which renders as running in place. Either give "
+            "the travel an endpoint ('crosses from screen-left to screen-centre "
+            "and stops', 'walks out of frame screen-right'), or move the camera "
+            "with it, or pick an action that is not travel."
         )
 
     picture = f"{beat.subject_motion} {beat.camera} {beat.hold}".lower()

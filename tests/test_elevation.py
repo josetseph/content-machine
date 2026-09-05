@@ -115,3 +115,77 @@ def test_the_character_sheet_has_to_settle_clothing_and_stance():
         "the pose ban was reading as a ban on saying how many legs it walks on"
     )
     assert "two legs or on four" in rules
+
+
+# --- travel that goes nowhere ---------------------------------------------
+
+
+def _travel_beat(motion, camera="locked-off static"):
+    return _beat(
+        [_fig(character="The Fox", position="screen-left")],
+        subject_motion=motion,
+        camera=camera,
+        hold="the background stays fixed throughout.",
+    )
+
+
+def test_a_figure_running_in_a_locked_shot_with_no_destination_is_rejected():
+    """The fox jogged on the spot across several shots. A locked camera plus
+    sustained locomotion plus nowhere to arrive is a treadmill, every time."""
+    beat = _travel_beat("A runs quickly across the open yard, tail streaming.")
+
+    with pytest.raises(RuntimeError, match="running in place"):
+        validate_beat(beat, speaks=False, speakers={})
+
+
+def test_naming_where_the_travel_ends_is_enough():
+    validate_beat(
+        _travel_beat("A walks from screen-left to screen-centre and stops."),
+        speaks=False, speakers={},
+    )
+    validate_beat(
+        _travel_beat("A trots steadily along the fence and out of frame screen-right."),
+        speaks=False, speakers={},
+    )
+
+
+def test_moving_the_camera_with_the_figure_is_also_enough():
+    validate_beat(
+        _travel_beat(
+            "A trots steadily along the fence line, paws lifting through the dust.",
+            camera="tracks alongside A at a walking pace",
+        ),
+        speaks=False, speakers={},
+    )
+
+
+def test_a_verb_that_took_an_object_is_not_travel():
+    """'A runs a claw down the bark' is a gesture. The figure never moved, and
+    a check that cannot tell the difference rejects good shots."""
+    validate_beat(
+        _travel_beat("A runs a single claw slowly down the rough grey bark."),
+        speaks=False, speakers={},
+    )
+
+
+def test_an_ordinary_gesture_is_untouched():
+    validate_beat(
+        _travel_beat("A lowers his head slowly and sniffs at the turned soil."),
+        speaks=False, speakers={},
+    )
+
+
+def test_the_last_attempt_takes_the_shot_rather_than_failing_the_run():
+    """A treadmill shot is a bad shot, not a broken one. Three rejections in a
+    row raise and end the run, and this rule must never be what does that."""
+    beat = _travel_beat("A runs quickly across the open yard, tail streaming.")
+
+    validate_beat(beat, speaks=False, speakers={}, strict=False)
+
+
+def test_the_planner_is_told_the_three_ways_out():
+    from content_machine.llm_instructions import MOTION_BLOCKING_RULES as rules
+
+    assert "running in place" in rules
+    assert "out of frame screen-right" in rules
+    assert "tracks alongside A" in rules

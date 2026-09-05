@@ -679,6 +679,17 @@ MOTION_BLOCKING_RULES = (
     "\n"
     "`hold` also carries the position lock: every figure stays where blocking put it until its "
     "scripted action.\n"
+    "\n"
+    "TRAVEL NEEDS SOMEWHERE TO ARRIVE:\n"
+    "- A figure that walks, runs, trots or flies in front of a locked-off camera "
+    "with no endpoint named renders as running in place. One run had a fox "
+    "jogging on the spot across several shots.\n"
+    "- When a figure travels, do ONE of three things: name where it ends ('crosses "
+    "from screen-left to screen-centre and stops'), send it through an edge ('walks "
+    "out of frame screen-right'), or move the camera with it, saying so in `camera` "
+    "('tracks alongside A').\n"
+    "- Or pick an action that is not travel. A clip this short usually wants one "
+    "gesture — a head turning, a body lowering, weight shifting — not a journey.\n"
 )
 
 

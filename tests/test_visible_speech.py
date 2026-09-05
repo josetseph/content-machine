@@ -179,3 +179,21 @@ def test_the_planner_tells_the_validator_whether_there_is_a_cast():
     assert "has_cast=bool(scene.characters)" in src, (
         "a validator that is never told about empty shots will reject them"
     )
+
+
+def test_the_render_path_also_allows_a_cast_free_beat():
+    """The planner's blocking rule has a twin in the render path. Fixing only
+    the planner let the run get as far as renting a GPU, provisioning 117 GB
+    and rendering the plates before dying on the same beat."""
+    import inspect
+
+    from content_machine import video_client
+
+    src = inspect.getsource(video_client.generate_ref_clips)
+    assert "cast_by_scene" in src, (
+        "the render path must know which scenes have nobody in them"
+    )
+    i = src.index("unblocked = ")
+    assert "cast_by_scene.get" in src[i:i + 300], (
+        "the check must consult the cast, not just the blocking list"
+    )

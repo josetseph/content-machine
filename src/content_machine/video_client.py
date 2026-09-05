@@ -883,7 +883,23 @@ def generate_ref_clips(
         )
         plan = plan.model_copy(update={"beats": sample})
 
-    unblocked = [b.scene_id for b in plan.beats if not b.blocking]
+    # A beat with no blocking is only wrong when its scene has a cast. An
+    # establishing frame planned with characters=[] has nobody to place, and
+    # the planner already accepts that — this check is its twin in the render
+    # path, and fixing only the planner left the run to die here instead.
+    cast_by_scene: dict[int, bool] = {}
+    try:
+        from content_machine.models import SceneManifest
+
+        manifest = SceneManifest.model_validate_json(paths.scenes(project_dir).read_text())
+        cast_by_scene = {int(s.id): bool(s.characters) for s in manifest.scenes}
+    except Exception:  # noqa: BLE001 - no manifest: fall back to demanding blocking
+        cast_by_scene = {}
+
+    unblocked = [
+        b.scene_id for b in plan.beats
+        if not b.blocking and cast_by_scene.get(b.scene_id, True)
+    ]
     if unblocked:
         raise RuntimeError(
             f"{len(unblocked)} beat(s) have no blocking (scenes "

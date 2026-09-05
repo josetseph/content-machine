@@ -199,3 +199,39 @@ def test_a_zero_byte_plate_does_not_count_as_rendered(tmp_path):
     stub.write_bytes(b"")
 
     assert missing_locations(tmp_path) == ["The Farmyard"]
+
+
+def test_regenerating_one_character_does_not_redraw_every_place(tmp_path, monkeypatch):
+    """--only names a character. Places are not characters, and rendering all
+    of them alongside is neither asked for nor free."""
+    from content_machine import plates
+    from content_machine.models import ImageJob
+
+    _project(tmp_path, [{"name": "The Farmyard", "visual": "a dirt yard"}])
+    submitted: dict = {}
+
+    class FakeClient:
+        def health_check(self):
+            return True
+
+        def generate_images_batch(self, jobs, out_dir, **kw):
+            submitted["filenames"] = [j.filename for j in jobs]
+            return [out_dir / f"{j.filename}.png" for j in jobs]
+
+    import content_machine.pipeline as pipeline
+
+    monkeypatch.setattr(pipeline, "get_image_client", lambda: FakeClient())
+    monkeypatch.setattr(
+        plates, "load_character_prompt_map", lambda d: {"The Fox": "a fox"}
+    )
+    monkeypatch.setattr(
+        plates, "build_plate_jobs",
+        lambda d: [ImageJob(scene_id=-1, prompt="a fox", filename="plate_the_fox")],
+    )
+    monkeypatch.setattr(plates, "plate_resolution", lambda: (1024, 1024))
+    monkeypatch.setattr(plates, "_read_manifest", lambda d: {})
+    monkeypatch.setattr(plates, "_write_manifest", lambda d, m: None)
+
+    plates.generate_plates(tmp_path, force=True, only="The Fox")
+
+    assert submitted["filenames"] == ["plate_the_fox"]

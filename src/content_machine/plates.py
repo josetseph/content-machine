@@ -283,6 +283,9 @@ def generate_plates(
     }
 
     if only:
+        # --only names one character. Places are not characters, and rendering
+        # every one of them alongside is not what was asked for.
+        place_jobs = []
         wanted = slugify(only)
         jobs = [job for job in jobs if job.filename == f"plate_{wanted}"]
         if not jobs:

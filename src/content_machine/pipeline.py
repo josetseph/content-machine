@@ -509,6 +509,11 @@ def run_pipeline(
 ) -> Path:
     motion_mode = motion_mode or default_motion_mode()
     backend_name = resolve_image_backend()
+    # Before anything is generated or rented. A moved models directory used to
+    # present as a FileNotFoundError from inside llama.cpp four stages deep.
+    from content_machine.config import check_model_paths
+
+    check_model_paths()
     print(f"=== pipeline start ({motion_mode}, images={backend_name}) ===", flush=True)
     initialize_project(project_dir, force=force)
     # Characters before voice so dialogue speaker naming has a known cast list.

@@ -133,3 +133,57 @@ def resolve_path(path: str | Path) -> Path:
 
 def default_motion_mode() -> str:
     return load_config().get("video", {}).get("motion_mode", "scene")
+
+# Every config key naming a model on this machine, with the stage that needs it.
+# Kept explicit rather than sniffed from the config: a list that grows by hand
+# is a list someone reads, and a sniffer would have to guess which strings are
+# meant to be paths.
+LOCAL_MODEL_PATHS: tuple[tuple[str, str], ...] = (
+    ("llm.model_path", "every LLM pass (style, characters, scenes, motion)"),
+    ("tts.model_path", "generate-voice"),
+    ("transcribe.model_path", "align"),
+    ("punctuate.model_path", "punctuate-script"),
+    ("dialogue.booknlp_model_path", "plan-dialogue"),
+)
+
+
+def _dig(cfg: dict, dotted: str):
+    node = cfg
+    for part in dotted.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return None
+        node = node[part]
+    return node
+
+
+def missing_model_paths(cfg: dict | None = None) -> list[tuple[str, str, Path]]:
+    """Configured local models that are not where config says they are.
+
+    A moved models directory used to surface as a FileNotFoundError from inside
+    llama.cpp, several stages deep — once after ten minutes of TTS, and it would
+    have been after a GPU rental had it landed one stage later. The paths are
+    all knowable before any work starts, so they are checked before any starts.
+    """
+    cfg = load_config() if cfg is None else cfg
+    out: list[tuple[str, str, Path]] = []
+    for key, stage in LOCAL_MODEL_PATHS:
+        raw = _dig(cfg, key)
+        if not raw:
+            continue
+        path = resolve_path(str(raw))
+        if not path.exists():
+            out.append((key, stage, path))
+    return out
+
+
+def check_model_paths(cfg: dict | None = None) -> None:
+    """Raise before a run starts if a configured model has moved."""
+    missing = missing_model_paths(cfg)
+    if not missing:
+        return
+    lines = [f"  {key} → {path}\n    needed by: {stage}" for key, stage, path in missing]
+    raise FileNotFoundError(
+        "These models are not where config/default.yaml says they are:\n"
+        + "\n".join(lines)
+        + "\nFix the paths in config/default.yaml, or move the files back."
+    )

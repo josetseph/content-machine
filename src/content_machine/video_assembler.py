@@ -581,8 +581,23 @@ def _end_card_for(project_dir: Path, audio: Path) -> tuple[Path | None, float]:
     from content_machine.music_mixer import outro_seconds, soundtrack_path
     from content_machine.music_planner import load_music_plan
     from content_machine.profiles import active_profile
-    from content_machine.thumbnail_generator import thumbnail_render_path
+    from content_machine.thumbnail_generator import (
+        renders_text_in_image,
+        thumbnail_render_path,
+    )
 
+    if renders_text_in_image():
+        # This function's whole premise is a plate with no words on it. In baked
+        # mode the model draws the hook lettering into the art itself, so the
+        # plate is not "the image the viewer clicked, minus the text" — it is
+        # the thumbnail. One run ended a fable on twelve seconds of "I AM / AM
+        # LOST!", a curiosity gap addressed to someone who has just heard the
+        # whole story, with the word doubled by the renderer.
+        current_reporter().log(
+            "  The thumbnail plate has its lettering baked in, so it is a hook "
+            "and not an ending — holding the last scene over the outro instead."
+        )
+        return None, 0.0
     if not active_profile().end_card:
         # Vertical profiles play to the last frame — a held plate reads as a
         # stall in a feed that autoscrolls.

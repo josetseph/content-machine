@@ -120,7 +120,9 @@ def test_each_artifact_travels_only_as_far_as_it_has_to():
 
     fetches = {}
     for name, stem in (
-        ("_phase_encode", "conditioning"),
+        # The conditioning lookup lives in _measure, which encode calls once
+        # per cue per roll — it is still the only place encode fetches from.
+        ("_measure", "conditioning"),
         ("_phase_sample", "latent"),
         ("_phase_decode", "flac"),
     ):

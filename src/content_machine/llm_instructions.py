@@ -408,6 +408,9 @@ THUMBNAIL_TYPOGRAPHY_RULES = (
     "composition, not a caption dropped in a corner. Design it deliberately, and design it "
     "DIFFERENTLY each video.\n"
     "\n"
+    "THE WORDS THEMSELVES — each one exactly once. When you split the hook "
+    "across lines, the parts must be DISJOINT and must join back to `overlay_text` exactly. Writing \'I\' on one line and \'AM LOST!\' beneath it invites the renderer to letter the first line as \"I AM\" and the second as \"AM LOST!\", and one run shipped an end card reading \"I AM / AM LOST!\". Quote each line\'s exact characters and say plainly that no word appears twice.\n"
+    "\n"
     "Describe, concretely, in `typography`:\n"
     "- PLACEMENT — **start from `placement_suggestion` in the payload.** It rotates every video "
     "for one reason: left to their own devices, planners put thumbnail text in the upper left "
@@ -637,6 +640,7 @@ MOTION_CONTINUITY_RULES = (
     "earlier moment is a reference to nothing.\n"
     "- Anything you do not restate is re-invented. A bird tangled in a net in "
     "one shot stands free in the next because nothing said it was still caught.\n"
+    "- Name the characters, NEVER the handle letters. A/B/C are bound to positions in ONE shot and are reassigned in the next, so a letter carried across a cut names whoever happens to stand there now. One run wrote \'B is clutching the purse\' when B was the greedy traveler, and the next shot — where B was the honest one — was told the honest man held the gold. Both men ended up with a bag of it. Write \'the greedy traveler is clutching the purse\'.\n"
     "- Empty string for the first shot, or where genuinely nothing carries.\n"
 )
 
@@ -656,6 +660,7 @@ MOTION_BLOCKING_RULES = (
     "\n"
     "BLOCKING (this is what stops the wrong character performing the action):\n"
     "- When stage_these_characters is empty this shot has nobody in it — an establishing frame of a place. Then `blocking` is an empty list and the motion describes the world (light moving, branches shifting), not a lettered figure.\n"
+    "- Only the named cast get letters, because only they have plates. A crowd, a mob, a pursuing animal or a passing cart still belongs in the shot: describe it in `subject_motion` as part of the world ('a mob with raised clubs comes over the rise behind them'), never as a handle. A run that left the mob out rendered two men flinching at an empty road.\n"
     "- EVERY character in the scene gets exactly one entry, lettered A, B, C in that order.\n"
     "- `position`, `depth` and `elevation` must be one of the listed values exactly. Nothing else.\n"
     "- `elevation` is the axis a flat left/right staging cannot express. A bird on a high branch is `high-above`; a figure on a wall, a roof or a low bough is `raised`; everyone else is `ground-level`. Take it from the story: if the script has one character up somewhere and another below, they are NOT both `ground-level`, and saying so is what put a fox shoulder to shoulder with a cock that was supposed to be up a tree.\n"
@@ -783,6 +788,7 @@ MOTION_STAGING_RULES = (
     "and any dirt, damage or wet on them. A net still holds whoever it held.\n"
     "- Do not carry forward camera, framing or lighting: those are this "
     "shot's to choose.\n"
+    "- previous_shot describes people by NAME. Match them to this shot's handles yourself; do not assume the letters mean what they meant there.\n"
     "- When note_first_shot is present there is no previous shot, so "
     "`continuity` states only what this shot's own staging establishes.\n"
 )

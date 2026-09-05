@@ -187,12 +187,15 @@ def generate_music(
     return [cue_audio_path(project_dir, c.index) for c in cues]
 
 
-def _phase_encode(
+def _encode_round(
     client: ComfyClient,
     plan: MusicPlan,
     cues: list[MusicCue],
     slug: str,
-) -> list[Path]:
+    *,
+    seed_offset: int = 0,
+) -> None:
+    """Run the LM over these cues once, at this seed."""
     wf = _workflow("encode")
     batch = {"149": wf["149"]}
     for i, cue in enumerate(cues):
@@ -200,7 +203,7 @@ def _phase_encode(
         b[f"20_{i}"]["inputs"].update(
             tags=cue.caption,
             lyrics=cue.lyrics or "[Instrumental]",
-            seed=clamp_comfy_seed(cue.seed),
+            seed=clamp_comfy_seed(cue.seed + seed_offset),
             bpm=int(plan.bpm),
             duration=float(round(cue.duration, 2)),
             keyscale=plan.keyscale,
@@ -208,25 +211,84 @@ def _phase_encode(
         b[f"211_{i}"]["inputs"]["filename_prefix"] = f"cm/{slug}/music/cond_{cue.index:03d}"
         batch.update(b)
 
+    label = "music-encode" if not seed_offset else f"music-encode-reroll{seed_offset}"
+    client._execute_prompt(batch, label=label, timeout=_timeout(cues, per_second=4.0))
+
+
+def _measure(client: ComfyClient, cue: MusicCue, slug: str) -> tuple[Path, int, float]:
+    src = _find(client, slug, f"cond_{cue.index:03d}", "conditioning", fetch=True)
+    if src is None:
+        raise FileNotFoundError(
+            f"No conditioning for cue {cue.index} in "
+            f"{client.scratch_dir(slug, 'music')}"
+        )
+    return repair_conditioning(src)
+
+
+def _phase_encode(
+    client: ComfyClient,
+    plan: MusicPlan,
+    cues: list[MusicCue],
+    slug: str,
+) -> list[Path]:
+    """Encode every cue, re-rolling the ones that come back mostly silence.
+
+    The pad ratio is a free sparsity preview: a high one means the planner
+    scheduled silence and the cue will arrive short and full of holes. That is
+    why the check sits between encode and diffusion — encoding is the cheap
+    phase, so a bad roll can be thrown away before anything expensive runs.
+
+    It used to only print a warning. One run's 12 second outro came back at 58%
+    pad, rendered as 0.4 MB of near-silence, and the end card played out over
+    nothing while the video kept going.
+    """
     reporter = current_reporter()
+    pad_max = float(_cfg().get("pad_ratio_max", 0.15))
+    rerolls = int(_cfg().get("pad_rerolls", 2))
+
     with reporter.task("music: encode (LM)", total=len(cues)):
-        client._execute_prompt(
-            batch, label="music-encode", timeout=_timeout(cues, per_second=4.0)
+        _encode_round(client, plan, cues, slug)
+
+    best: dict[int, tuple[Path, float]] = {}
+    for cue in cues:
+        fixed, repaired, ratio = _measure(client, cue, slug)
+        best[cue.index] = (fixed, ratio)
+        reporter.log(
+            f"    cue {cue.index}: repaired {repaired} codes, pad {ratio * 100:.0f}%"
         )
 
-    cond_dir = client.scratch_dir(slug, "music")
-    resolved: list[Path] = []
-    pad_max = float(_cfg().get("pad_ratio_max", 0.15))
-    for cue in cues:
-        src = _find(client, slug, f"cond_{cue.index:03d}", "conditioning", fetch=True)
-        if src is None:
-            raise FileNotFoundError(f"No conditioning for cue {cue.index} in {cond_dir}")
-        fixed, repaired, ratio = repair_conditioning(src)
-        flag = "" if ratio <= pad_max else "  ⚠ sparse — expect a short, gappy cue"
+    for attempt in range(1, rerolls + 1):
+        sparse = [c for c in cues if best[c.index][1] > pad_max]
+        if not sparse:
+            break
+        names = ", ".join(str(c.index) for c in sparse)
         reporter.log(
-            f"    cue {cue.index}: repaired {repaired} codes, "
-            f"pad {ratio * 100:.0f}%{flag}"
+            f"  cue(s) {names} came back mostly silence — re-rolling the seed "
+            f"({attempt}/{rerolls}). Encoding is the cheap phase; a gappy cue "
+            "is not worth diffusing."
         )
+        with reporter.task(f"music: re-encode (LM) {attempt}", total=len(sparse)):
+            _encode_round(client, plan, sparse, slug, seed_offset=attempt * 7919)
+        for cue in sparse:
+            fixed, repaired, ratio = _measure(client, cue, slug)
+            previous = best[cue.index][1]
+            if ratio < previous:
+                best[cue.index] = (fixed, ratio)
+            reporter.log(
+                f"    cue {cue.index}: pad {ratio * 100:.0f}% "
+                f"(was {previous * 100:.0f}%) — keeping "
+                f"{min(ratio, previous) * 100:.0f}%"
+            )
+
+    resolved: list[Path] = []
+    for cue in cues:
+        fixed, ratio = best[cue.index]
+        if ratio > pad_max:
+            reporter.log(
+                f"  ⚠ cue {cue.index} is still {ratio * 100:.0f}% silence after "
+                f"{rerolls} re-roll(s) — it will be short and gappy. The caption "
+                "is probably asking for sparseness: check music.json."
+            )
         resolved.append(_hand_back(client, fixed, slug))
     return resolved
 

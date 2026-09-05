@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -438,7 +439,7 @@ def _assemble_beat(
     if not isinstance(raw, dict):
         raise RuntimeError("Motion plan response was not a JSON object.")
     detail = raw.get("motion") if isinstance(raw.get("motion"), dict) else raw
-    return MotionBeat(
+    beat = MotionBeat(
         scene_id=scene.id,
         start=float(scene.start),
         end=float(scene.end),
@@ -461,6 +462,57 @@ def _assemble_beat(
         # location and the beat only needs to carry it to the render.
         location=_clean(getattr(scene, "location", "")),
     )
+    # `continuity` is read twice — by the next shot's payload and by this
+    # shot's render prompt — and a handle means something different in each.
+    # Resolve it here, once, so neither reader has to guess.
+    beat.continuity = deref_handles(beat.continuity, beat)
+    return beat
+
+
+# "A is", "A's", "A holds" is a handle; "A gold purse" is an article. B and C
+# are not English words, so they need no such test.
+_HANDLE_IN_STATE = re.compile(
+    r"\b(?:A\b(?='s\b|\s+(?:is|was|has|had|holds|held|stands|stood|keeps|"
+    r"kept|remains|remained|still|already))|[BC]\b(?!\.\w))"
+)
+
+
+def deref_handles(text: str, beat: "MotionBeat | None") -> str:
+    """Replace A/B/C with the people they meant, in the shot that defined them.
+
+    Handles are bound to positions in ONE shot and reassigned in the next, so a
+    letter that crosses a cut names whoever now stands there. One run carried
+    "B is clutching the purse" out of a shot where B was the greedy traveller
+    into one where B was the honest one, and both men ended up holding gold.
+
+    Resolving against the beat that wrote the sentence is what makes this safe:
+    that is the only place those letters have a meaning.
+
+    Bare "A" is also the English article, so it only counts as a handle when a
+    verb or possessive follows it. "B" and "C" are not words.
+    """
+    text = str(text or "")
+    if not text.strip() or beat is None:
+        return text
+    names = {
+        f.handle.upper(): (f.character or "").strip()
+        for f in beat.blocking
+        if (f.character or "").strip()
+    }
+    if not names:
+        return text
+
+    def swap(match: "re.Match[str]") -> str:
+        return names.get(match.group(1), match.group(0)) or match.group(0)
+
+    # "A is", "A's", "A holds" — a handle. "A gold purse" — an article.
+    text = re.sub(
+        r"\b(A)\b(?='s\b|\s+(?:is|was|has|had|holds|held|stands|stood|keeps|"
+        r"kept|remains|remained|still|already))",
+        swap,
+        text,
+    )
+    return re.sub(r"\b([BC])\b(?!\.\w)", swap, text)
 
 
 def _parse_blocking(raw: Any) -> list[FigureBlocking]:
@@ -568,6 +620,18 @@ def validate_beat(
         raise RuntimeError(
             "Both ambience (the continuous bed) and effects (tied to this action) "
             "are required; the model samples audio jointly with the picture."
+        )
+
+    # Handles are shot-local; continuity is not. A letter that crosses a cut
+    # names whoever stands in that position now, which is how a purse ended up
+    # in two pairs of hands. _assemble_beat resolves them so nothing renders
+    # ambiguously, but the model should be writing names to begin with.
+    if strict and _HANDLE_IN_STATE.search(beat.continuity or ""):
+        raise RuntimeError(
+            "`continuity` names a figure by handle. A/B/C are bound to "
+            "positions in THIS shot and mean someone else in the next one, so "
+            "state that crosses a cut must name the character: 'the greedy "
+            "traveller is clutching the purse', not 'B is clutching the purse'."
         )
 
     # A quality rule, not a correctness one: a treadmill shot is a bad shot,

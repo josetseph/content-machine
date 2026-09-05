@@ -358,8 +358,13 @@ music:
   sample_workflow: comfy-ui/ace_sample.json
   decode_workflow: comfy-ui/ace_decode.json
   # 35847 is the model's "nothing happening" code. A high ratio means the planner
-  # scheduled silence and the cue will arrive short and gappy — warn above this.
+  # scheduled silence and the cue will arrive short and gappy.
   pad_ratio_max: 0.15
+  # Above that ratio the cue is re-encoded at a new seed and the better roll
+  # kept. Encoding is the cheap phase — that is the whole reason the check sits
+  # before diffusion. One run's 12s outro came back 58% silence and played the
+  # end card out over nothing, because this only ever printed a warning.
+  pad_rerolls: 2
   # Music level under narration. Sidechain ducking pushes it further down while
   # the narrator speaks and lets it swell back in the gaps.
   bed_gain_db: -20

@@ -95,7 +95,13 @@ def test_end_card_falls_back_when_the_plate_is_missing(tmp_path):
     assert (card, seconds) == (None, 0.0), "no thumbnail_raw.png → hold the last scene"
 
 
-def test_end_card_uses_the_thumbnail_plate_and_outro_length(tmp_path):
+def test_end_card_uses_the_thumbnail_plate_and_outro_length(tmp_path, monkeypatch):
+    """Composite mode only, which is where the premise holds: the plate is the
+    art without the caption. Baked mode letters the hook into the plate itself
+    and is refused — see tests/test_end_card.py."""
+    import content_machine.thumbnail_generator as tg
+
+    monkeypatch.setattr(tg, "renders_text_in_image", lambda: False)
     paths.ensure_project(tmp_path)
     from content_machine.models import MusicCue, MusicPlan
     from content_machine.music_mixer import soundtrack_path

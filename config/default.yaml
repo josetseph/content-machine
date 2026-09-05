@@ -330,7 +330,7 @@ llm:
   # In-process GGUF via llama-cpp-python (no LM Studio). Set provider: lmstudio to use the API.
   provider: llama_cpp
   # Same 12B Q4 as LiveOS (shared file — do not duplicate).
-  model_path: /Volumes/NAS/Projects/liveos/gguf/gemma-4-12B-it-Q4_K_M.gguf
+  model_path: /Users/josetseph/Projects/models/orb/gguf/gemma-4-12B-it-Q4_K_M.gguf
   # Full-size SWA is required for stable Gemma 4 output (compact SWA → ordinal loops).
   # 32k + swa_full OOMs on ~24GB Metal; 16k fits and still leaves room for thinking+JSON.
   n_ctx: 16384

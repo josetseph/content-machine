@@ -765,3 +765,30 @@ MOTION_STAGING_RULES = (
     "- When note_first_shot is present there is no previous shot, so "
     "`continuity` states only what this shot's own staging establishes.\n"
 )
+
+# Attribution is checked, not just filled. ModernBookNLP returns a name for
+# every quote, so the LLM pass was skipped whenever it was confident — and a
+# confident mistake stood. One run split '"Yes," answered the Fox. "But they
+# might not have heard the news yet."' and gave the second half to the Cock,
+# so a character said the other character's line in the other character's voice.
+DIALOGUE_SPEAKER_VERIFY_RULES = (
+    "You are CHECKING who speaks each quoted line in a narrated story. Each "
+    "quote comes with the text immediately around it and a proposed speaker.\n"
+    "Return JSON only: {\"corrections\": {\"3\": \"The Fox\"}} — include ONLY the "
+    "indices where the proposal is wrong. Return an empty object if all are "
+    "right.\n"
+    "Rules:\n"
+    "- The attribution tag beside the quote is the strongest evidence there is. "
+    "In '\"Yes,\" answered the Fox.' the quote is the Fox's, whatever was "
+    "proposed.\n"
+    "- A tag binds the quotes on BOTH sides of it when they sit in one "
+    "paragraph: '\"Yes,\" answered the Fox. \"But they might not have heard.\"' "
+    "is the Fox twice, not the Fox and then somebody else.\n"
+    "- A speaker continues across a sentence break inside their own speech "
+    "unless a new tag or a new paragraph says otherwise.\n"
+    "- Someone cannot answer themselves. If two adjacent quotes have the same "
+    "proposed speaker and the text reads as an exchange, one of them is wrong.\n"
+    "- Only correct what the text contradicts. A proposal you cannot disprove "
+    "stays: silence is agreement, and guessing is worse than the seed.\n"
+    "- Use only names from known_characters. Never Narrator, Unknown or empty.\n"
+)

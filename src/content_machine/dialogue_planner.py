@@ -16,7 +16,10 @@ from typing import Any
 from content_machine import paths
 from content_machine.characters import load_project_characters
 from content_machine.llm_client import LLMClient
-from content_machine.llm_instructions import DIALOGUE_SPEAKER_RULES
+from content_machine.llm_instructions import (
+    DIALOGUE_SPEAKER_RULES,
+    DIALOGUE_SPEAKER_VERIFY_RULES,
+)
 from content_machine.title_planner import read_script
 
 _JSON_ONLY = "Return JSON only. No reasoning, planning, or markdown outside the JSON."
@@ -797,6 +800,10 @@ def plan_dialogue_from_quotes(
                 match_known_character(s, known) or s
                 for s in seeds
             ]
+            # Every slot is filled, which used to mean the LLM was skipped and a
+            # confident mistake went unchecked. Check it against the text.
+            if use_llm:
+                named = verify_speakers_llm(script, spans, named, known=known)
         elif use_llm:
             empty = sum(1 for s in seeds if not s.strip())
             print(
@@ -897,3 +904,76 @@ def ensure_dialogue_script(
     if path.exists() and not force:
         return load_dialogue_script(project_dir)
     return plan_dialogue(project_dir, force=force, unload_after=unload_after)
+
+def verify_speakers_llm(
+    script: str,
+    spans: list[QuoteSpan],
+    proposed: list[str],
+    *,
+    known: list[str],
+    context_chars: int = 140,
+) -> list[str]:
+    """Let the LLM correct an attribution it can disprove from the text.
+
+    ModernBookNLP names every quote, so the LLM pass was skipped whenever it was
+    confident — "nothing for the LLM to do" — and a confident mistake was never
+    looked at. One run split '"Yes," answered the Fox. "But they might not have
+    heard the news yet."' and gave the second half to the Cock, so one character
+    spoke the other's line in the other's voice.
+
+    Each quote is sent with the text either side of it, because the attribution
+    tag is the evidence and it lives outside the quote. Corrections only: a
+    proposal the model cannot disprove is kept, since the seed is better than a
+    guess.
+    """
+    if not spans or not proposed:
+        return list(proposed)
+
+    items = []
+    for i, (span, name) in enumerate(zip(spans, proposed)):
+        before = script[max(0, span.start - context_chars):span.start]
+        after = script[span.end:span.end + context_chars]
+        items.append(
+            {
+                "index": i,
+                "before": " ".join(before.split())[-context_chars:],
+                "quote": " ".join(script[span.start:span.end].split()),
+                "after": " ".join(after.split())[:context_chars],
+                "proposed_speaker": name,
+            }
+        )
+
+    client = LLMClient()
+    system = f"{DIALOGUE_SPEAKER_VERIFY_RULES}\n\n{_JSON_ONLY}"
+    user = json.dumps({"known_characters": known, "quotes": items}, indent=2)
+    try:
+        data = client.complete_json(system, user)
+    except Exception as exc:  # noqa: BLE001 - a failed check must not fail the run
+        print(f"  (speaker check skipped: {exc})", flush=True)
+        return list(proposed)
+
+    raw = data.get("corrections") if isinstance(data, dict) else None
+    if not isinstance(raw, dict) or not raw:
+        return list(proposed)
+
+    out = list(proposed)
+    applied: list[str] = []
+    for key, value in raw.items():
+        try:
+            idx = int(key)
+        except (TypeError, ValueError):
+            continue
+        if not (0 <= idx < len(out)):
+            continue
+        name = match_known_character(str(value).strip(), known)
+        if not name or name == out[idx]:
+            continue
+        applied.append(f"{idx}: {out[idx]} → {name}")
+        out[idx] = name
+    if applied:
+        print(
+            f"  Speaker check corrected {len(applied)} attribution(s): "
+            + "; ".join(applied),
+            flush=True,
+        )
+    return out

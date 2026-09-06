@@ -69,6 +69,10 @@ def api_key() -> str:
     return key
 
 
+# Anything but urllib's default. See the header comment in _api.
+USER_AGENT = "content-machine/1.0 (+https://github.com/josetseph/content-machine)"
+
+
 def _api(method: str, path: str, body: dict | None = None, timeout: float = 60.0) -> Any:
     req = urllib.request.Request(
         f"{REST}{path}",
@@ -77,6 +81,14 @@ def _api(method: str, path: str, body: dict | None = None, timeout: float = 60.0
         headers={
             "Authorization": f"Bearer {api_key()}",
             "Content-Type": "application/json",
+            # Cloudflare sits in front of RunPod's API and blocks urllib's
+            # default signature outright — "Python-urllib/3.14" returns 403
+            # with code 1010 ("browser signature banned") on every route,
+            # while any other User-Agent on the same key returns 200. It
+            # started mid-session, so the rules changed under a client that
+            # had been working all day, and it reads as an auth or rate-limit
+            # failure when it is neither.
+            "User-Agent": USER_AGENT,
         },
     )
     try:

@@ -602,10 +602,17 @@ def wait_comfy(port: int | None = None, timeout: float = 2400.0, pod: Pod | None
             if pod is not None and time.time() - started > _SLOW_LINK_AFTER:
                 rate = _download_rate(pod, time.time() - started)
                 if rate is not None and rate < _SLOW_LINK_MB_S:
+                    # Two decimals below 1 MB/s. "%.0f" printed every slow
+                    # link as a flat "0 MB/s", which is indistinguishable from
+                    # the probe reading nothing at all — and that ambiguity
+                    # sent one investigation after a measurement bug when the
+                    # link really was crawling.
+                    shown = f"{rate:.2f}" if rate < 1 else f"{rate:.0f}"
                     raise SlowPodError(
-                        f"This pod is pulling weights at {rate:.0f} MB/s. At "
-                        f"that rate provisioning alone costs hours of billed "
-                        f"time. Renting a different machine."
+                        f"This pod is pulling weights at {shown} MB/s, against "
+                        f"a {_SLOW_LINK_MB_S:.0f} MB/s floor. At that rate "
+                        "provisioning alone costs hours of billed time. "
+                        "Renting a different machine."
                     )
     detail = provision_log(pod) if pod is not None else ""
     raise RemoteError(

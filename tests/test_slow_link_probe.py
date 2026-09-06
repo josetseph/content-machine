@@ -87,3 +87,19 @@ def test_only_a_known_rate_can_condemn_a_pod():
     src = inspect.getsource(remote.wait_comfy)
 
     assert "rate is not None and rate < _SLOW_LINK_MB_S" in src
+
+
+def test_a_crawling_link_does_not_report_as_a_flat_zero():
+    """"%.0f" printed 0.33 MB/s as "0 MB/s" — the same text the probe produced
+    when it could not measure at all. That ambiguity sent one investigation
+    after a measurement bug while the link really was crawling."""
+    import inspect
+
+    src = inspect.getsource(remote.wait_comfy)
+
+    assert 'f"{rate:.2f}" if rate < 1' in src, (
+        "sub-1 MB/s rates need decimals to be distinguishable from zero"
+    )
+    assert "_SLOW_LINK_MB_S:.0f} MB/s floor" in src, (
+        "the message should say what it is being measured against"
+    )

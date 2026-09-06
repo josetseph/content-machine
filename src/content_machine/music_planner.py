@@ -38,7 +38,18 @@ _TARGET_CUE_SECONDS = 150.0
 _MIN_CUE_SECONDS = 60.0
 _MAX_CUE_SECONDS = 180.0
 
-_OUTRO_SECONDS = 12.0
+def _outro_seconds() -> float:
+    """How far the score runs past the last word.
+
+    Twelve seconds was sized for a held end card — a branded still worth
+    looking at. Without one the assembler freezes the final frame instead, and
+    twelve seconds of frozen picture reads as the video failing to stop. The
+    tail only has to outlast the narration by enough for the music to finish.
+    """
+    from content_machine.config import load_config
+
+    cfg = load_config().get("music") or {}
+    return float(cfg.get("outro_seconds", 3.0))
 
 # Words that make the ACE planner schedule literal silence — measured, not stylistic.
 _SPARSE_WORDS = (
@@ -183,7 +194,7 @@ def plan_music(
                 }
                 for i, (s, e) in enumerate(windows)
             ],
-            "outro_seconds": _OUTRO_SECONDS,
+            "outro_seconds": _outro_seconds(),
             "note": (
                 "One bpm and one keyscale for the whole video — cues are crossfaded "
                 "into each other. Vary cues by instrumentation, density and mood only. "
@@ -272,7 +283,7 @@ def _assemble_plan(
     outro = MusicCue(
         index=len(cues),
         start=end,
-        end=end + _OUTRO_SECONDS,
+        end=end + _outro_seconds(),
         caption=_clean(outro_raw.get("caption")),
         mood_reason=_clean(outro_raw.get("mood_reason")),
         seed=_stable_seed(project_dir, len(cues)),

@@ -116,3 +116,80 @@ def test_every_cue_comes_back_in_plan_order(bench):
     resolved = music_client._phase_encode(object(), PLAN, _cues(3), "proj")
 
     assert [p.name.split("_")[1] for p in resolved] == ["0", "1", "2"]
+
+
+class TestTheOutroCaptionItself:
+    """Re-rolling a seed cannot fix a caption that asks for silence.
+
+    The outro was told it "may resolve and settle", and wrote itself as a pulse
+    that "slows into a sustained, warm cello melody... soft... reflective".
+    ACE-Step reads that as instructions to stop playing: 58% pad, 0.4 MB for a
+    12 second cue, and an end card playing out over nothing.
+
+    Two re-rolls only got it to 45%, which is the check doing its job and
+    reporting what it cannot fix — the seed was never the problem.
+    """
+
+    def test_conclusive_is_redefined_as_arriving_not_thinning(self):
+        from content_machine.llm_instructions import MUSIC_PLANNING_RULES as rules
+
+        assert "ARRIVING, not thinning out" in rules
+        assert "every instrument keeps playing" in rules
+
+    def test_the_words_that_schedule_silence_are_named(self):
+        from content_machine.llm_instructions import MUSIC_PLANNING_RULES as rules
+
+        outro = rules[rules.index("The outro plays over"):]
+        for word in ("fade", "settle", "slowing", "sustain", "sparse", "reflective"):
+            assert word in outro, f"{word!r} should be called out"
+
+    def test_the_caption_that_actually_failed_is_quoted(self):
+        from content_machine.llm_instructions import MUSIC_PLANNING_RULES as rules
+
+        assert "slows into a sustained, warm cello melody" in rules
+        assert "58% silence" in rules
+
+    def test_the_outro_is_still_allowed_to_end_the_piece(self):
+        """The fix must not turn the outro into another middle cue."""
+        from content_machine.llm_instructions import MUSIC_PLANNING_RULES as rules
+
+        assert "allowed to feel conclusive" in rules
+        assert "let the harmony do the ending" in rules
+
+
+class TestHowFarTheScoreRunsPastTheStory:
+    """The video ends when the music does, so the tail is also how long the
+    final frame is frozen.
+
+    Twelve seconds was sized for a held end card — a branded still worth
+    looking at. Without one the assembler freezes the last frame instead, and
+    twelve seconds of that reads as the video failing to stop.
+    """
+
+    def test_the_tail_is_short_by_default(self):
+        from content_machine.music_planner import _outro_seconds
+
+        assert _outro_seconds() == 3.0
+
+    def test_it_is_configurable(self, monkeypatch):
+        import content_machine.music_planner as mp
+
+        monkeypatch.setattr(
+            mp, "load_config", lambda: {"music": {"outro_seconds": 5.5}},
+            raising=False,
+        )
+        import content_machine.config as cfg
+
+        monkeypatch.setattr(cfg, "load_config", lambda: {"music": {"outro_seconds": 5.5}})
+
+        assert mp._outro_seconds() == 5.5
+
+    def test_the_planner_is_told_the_length_it_must_write_for(self):
+        """A caption written for twelve seconds and rendered over three is a
+        cue that never reaches its own ending."""
+        import inspect
+
+        from content_machine import music_planner
+
+        src = inspect.getsource(music_planner)
+        assert '"outro_seconds": _outro_seconds()' in src

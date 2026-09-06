@@ -965,7 +965,13 @@ def verify_speakers_llm(
             continue
         if not (0 <= idx < len(out)):
             continue
-        name = match_known_character(str(value).strip(), known)
+        answer = str(value).strip()
+        if answer.lower() == NARRATOR_SPEAKER.lower():
+            # Nobody on screen said it — a crowd, or a voice from offscreen.
+            # The narrator reads it, and no character's mouth moves for it.
+            name = NARRATOR_SPEAKER
+        else:
+            name = match_known_character(answer, known)
         if not name or name == out[idx]:
             continue
         applied.append(f"{idx}: {out[idx]} → {name}")

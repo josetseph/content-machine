@@ -648,6 +648,9 @@ def build_ref_prompt(
     if place_plate is not None:
         ordered.append(Path(place_plate))
 
+    # Read before the cast block, which mentions it when there is one.
+    world = " ".join(str(getattr(beat, "world", "") or "").split()).strip()
+
     # --- who is who, and what each reference is for -------------------------
     picture_of: dict[str, int] = {}
     speaker_of: dict[str, str] = {}
@@ -677,7 +680,27 @@ def build_ref_prompt(
         elif anchor:
             subjects.append(f"{label} ({speaker_of[fig.handle]}): {anchor}")
     if subjects:
-        blocks.append("SUBJECTS\n" + "\n".join(subjects))
+        # The cast list has to be exclusive, not just enumerated. Saying where
+        # two figures stand does not say that two figures are all there is, and
+        # a run put a third, half-cropped man behind the kneeling traveller.
+        # The scene planner had written "ONLY these two characters, no extras" —
+        # in the Constraints block, which _staging drops before the motion
+        # planner ever sees it. So the exclusion is rebuilt here from the
+        # blocking itself, where it cannot be lost or contradicted.
+        count = len(picture_of) or len(beat.blocking)
+        closing = (
+            "This is the only figure in the shot."
+            if count == 1
+            else f"These {count} figures are the entire cast of this shot."
+        ) + (
+            " No other person appears — no bystander, no passer-by, no partial "
+            "body at the edge of frame."
+        )
+        if world:
+            closing += (
+                " The only other thing in shot is what ALSO IN FRAME describes."
+            )
+        blocks.append("SUBJECTS\n" + "\n".join(subjects) + "\n" + closing)
 
     if place_plate is not None:
         blocks.append(
@@ -692,7 +715,6 @@ def build_ref_prompt(
     # holds the place and `blocking` holds the lettered figures, so without
     # this there is nowhere to say "and a mob is coming up the road" — and a
     # shot staged around an approaching crowd rendered an empty road.
-    world = " ".join(str(getattr(beat, "world", "") or "").split()).strip()
     if world:
         blocks.append(
             "ALSO IN FRAME\n"

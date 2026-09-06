@@ -365,6 +365,11 @@ music:
   # before diffusion. One run's 12s outro came back 58% silence and played the
   # end card out over nothing, because this only ever printed a warning.
   pad_rerolls: 2
+  # How far the score runs past the last spoken word. The video ends when the
+  # music does, so this is also how long the final frame is held. Twelve
+  # seconds was sized for a branded end card; without one, a frozen frame that
+  # long reads as the video failing to stop.
+  outro_seconds: 3.0
   # Music level under narration. Sidechain ducking pushes it further down while
   # the narrator speaks and lets it swell back in the gaps.
   bed_gain_db: -20

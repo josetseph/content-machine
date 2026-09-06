@@ -556,8 +556,13 @@ MUSIC_PLANNING_RULES = (
     "- Keep every cue recognisably the same soundtrack — one palette, varied. A listener should "
     "hear one score, not a shuffled playlist.\n"
     "- mood_reason: one short sentence citing what happens in that segment.\n"
-    "- The outro plays over the end card after narration ends. It may resolve and settle, and is "
-    "the one cue allowed to feel conclusive.\n"
+    "- The outro plays over the end card after narration ends. It is the one cue "
+    "allowed to feel conclusive — but conclusive means ARRIVING, not thinning "
+    "out. Resolve harmonically while every instrument keeps playing.\n"
+    "- Do NOT write the outro as a fade, a settle, a slowing, a sustain or "
+    "anything 'soft', 'sparse', 'gentle' or 'reflective'. The model reads "
+    "those as instructions to stop playing: one outro asked for a pulse that "
+"'slows into a sustained, warm cello melody' and came back 58% silence, so the end card played out over nothing while the video kept running. Give it the same steady pulse and instrument density as the rest of the score, and let the harmony do the ending.\n"
 )
 
 
@@ -839,5 +844,14 @@ DIALOGUE_SPEAKER_VERIFY_RULES = (
     "proposed speaker and the text reads as an exchange, one of them is wrong.\n"
     "- Only correct what the text contradicts. A proposal you cannot disprove "
     "stays: silence is agreement, and guessing is worse than the seed.\n"
-    "- Use only names from known_characters. Never Narrator, Unknown or empty.\n"
+    "- Use names from known_characters, with ONE exception: when the line is "
+    "not spoken by anyone in the cast — a crowd, a mob, a voice from "
+    "offscreen, an unnamed bystander — answer \"Narrator\". A shout of "
+    "'Stop, thief!' from a mob coming down the road belongs to nobody on "
+    "screen, and forcing it onto the nearest character makes that character "
+    "mouth it. One run had the honest traveller silently accusing himself of "
+    "theft.\n"
+    "- That exception is narrow. Do not reach for Narrator because a line is "
+    "hard to attribute — only when the text says the speaker is not one of "
+    "them. Never Unknown, and never empty.\n"
 )

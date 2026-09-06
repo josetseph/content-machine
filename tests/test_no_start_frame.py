@@ -62,10 +62,44 @@ def test_the_opening_says_there_is_no_start_frame():
     assert "There is NO start frame" in MOTION_PLANNING_RULES
 
 
-def test_the_two_blocks_that_both_mention_it_agree():
-    """They are concatenated into one system prompt, in this order."""
-    assert "NO start frame" in MOTION_PLANNING_RULES
-    assert "NO START IMAGE" in MOTION_BLOCKING_RULES
+def test_the_situation_is_stated_exactly_once():
+    """It used to be stated twice — once per block, because the blocking rules
+    were written as an add-on for the no-start-image case and the planning
+    rules were the base for image-to-video. Both now always apply, so the
+    second statement was pure repetition of the first."""
+    whole = "\n".join(
+        (MOTION_PLANNING_RULES, MOTION_BLOCKING_RULES,
+         MOTION_CONTINUITY_RULES, MOTION_STAGING_RULES)
+    ).lower()
+
+    assert whole.count("no start frame") + whole.count("no start image") == 1
+
+
+def test_one_schema_not_three_fragments():
+    """The model was handed 'Return JSON only', 'Return these EXTRA fields' and
+    'Return this EXTRA field as well' — three partial objects to merge."""
+    whole = "\n".join(
+        (MOTION_PLANNING_RULES, MOTION_BLOCKING_RULES,
+         MOTION_CONTINUITY_RULES, MOTION_STAGING_RULES)
+    )
+
+    assert whole.count("Return JSON only") == 1
+    assert "EXTRA" not in whole
+
+
+def test_the_one_schema_carries_every_field_the_planner_owns():
+    import re
+
+    from content_machine.models import MotionBeat
+
+    code_owned = {"scene_id", "start", "end", "seconds", "frames", "seed", "location"}
+    schema = MOTION_PLANNING_RULES[
+        MOTION_PLANNING_RULES.index("Return JSON only"):
+    ].split("}\n")[0]
+    declared = set(re.findall(r'"(\w+)"\s*:', schema))
+
+    for field in set(MotionBeat.model_fields) - code_owned:
+        assert field in declared, f"{field} missing from the single schema"
 
 
 def test_appearance_is_owned_by_the_plates_not_by_a_still():

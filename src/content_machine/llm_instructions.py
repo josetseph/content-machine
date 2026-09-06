@@ -572,10 +572,19 @@ MOTION_PLANNING_RULES = (
     "generated from reference pictures — one plate per character, one of the place — "
     "together with the document you are writing now. Nothing is in the shot until this "
     "plan puts it there, so you are staging it as well as moving it.\n"
-    "Return JSON only:\n"
+    "Return JSON only — ONE object with every field below, in this order:\n"
     "{\n"
+    '  "blocking": [{"handle": "A", "character": "<canonical name>", '
+    '"position": "screen-left|screen-centre|screen-right", '
+    '"depth": "foreground|midground|background", '
+    '"elevation": "ground-level|raised|high-above", '
+    '"facing": "...", "gaze": "...", "anchor": "..."}],\n'
+    '  "continuity": "what is already true as this shot opens",\n'
+    '  "world": "what else is in frame besides the cast",\n'
     '  "subject_motion": "...",\n'
+    '  "shot": "shot size and camera height",\n'
     '  "camera": "...",\n'
+    '  "lighting": "direction and quality",\n'
     '  "hold": "...",\n'
     '  "ambience": "...",\n'
     '  "effects": "...",\n'
@@ -633,9 +642,6 @@ MOTION_PLANNING_RULES = (
 # Text-to-video adds the still's job to the prompt. Measured findings behind
 # these rules: docs/motion-plan.md.
 MOTION_CONTINUITY_RULES = (
-    "Return this EXTRA field as well:\n"
-    '{"continuity": "what is already true as this shot opens"}\n'
-    "\n"
     "continuity: one sentence naming what is ALREADY TRUE as this shot opens, "
     "carried from the shot before it. The things that carry across a cut and "
     "must be restated if they still hold: what each figure is holding or caught "
@@ -653,20 +659,6 @@ MOTION_CONTINUITY_RULES = (
 )
 
 MOTION_BLOCKING_RULES = (
-    "THIS CLIP HAS NO START IMAGE. Nothing exists until you describe it, so you are "
-    "also staging the shot — who stands where, pointed which way. Return these EXTRA "
-    "fields:\n"
-    "{\n"
-    '  "blocking": [{"handle": "A", "character": "<canonical name>", '
-    '"position": "screen-left|screen-centre|screen-right", '
-    '"depth": "foreground|midground|background", '
-    '"elevation": "ground-level|raised|high-above", '
-    '"facing": "...", "gaze": "...", "anchor": "..."}],\n'
-    '  "shot": "shot size and camera height",\n'
-    '  "lighting": "direction and quality",\n'
-    '  "world": "what else is in frame besides the cast"\n'
-    "}\n"
-    "\n"
     "BLOCKING (this is what stops the wrong character performing the action):\n"
     "- When stage_these_characters is empty this shot has nobody in it — an establishing frame of a place. Then `blocking` is an empty list and the motion describes the world (light moving, branches shifting), not a lettered figure.\n"
     "- Only the named cast get letters, because only they have plates. A crowd, a mob, a pursuing animal or a passing cart still belongs in the shot: describe it in `subject_motion` as part of the world ('a mob with raised clubs comes over the rise behind them'), never as a handle. A run that left the mob out rendered two men flinching at an empty road.\n"

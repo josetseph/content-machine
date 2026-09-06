@@ -113,7 +113,7 @@ def test_the_world_survives_a_shot_with_no_location_plate():
 
 
 def test_the_planner_is_asked_for_it_and_told_why():
-    from content_machine.llm_instructions import MOTION_BLOCKING_RULES as rules
+    rules = _all_motion_rules()
 
     assert '"world"' in rules, "the field has to be in the schema it returns"
     assert "flinching at an empty road" in rules
@@ -161,3 +161,16 @@ class TestTheFieldStaysReservedForRealAdditions:
 
         assert "flinching at an empty road" in rules
         assert "raised clubs" in rules
+
+
+def _all_motion_rules() -> str:
+    """The system prompt as motion_planner actually composes it."""
+    from content_machine.llm_instructions import (
+        MOTION_BLOCKING_RULES, MOTION_CONTINUITY_RULES,
+        MOTION_PLANNING_RULES, MOTION_STAGING_RULES,
+    )
+
+    return "\n".join((
+        MOTION_PLANNING_RULES, MOTION_BLOCKING_RULES,
+        MOTION_CONTINUITY_RULES, MOTION_STAGING_RULES,
+    ))

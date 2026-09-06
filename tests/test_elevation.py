@@ -94,7 +94,7 @@ def test_a_ground_level_figure_still_needs_no_anchor():
 
 
 def test_the_planner_is_told_the_axis_exists_and_what_it_is_for():
-    from content_machine.llm_instructions import MOTION_BLOCKING_RULES as rules
+    rules = _all_motion_rules()
 
     assert '"elevation": "ground-level|raised|high-above"' in rules
     for value in ELEVATIONS:
@@ -189,3 +189,16 @@ def test_the_planner_is_told_the_three_ways_out():
     assert "running in place" in rules
     assert "out of frame screen-right" in rules
     assert "tracks alongside A" in rules
+
+
+def _all_motion_rules() -> str:
+    """The system prompt as motion_planner actually composes it."""
+    from content_machine.llm_instructions import (
+        MOTION_BLOCKING_RULES, MOTION_CONTINUITY_RULES,
+        MOTION_PLANNING_RULES, MOTION_STAGING_RULES,
+    )
+
+    return "\n".join((
+        MOTION_PLANNING_RULES, MOTION_BLOCKING_RULES,
+        MOTION_CONTINUITY_RULES, MOTION_STAGING_RULES,
+    ))

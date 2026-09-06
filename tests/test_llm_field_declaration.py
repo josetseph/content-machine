@@ -38,7 +38,6 @@ MOTION_INSTRUCTIONS = "\n".join(
 )
 
 # Set by the pipeline from the scene and the clock, never by the model.
-# Set by the pipeline from the scene and the clock, never by the model.
 # `location` is among them: the scene is already bound to a story-bible place,
 # and asking the model to name it again invites a second, different answer.
 CODE_OWNED = {"scene_id", "start", "end", "seconds", "frames", "seed", "location"}
@@ -82,8 +81,11 @@ def test_every_model_owned_beat_field_is_read_when_assembling(field):
 
 def test_the_guard_covers_the_field_that_motivated_it():
     assert "continuity" in MODEL_OWNED
-    assert "continuity" in _declared_keys(MOTION_CONTINUITY_RULES), (
-        "continuity must be declared in the rules that explain it"
+    assert "continuity" in _declared_keys(MOTION_INSTRUCTIONS), (
+        "continuity must be declared in the schema the planner is given. Which "
+        "block holds that schema is not the point — the blocks are concatenated "
+        "into one prompt, and there is now one schema rather than three "
+        "fragments the model had to merge."
     )
 
 

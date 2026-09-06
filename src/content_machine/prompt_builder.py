@@ -727,17 +727,26 @@ def build_ref_prompt(
         text = " ".join(str(text or "").split()).strip()
         return text if not text or text[-1] in ".!?" else text + "."
 
-    described: list[str] = [_style_block(style).split("\n", 1)[1]]
+    # Every other part of this document is a labelled block with one job.
+    # DESCRIPTION was the exception: style, continuity, staging, optics, camera,
+    # lighting, action, hold, dialogue, physics and take discipline, run
+    # together with full stops into one paragraph. Splitting it costs nothing
+    # and lets each instruction be found.
+    blocks.append("STYLE\n" + _style_block(style).split("\n", 1)[1])
+
     if beat.continuity:
-        described.append(
-            _sentence(f"Already true as this shot opens: {beat.continuity}")
+        blocks.append(
+            "ALREADY TRUE AS THIS SHOT OPENS\n"
+            + _sentence(beat.continuity)
         )
+
     if beat.blocking:
-        described.append(
-            "The first frame already contains every figure, in position: "
+        blocks.append(
+            "STAGING\nThe first frame already contains every figure, in "
+            "position: "
             + " ".join(_sentence(f.line()) for f in beat.blocking)
         )
-    described.append(optics_for(beat.shot))
+
     # The beat names the shape it was planned for; the profile appends the one
     # being rendered. Six of thirteen beats said "9:16" here.
     camera = ". ".join(
@@ -746,19 +755,24 @@ def build_ref_prompt(
         if x
     )
     framing = framing_clause()
+    lens: list[str] = [optics_for(beat.shot)]
     if camera or framing:
-        described.append(" ".join(x for x in (f"{camera}." if camera else "", framing) if x))
+        lens.append(" ".join(x for x in (f"{camera}." if camera else "", framing) if x))
+    blocks.append("CAMERA\n" + " ".join(x for x in lens if x))
+
     if beat.lighting:
-        described.append(f"Lighting: {beat.lighting}.")
+        blocks.append("LIGHTING\n" + _sentence(beat.lighting))
 
     action = beat.subject_motion.strip()
     for handle, sid in speaker_of.items():
         action = re.sub(rf"\b{re.escape(handle)}\b", f"{handle} ({sid})", action, count=1)
-    described.append(_sentence(f"Then, over {beat.seconds:.2f} seconds: {action}"))
+    played = [_sentence(f"Over {beat.seconds:.2f} seconds: {action}")]
     if beat.hold:
-        described.append(_sentence(beat.hold))
+        played.append(_sentence(f"Unchanged throughout: {beat.hold}"))
+    blocks.append("ACTION\n" + " ".join(played))
 
     if voice:
+        spoken_lines: list[str] = []
         for i, cue in enumerate(voice, start=1):
             audios.append(Path(cue.track))
             sid = speaker_of.get(cue.handle, f"S{i}")
@@ -768,7 +782,7 @@ def build_ref_prompt(
                 float(getattr(cue, "start", 0.0) or 0.0),
                 float(getattr(cue, "ends", 0.0) or 0.0),
             )
-            described.append(
+            spoken_lines.append(
                 f"{cue.handle} ({sid}) speaks with natural lip movement, matching "
                 f"<Audio {i}> in timbre and pace. {when}. It is the only thing "
                 f"said in this shot:{spoken}"
@@ -777,17 +791,19 @@ def build_ref_prompt(
         # guidance verbatim, and both are failures we have seen: a mouth moving
         # through a whole clip for one short line, and speech from figures who
         # were never given any.
-        described.append(
+        spoken_lines.append(
             "Every other figure listens in silence with still lips, and no "
             "offscreen or additional voice is heard."
         )
+        blocks.append("DIALOGUE\n" + " ".join(spoken_lines))
     else:
-        described.append(_NO_SPEECH_LOCK)
+        blocks.append("DIALOGUE\n" + _NO_SPEECH_LOCK)
 
-    described.append(_PHYSICS_LOCK)
-    described.append(_EYES_SAFETY)
-    described.append(_FORMAT_LOCK)
-    blocks.append("DESCRIPTION\n" + " ".join(x for x in described if x))
+    blocks.append(
+        "CONSTRAINTS\n"
+        + " ".join((_PHYSICS_LOCK, _EYES_SAFETY, _FORMAT_LOCK))
+    )
+
 
     ambient = ", ".join(x for x in (beat.ambience, beat.effects) if x)
     blocks.append(f"SOUNDSCAPE\n{ambient}." if ambient else "SOUNDSCAPE\nRoom tone only.")

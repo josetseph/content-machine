@@ -147,7 +147,7 @@ def test_an_unplated_figure_still_gets_named_with_its_anchor():
 
 def test_the_medium_still_leads_the_description():
     """A plate fixes the cast, not the world."""
-    body = _shot().prompt.split("DESCRIPTION\n", 1)[1]
+    body = _shot().prompt.split("STYLE\n", 1)[1]
     assert body.startswith("2D hand-drawn cel animation")
 
 
@@ -155,7 +155,7 @@ def test_state_carried_from_the_previous_shot_is_stated():
     """Every shot is generated independently, so anything not restated is
     re-invented — a bird tangled in a net stands free in the next shot."""
     shot = _shot(continuity="the cranes are tangled in the net, wings pinned")
-    assert "Already true as this shot opens: the cranes are tangled in the net" in shot.prompt
+    assert "ALREADY TRUE AS THIS SHOT OPENS" in shot.prompt
 
 
 def test_a_beat_with_no_carried_state_says_nothing_about_it():
@@ -164,7 +164,7 @@ def test_a_beat_with_no_carried_state_says_nothing_about_it():
 
 def test_the_action_is_timed_and_bound_to_speaker_ids():
     prompt = _shot().prompt
-    assert "Then, over 3.04 seconds:" in prompt
+    assert "Over 3.04 seconds:" in prompt
     assert "A (S1) turns his head toward B (S2)" in prompt
 
 
@@ -220,7 +220,9 @@ def test_a_beat_with_no_blocking_still_produces_a_usable_document():
     shot = _shot(blocking=[])
     assert shot.plates == []
     assert "SUBJECTS" not in shot.prompt
-    assert shot.prompt.startswith("DESCRIPTION\n")
+    assert shot.prompt.startswith("STYLE\n"), (
+        "with no cast the style block leads, since SUBJECTS is omitted"
+    )
 
 
 def test_a_style_with_no_medium_is_still_refused():
@@ -286,3 +288,50 @@ def test_other_figures_are_told_to_keep_their_lips_still():
 
 def test_the_reference_is_declared_the_source_of_truth():
     assert "100% matches the reference" in _shot().prompt
+
+
+# --- one block, one job -----------------------------------------------------
+
+
+def test_every_instruction_lives_under_a_label():
+    """DESCRIPTION used to carry eleven concerns in one paragraph — style,
+    continuity, staging, optics, camera, lighting, action, hold, dialogue,
+    physics and take discipline — run together with full stops, while every
+    other block in the document had exactly one job."""
+    prompt = _shot(continuity="the net still holds the cranes").prompt
+
+    for label in (
+        "STYLE", "ALREADY TRUE AS THIS SHOT OPENS", "STAGING", "CAMERA",
+        "LIGHTING", "ACTION", "DIALOGUE", "CONSTRAINTS", "SOUNDSCAPE",
+    ):
+        assert f"\n{label}\n" in f"\n{prompt}", f"{label} block missing"
+    assert "DESCRIPTION" not in prompt
+
+
+def test_the_blocks_arrive_in_the_order_the_shot_is_built():
+    """Identity, then place, then how it looks, then what happens."""
+    prompt = _shot(continuity="the net still holds the cranes").prompt
+    order = [
+        "SUBJECTS", "STYLE", "ALREADY TRUE AS THIS SHOT OPENS", "STAGING",
+        "CAMERA", "LIGHTING", "ACTION", "DIALOGUE", "CONSTRAINTS", "SOUNDSCAPE",
+    ]
+    seen = [prompt.index(x) for x in order]
+
+    assert seen == sorted(seen), "blocks are out of order"
+
+
+def test_the_hold_is_labelled_rather_than_trailing_the_action():
+    """It used to be a bare sentence after the action, indistinguishable from
+    more action. It is the anti-drift field and reads as a separate rule."""
+    prompt = _shot().prompt
+
+    assert "Unchanged throughout:" in prompt
+
+
+def test_a_silent_shot_still_gets_a_dialogue_block():
+    """'Nobody speaks' is an instruction, not an absence — a mouth moving
+    through a narrated shot is a failure this pipeline has seen."""
+    prompt = _shot().prompt
+
+    body = prompt.split("DIALOGUE\n", 1)[1].split("\n\n", 1)[0]
+    assert "no speech" in body or "Nobody here is speaking" in body

@@ -687,7 +687,12 @@ def validate_beat(
     hits = [w for w in _TEXT_WORDS if w in whole]
     if hits:
         raise RuntimeError(f"Motion mentions on-screen text {hits}; captions are burned later.")
-    hits = [n.strip() for n in _NEGATIONS if n in f" {picture} "]
+    # Quality, not correctness, so it yields on the last attempt like the
+    # travel rule. A shot whose description contains "not" renders a little
+    # worse; three rejections in a row raise and render nothing at all. One run
+    # spent two attempts on this and answered the second with an extra
+    # negation, which is exactly the case that would have killed it.
+    hits = [n.strip() for n in _NEGATIONS if n in f" {picture} "] if strict else []
     if hits:
         raise RuntimeError(
             f"Negation {hits} in the picture description — there is no negative prompt "

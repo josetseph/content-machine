@@ -568,9 +568,10 @@ MUSIC_PLANNING_RULES = (
 
 # Reference-to-video prompting. Measurements and sources: docs/motion-plan.md.
 MOTION_PLANNING_RULES = (
-    "You are planning ONE short video clip that starts from an image that already exists. "
-    "The still is the first frame — its look, characters, wardrobe, palette and framing are "
-    "already decided and are NOT yours to describe. You describe only what HAPPENS next.\n"
+    "You are planning ONE short video clip. There is NO start frame. The clip is "
+    "generated from reference pictures — one plate per character, one of the place — "
+    "together with the document you are writing now. Nothing is in the shot until this "
+    "plan puts it there, so you are staging it as well as moving it.\n"
     "Return JSON only:\n"
     "{\n"
     '  "subject_motion": "...",\n'
@@ -587,10 +588,12 @@ MOTION_PLANNING_RULES = (
     "someone crossing a room.\n"
     "- Describe the movement itself — direction, body part, speed, what it does to the "
     "surroundings ('her shoulders rotate through the swing and the hem lifts behind her').\n"
-    "- NEVER re-describe appearance, clothing, age, hair colour or the setting. The first frame "
-    "already carries all of it, and repeating it makes the model redraw and drift.\n"
+    "- NEVER re-describe appearance, clothing, age, hair colour or the place. Every "
+    "character has a reference picture and so does the location; those pictures are the "
+    "source of truth. Prose set beside a reference competes with it and the model splits "
+    "the difference, which is how a face drifts.\n"
     "- ONE shot. Never cut, never change location, never introduce a character who is not "
-    "already in the still. No 'then', 'meanwhile', 'cut to', 'the scene shifts'.\n"
+    "in `blocking`. No 'then', 'meanwhile', 'cut to', 'the scene shifts'.\n"
     "\n"
     "CAMERA (what the lens does):\n"
     "- Name one move and its pace. Locked-off static is the default and is very often the "

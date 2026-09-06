@@ -20,7 +20,7 @@ class _Pod:
         return ("1.2.3.4", 22)
 
 
-def _rate(megabytes: float, monkeypatch) -> float | None:
+def _rate(megabytes: float, monkeypatch, elapsed: float = 100.0) -> float | None:
     class _Done:
         returncode = 0
         stdout = f"{megabytes:.0f}\n"
@@ -28,7 +28,7 @@ def _rate(megabytes: float, monkeypatch) -> float | None:
 
     monkeypatch.setattr(remote.subprocess, "run", lambda *a, **k: _Done())
     monkeypatch.setattr(remote, "_ssh_key", lambda: "/dev/null")
-    return remote._download_rate(_Pod(), elapsed=100.0)
+    return remote._download_rate(_Pod(), elapsed=elapsed)
 
 
 def test_a_fast_link_measures_fast(monkeypatch):
@@ -36,9 +36,15 @@ def test_a_fast_link_measures_fast(monkeypatch):
 
 
 def test_the_slow_pod_measures_slow(monkeypatch):
-    """11 GB in 19 minutes, the one that would have cost $7.75 to provision."""
-    assert _rate(1_000, monkeypatch) == pytest.approx(10.0)
-    assert _rate(1_000, monkeypatch) < remote._SLOW_LINK_MB_S
+    """11 GB in 19 minutes, the one that would have cost $7.75 to provision.
+
+    Stated at the real scale it happened at: below `_WEIGHTS_STARTED_MB` the
+    probe reports nothing, because a models directory that small is pip's
+    scaffolding rather than weights."""
+    rate = _rate(11_000, monkeypatch, elapsed=1_140.0)
+
+    assert rate == pytest.approx(9.6, abs=0.1)
+    assert rate < remote._SLOW_LINK_MB_S
 
 
 def test_an_unreadable_pod_gives_no_rate_rather_than_a_wrong_one(monkeypatch):

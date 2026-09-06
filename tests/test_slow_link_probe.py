@@ -51,6 +51,25 @@ def test_a_measured_zero_also_reads_as_unknown(monkeypatch):
     assert _probe(monkeypatch, "0\n") is None
 
 
+def test_scaffolding_is_not_throughput(monkeypatch):
+    """Provisioning installs ComfyUI's Python packages before it fetches any
+    weights. On a pod whose pip runs at 4 MB/s that outlasts the five minutes
+    before this check starts judging, leaving models/ holding ~1 MB.
+
+    Dividing that by elapsed time measures how long pip took, and reading it
+    as link speed condemned three healthy Blackwells in a row."""
+    assert _probe(monkeypatch, "1\n") is None
+    assert _probe(monkeypatch, "500\n") is None, "half a GB is still setup"
+
+
+def test_a_download_genuinely_under_way_is_measured(monkeypatch):
+    """Past the gate, the number means what it says."""
+    rate = _probe(monkeypatch, "3000\n")
+
+    assert rate == pytest.approx(5.0), "3 GB over 600 s"
+    assert rate < remote._SLOW_LINK_MB_S, "and that is genuinely too slow"
+
+
 def test_a_real_rate_is_returned(monkeypatch):
     rate = _probe(monkeypatch, "60000\n")
 
@@ -58,7 +77,8 @@ def test_a_real_rate_is_returned(monkeypatch):
 
 
 def test_a_genuinely_slow_link_is_still_caught(monkeypatch):
-    """The check must keep doing the job it was added for."""
+    """The check must keep doing the job it was added for: four pods doing
+    identical work pulled at 577, 90, 90 and 10 MB/s."""
     rate = _probe(monkeypatch, "6000\n")
 
     assert rate == pytest.approx(10.0)

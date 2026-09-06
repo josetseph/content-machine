@@ -527,6 +527,9 @@ def provision_log(pod: Pod, lines: int = 25) -> str:
 _SLOW_LINK_AFTER = 300.0   # seconds before judging — early rates are noisy
 _SLOW_LINK_TRIES = 3       # machines to try before concluding it is not the pod
 _SLOW_LINK_MB_S = 25.0
+# Below this, `models/` holds setup scaffolding rather than weights, and
+# dividing it by elapsed time measures how long pip took, not the link.
+_WEIGHTS_STARTED_MB = 2048.0
 
 
 class SlowPodError(RemoteError):
@@ -555,14 +558,19 @@ def _download_rate(pod: Pod, elapsed: float) -> float | None:
         megabytes = float(raw.splitlines()[0])
     except (subprocess.SubprocessError, OSError, ValueError, IndexError):
         return None
-    if megabytes <= 0:
-        # Nothing has landed yet, which is not the same as a slow link. `du`
-        # on a directory provisioning has not created prints nothing, and the
-        # old reading of that was a confident 0 MB/s — so three healthy
-        # Blackwells were rented, measured against a directory that did not
-        # exist, declared too slow, and given back. A rate this check cannot
-        # measure is unknown, and the overall provisioning timeout is what
-        # catches a pod that genuinely never downloads anything.
+    if megabytes < _WEIGHTS_STARTED_MB:
+        # The weights download has not begun, so there is no link speed to
+        # measure yet. Provisioning installs ComfyUI's Python packages first,
+        # and on a pod whose pip runs at 4 MB/s that takes longer than the
+        # five minutes before this check starts judging — leaving `models/`
+        # holding about 1 MB of scaffolding.
+        #
+        # Reading that as throughput condemned three healthy Blackwells in a
+        # row: 1 MB over 300 s is 0.003 MB/s, far under the floor, so each was
+        # rented, measured mid-pip, declared too slow and given back. An
+        # earlier version of this returned 0 for a directory that did not
+        # exist yet; this is the same mistake one stage later, and the reason
+        # the gate is now a size rather than a mere non-zero.
         return None
     return megabytes / elapsed
 

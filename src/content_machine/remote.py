@@ -539,8 +539,18 @@ def _download_rate(pod: Pod, elapsed: float) -> float | None:
              f"root@{host}", "du -sm /workspace/ComfyUI/models 2>/dev/null | cut -f1"],
             capture_output=True, text=True, timeout=60,
         )
-        megabytes = float((out.stdout or "0").strip().splitlines()[0])
+        raw = (out.stdout or "").strip()
+        megabytes = float(raw.splitlines()[0])
     except (subprocess.SubprocessError, OSError, ValueError, IndexError):
+        return None
+    if megabytes <= 0:
+        # Nothing has landed yet, which is not the same as a slow link. `du`
+        # on a directory provisioning has not created prints nothing, and the
+        # old reading of that was a confident 0 MB/s — so three healthy
+        # Blackwells were rented, measured against a directory that did not
+        # exist, declared too slow, and given back. A rate this check cannot
+        # measure is unknown, and the overall provisioning timeout is what
+        # catches a pod that genuinely never downloads anything.
         return None
     return megabytes / elapsed
 

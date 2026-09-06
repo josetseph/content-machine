@@ -1,0 +1,89 @@
+"""A rate the probe cannot measure is unknown, not zero.
+
+The slow-link check exists because a pod's card can be fine while its link is
+not: four pods doing identical work pulled at 577, 90, 90 and 10 MB/s, and the
+slow one would have burned about $7.75 of billed time before a frame rendered.
+Giving that pod back is right.
+
+But the probe runs `du -sm` against a directory provisioning may not have
+created yet. `du` prints nothing, the error is swallowed, and the old code read
+that silence as a confident 0 MB/s — so three healthy Blackwells in a row were
+rented, measured against a directory that did not exist, declared too slow, and
+released. The run then gave up entirely.
+
+A check with a high false-positive rate that aborts an expensive operation is
+worse than no check.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from content_machine import remote
+
+
+class FakePod:
+    id = "pod-1"
+
+    def ssh(self):
+        return ("1.2.3.4", 22)
+
+
+def _probe(monkeypatch, stdout: str):
+    monkeypatch.setattr(remote, "_ssh_key", lambda: "/dev/null")
+    monkeypatch.setattr(
+        remote.subprocess, "run",
+        lambda *a, **k: SimpleNamespace(stdout=stdout, stderr="", returncode=0),
+    )
+    return remote._download_rate(FakePod(), elapsed=600.0)
+
+
+def test_a_missing_directory_reads_as_unknown(monkeypatch):
+    """`du` on a path that is not there prints nothing."""
+    assert _probe(monkeypatch, "") is None
+
+
+def test_a_measured_zero_also_reads_as_unknown(monkeypatch):
+    """Nothing landed yet is not the same as a slow link, and the overall
+    provisioning timeout is what catches a pod that never downloads."""
+    assert _probe(monkeypatch, "0\n") is None
+
+
+def test_a_real_rate_is_returned(monkeypatch):
+    rate = _probe(monkeypatch, "60000\n")
+
+    assert rate == pytest.approx(100.0), "60 GB over 600 s is 100 MB/s"
+
+
+def test_a_genuinely_slow_link_is_still_caught(monkeypatch):
+    """The check must keep doing the job it was added for."""
+    rate = _probe(monkeypatch, "6000\n")
+
+    assert rate == pytest.approx(10.0)
+    assert rate < remote._SLOW_LINK_MB_S
+
+
+def test_unreadable_output_is_unknown(monkeypatch):
+    assert _probe(monkeypatch, "not a number\n") is None
+
+
+def test_a_pod_with_no_ssh_yet_is_unknown(monkeypatch):
+    class Unreachable:
+        id = "pod-2"
+
+        def ssh(self):
+            return None
+
+    assert remote._download_rate(Unreachable(), elapsed=600.0) is None
+
+
+def test_only_a_known_rate_can_condemn_a_pod():
+    """The guard reads `rate is not None and rate < threshold`, so an unknown
+    rate can never abort a rental."""
+    import inspect
+
+    src = inspect.getsource(remote.wait_comfy)
+
+    assert "rate is not None and rate < _SLOW_LINK_MB_S" in src

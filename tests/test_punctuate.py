@@ -359,3 +359,61 @@ class TestFragmentsThatRunIntoTheNextTurn:
 
         assert unterminate_fragments([]) == []
         assert unterminate_fragments([""]) == [""]
+
+
+class TestCommaLeftBehindByADroppedTag:
+    """A quotation that was going to be attributed ends on a comma.
+
+    '"We are lost if they find the purse on us," said his companion.' — the
+    comma is there because the tag completes the sentence. Drop the tag and the
+    comma holds open a sentence nothing finishes.
+
+    When the next line is the SAME speaker the runs merge and the join repairs
+    it. When it is a different speaker there is no merge, so nothing did, and
+    the line was read with a trailing rising comma instead of landing.
+    """
+
+    def test_a_speaker_change_after_a_dropped_tag_closes_the_line(self):
+        from content_machine.spoken import build_spoken_units
+
+        units = build_spoken_units([
+            {"speaker": "Greedy", "text": '"We are lost if they find it on us,"'},
+            {"speaker": "Narrator", "text": "said his companion."},
+            {"speaker": "Principled", "text": '"No, no."'},
+        ])
+
+        assert units[0]["text"].endswith('us."')
+        assert "us,\"" not in units[0]["text"]
+
+    def test_a_script_ending_on_an_attribution_still_closes(self):
+        from content_machine.spoken import build_spoken_units
+
+        units = build_spoken_units([
+            {"speaker": "Greedy", "text": '"I found it,"'},
+            {"speaker": "Narrator", "text": "he replied angrily."},
+        ])
+
+        assert units[-1]["text"].endswith('it."')
+
+    def test_a_comma_not_left_by_a_tag_is_untouched(self):
+        """Only a dropped attribution licenses rewriting someone's punctuation."""
+        from content_machine.spoken import build_spoken_units
+
+        units = build_spoken_units([
+            {"speaker": "Greedy", "text": '"Wait, listen,"'},
+            {"speaker": "Principled", "text": '"No."'},
+        ])
+
+        assert units[0]["text"].endswith('listen,"')
+
+    def test_the_same_speaker_case_still_merges_as_before(self):
+        from content_machine.spoken import build_spoken_units, spoken_text
+
+        text = spoken_text(build_spoken_units([
+            {"speaker": "P", "text": '"Do not say I have found a purse,"'},
+            {"speaker": "Narrator", "text": "said his companion."},
+            {"speaker": "P", "text": '"Say rather we have found a purse."'},
+        ]))
+
+        assert "said his companion" not in text
+        assert "purse. Say rather" in text

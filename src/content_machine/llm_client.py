@@ -119,6 +119,17 @@ def _effective_n_ctx(cfg: dict[str, Any]) -> int:
     return max(n_ctx, max_tokens + prompt_reserve)
 
 
+
+def _is_context_corrupt(exc: BaseException) -> bool:
+    """True for a llama.cpp failure that a fresh context would not repeat.
+
+    A negative `llama_decode` return is the batch failing to run at all —
+    distinct from a model that answered badly. Retrying into the same context
+    reproduces it exactly.
+    """
+    text = f"{exc}".lower()
+    return "llama_decode returned" in text or "failed to decode" in text
+
 class LLMClient:
     """LLM backend. Default is in-process llama.cpp (GGUF); LM Studio remains optional."""
 
@@ -484,6 +495,24 @@ class LLMClient:
                     if isinstance(exc, PromptTooLargeError):
                         # Deterministic — an identical prompt cannot fit on retry.
                         raise
+                    if _is_context_corrupt(exc) and attempt < retries:
+                        # "llama_decode returned -3" is the context failing, not
+                        # the prompt: every retry then fails at the same token
+                        # position, because they all reuse the same broken
+                        # llama.cpp state. It showed up twice at plan-scenes,
+                        # after TTS and Whisper had each loaded and unloaded in
+                        # this process, and both times a fresh process planned
+                        # the identical prompt without complaint. So drop the
+                        # model and let the next attempt load a clean one.
+                        print(
+                            "  llama.cpp context is unusable "
+                            f"({exc}); reloading the model before retrying.",
+                            file=sys.stderr,
+                        )
+                        try:
+                            self._hard_unload()
+                        except Exception:  # noqa: BLE001 - the retry is the point
+                            pass
                     if attempt < retries:
                         print(
                             f"LLM JSON attempt {attempt + 1}/{retries + 1} failed "
@@ -494,6 +523,19 @@ class LLMClient:
         finally:
             if prev is not None:
                 self.max_tokens = prev
+
+    def _hard_unload(self) -> None:
+        """Drop the loaded model regardless of `unload_after_use`.
+
+        That setting is about whether to keep a model warm between stages, and
+        a warm model is exactly what is wrong here — the point is to throw the
+        broken context away and load a clean one.
+        """
+        if self.provider == "llama_cpp":
+            _unload_llama()
+            from content_machine.memory import release_accelerator_memory
+
+            release_accelerator_memory()
 
     def unload_models(self) -> None:
         """Free VRAM/RAM used by the LLM backend."""

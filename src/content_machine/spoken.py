@@ -113,6 +113,16 @@ def _join_across_tag(before: str, after: str) -> str:
     return f"{before} {head}".strip()
 
 
+
+def _close_after_tag(text: str) -> str:
+    """Turn the comma a dropped tag left behind into the full stop it needs.
+
+    A quotation that was going to be attributed ends on a comma because the tag
+    completes the sentence: '"...on us," said his companion.' Drop the tag and
+    the comma is holding open a sentence that nothing finishes.
+    """
+    return re.sub(r',(["\u201d\']?)$', r".\1", text.rstrip())
+
 def build_spoken_units(
     turns: list[dict[str, Any]],
     *,
@@ -141,8 +151,19 @@ def build_spoken_units(
                 else f"{units[-1]['text']} {text}".strip()
             )
         else:
+            # A tag was dropped and the next line belongs to someone else, so
+            # there is no merge to repair the punctuation the tag left behind.
+            # '"We are lost if they find the purse on us," said his companion.'
+            # becomes '..."on us,"' followed by a different voice — read with a
+            # trailing, rising comma where the line should land.
+            if after_tag and units:
+                units[-1]["text"] = _close_after_tag(units[-1]["text"])
             units.append({"speaker": speaker, "text": text})
         after_tag = False
+
+    if after_tag and units:
+        # The script ended on an attribution.
+        units[-1]["text"] = _close_after_tag(units[-1]["text"])
 
     for unit in units:
         unit["text"] = re.sub(r"\s+", " ", unit["text"]).strip()

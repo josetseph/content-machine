@@ -116,6 +116,19 @@ class Pod:
         return str(self.raw.get("desiredStatus") or self.raw.get("status") or "?")
 
     @property
+    def cost_per_hr(self) -> float:
+        """What this pod actually bills, from RunPod rather than from memory.
+
+        The API returns it on every pod, so there is no reason for the hourly
+        rate to ever be an estimate — and estimating it is how a run gets
+        described as costing "$2 to $3 an hour" when the dashboard says $2.12.
+        """
+        try:
+            return float(self.raw.get("costPerHr") or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    @property
     def gpu(self) -> str:
         return str(self.raw.get("machine", {}).get("gpuTypeId") or self.raw.get("gpuTypeId") or "?")
 
@@ -194,7 +207,9 @@ def create_pod(name: str | None = None) -> Pod:
     reporter.log(f"  Renting a GPU (preferring {gpus[0]})…")
     p = _api("POST", "/pods", body)
     pod = Pod(id=p["id"], name=p.get("name", "?"), raw=p)
-    reporter.log(f"  pod {pod.id} created ({pod.gpu})")
+    rate = pod.cost_per_hr
+    price = f", ${rate:.2f}/hr" if rate else ""
+    reporter.log(f"  pod {pod.id} created ({pod.gpu}{price})")
     return pod
 
 

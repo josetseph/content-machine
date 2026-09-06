@@ -839,6 +839,47 @@ def active_pod() -> "Pod | None":
     return _ACTIVE_POD
 
 
+
+def orphaned_pods() -> "list[Pod]":
+    """Pods billing on the account that this process did not rent.
+
+    A pod outlives its process whenever teardown cannot reach RunPod's API —
+    and the case where that matters most is a network outage, which is exactly
+    when the API is unreachable. One was left RUNNING that way.
+
+    The pod-side watchdog does bound it: 20 idle minutes and the container
+    stops. This is about knowing, not about rescue — twenty minutes of a rented
+    Blackwell is real money, and finding out hours later is worse than being
+    told now. Silent when the account cannot be read, because being offline is
+    not evidence that a pod is running.
+    """
+    try:
+        pods = list_pods()
+    except Exception:  # noqa: BLE001 - never let a warning break a run
+        return []
+    mine = active_pod()
+    mine_id = mine.id if mine is not None else None
+    return [p for p in pods if p.id != mine_id and p.status.upper() == "RUNNING"]
+
+
+def warn_about_orphans() -> list[str]:
+    """Report pods left billing by an earlier run. Returns their ids."""
+    orphans = orphaned_pods()
+    if not orphans:
+        return []
+    reporter = current_reporter()
+    reporter.log(
+        f"  ⚠ {len(orphans)} pod(s) already billing on this account, rented by "
+        "something other than this run:"
+    )
+    for pod in orphans:
+        reporter.log(f"      {pod.id}  {pod.gpu}")
+    reporter.log(
+        "    If no other run owns them they are orphans — a teardown that "
+        "could not reach the API. Release with: content-machine remote down "
+        "--all"
+    )
+    return [p.id for p in orphans]
 def comfy_root() -> str:
     return str(runpod_cfg().get("comfy_dir") or "/workspace/ComfyUI")
 

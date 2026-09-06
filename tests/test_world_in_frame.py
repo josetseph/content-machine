@@ -117,3 +117,47 @@ def test_the_planner_is_asked_for_it_and_told_why():
 
     assert '"world"' in rules, "the field has to be in the schema it returns"
     assert "flinching at an empty road" in rules
+
+
+class TestTheFieldStaysReservedForRealAdditions:
+    """First time out, six of eight shots filled `world` with scenery.
+
+    "a dusty dirt road stretching toward a flat horizon under an open sky" is
+    the location — which already has its own reference image, and is the one
+    thing this field is not for. Harmless, but it dilutes the block on the two
+    shots that genuinely needed it.
+    """
+
+    def test_empty_is_named_as_the_normal_answer(self):
+        from content_machine.llm_instructions import MOTION_BLOCKING_RULES as rules
+
+        world = rules[rules.index("WORLD (`world`)"):]
+        world = world[: world.index("SHOT AND LIGHTING")]
+
+        assert "MOST SHOTS HAVE NOTHING HERE" in world
+        assert "Empty string is the normal answer" in world
+
+    def test_restating_the_setting_is_explicitly_forbidden(self):
+        from content_machine.llm_instructions import MOTION_BLOCKING_RULES as rules
+
+        assert "Do NOT describe the setting" in rules
+        assert "already has a reference image" in rules
+
+    def test_the_actual_wrong_answer_is_quoted_back(self):
+        """The rule names the sentence the planner really wrote, not a
+        hypothetical one."""
+        from content_machine.llm_instructions import MOTION_BLOCKING_RULES as rules
+
+        assert "dusty dirt road stretching toward an open horizon" in rules
+
+    def test_a_test_for_deciding_is_given_not_just_a_prohibition(self):
+        from content_machine.llm_instructions import MOTION_BLOCKING_RULES as rules
+
+        assert "delete your sentence and lose nothing" in rules
+
+    def test_the_case_it_exists_for_is_still_there(self):
+        """Tightening must not talk the planner out of the mob."""
+        from content_machine.llm_instructions import MOTION_BLOCKING_RULES as rules
+
+        assert "flinching at an empty road" in rules
+        assert "raised clubs" in rules

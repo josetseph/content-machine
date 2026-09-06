@@ -514,6 +514,14 @@ def run_pipeline(
     from content_machine.config import check_model_paths
 
     check_model_paths()
+    # A pod that outlived an earlier run is billing right now. Say so before
+    # this run rents another beside it.
+    from content_machine.targets import active_target
+
+    if active_target().remote:
+        from content_machine.remote import warn_about_orphans
+
+        warn_about_orphans()
     print(f"=== pipeline start ({motion_mode}, images={backend_name}) ===", flush=True)
     initialize_project(project_dir, force=force)
     # Characters before voice so dialogue speaker naming has a known cast list.

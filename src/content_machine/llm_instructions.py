@@ -655,7 +655,8 @@ MOTION_BLOCKING_RULES = (
     '"elevation": "ground-level|raised|high-above", '
     '"facing": "...", "gaze": "...", "anchor": "..."}],\n'
     '  "shot": "shot size and camera height",\n'
-    '  "lighting": "direction and quality"\n'
+    '  "lighting": "direction and quality",\n'
+    '  "world": "what else is in frame besides the cast"\n'
     "}\n"
     "\n"
     "BLOCKING (this is what stops the wrong character performing the action):\n"
@@ -677,6 +678,12 @@ MOTION_BLOCKING_RULES = (
     "B' — not by character name alone. The letter is bound to a position the model can see, "
     "which a name is not.\n"
     "- Every letter you use must exist in `blocking`.\n"
+    "\n"
+    "WORLD (`world`) — what is in frame that is NOT a lettered figure:\n"
+    "- The staging describes the whole picture, but `blocking` only carries the named cast and the location reference only carries what is permanently there. Everything else the staging puts in this shot goes here: an approaching mob, a cart, a herd, smoke, rain, a fallen tree.\n"
+    "- Write it so it can be drawn — what it is, where in frame, how far away, and what it is doing: 'a dozen figures with raised clubs come up the road in the far distance at screen-left, silhouetted and hazy with dust'.\n"
+    "- One run's staging said 'in the distance, a blurred silhouette of an angry mob carrying clubs approaches' and the shot rendered two men flinching at an empty road, because the mob had nowhere to be written down. If the staging puts something in the picture, put it here.\n"
+    "- Empty string when the cast and the place are the whole shot.\n"
     "\n"
     "SHOT AND LIGHTING (the still used to decide these; now you do):\n"
     "- `shot`: size and camera height — 'wide two-shot, eye level', 'medium close-up, slightly "

@@ -461,6 +461,7 @@ def _assemble_beat(
         # From the scene, not the model: the scene is already bound to a bible
         # location and the beat only needs to carry it to the render.
         location=_clean(getattr(scene, "location", "")),
+        world=_clean(detail.get("world")),
     )
     # `continuity` is read twice — by the next shot's payload and by this
     # shot's render prompt — and a handle means something different in each.

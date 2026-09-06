@@ -607,6 +607,15 @@ def canonical_character(name: str, known: "dict[str, Any] | set[str]") -> str:
     return name
 
 
+
+def _sentence_case(text: str) -> str:
+    """Capitalise and terminate a fragment the model wrote as a clause."""
+    text = " ".join(str(text or "").split()).strip()
+    if not text:
+        return ""
+    text = text[0].upper() + text[1:]
+    return text if text[-1] in ".!?" else text + "."
+
 def build_ref_prompt(
     beat: "MotionBeat",
     *,
@@ -677,6 +686,18 @@ def build_ref_prompt(
             "the same place in every shot set there, so match its ground, "
             "vegetation, structures, materials and time of day exactly. It is "
             "shown empty; the figures above are placed into it."
+        )
+
+    # What is in the shot that is neither cast nor permanent scenery. The plate
+    # holds the place and `blocking` holds the lettered figures, so without
+    # this there is nowhere to say "and a mob is coming up the road" — and a
+    # shot staged around an approaching crowd rendered an empty road.
+    world = " ".join(str(getattr(beat, "world", "") or "").split()).strip()
+    if world:
+        blocks.append(
+            "ALSO IN FRAME\n"
+            f"{_sentence_case(world)} This is part of the picture, not "
+            "background information: draw it where it is described."
         )
 
     # --- the shot, in the order it plays ------------------------------------

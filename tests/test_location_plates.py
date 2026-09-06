@@ -235,3 +235,22 @@ def test_regenerating_one_character_does_not_redraw_every_place(tmp_path, monkey
     plates.generate_plates(tmp_path, force=True, only="The Fox")
 
     assert submitted["filenames"] == ["plate_the_fox"]
+
+
+def test_show_shot_prints_the_shot_the_renderer_sends(tmp_path):
+    """The command's whole promise is fidelity — its docstring says it prints
+    'the exact prompt one beat will be rendered from'. It was building the shot
+    without the location plate, so the one reference holding the background
+    still was missing from the thing you inspect to check the background."""
+    import inspect
+
+    from content_machine import cli
+
+    src = inspect.getsource(cli.show_shot_cmd.callback)
+
+    assert "load_location_map" in src, (
+        "an inspector that shows a different prompt than the renderer is worse "
+        "than no inspector"
+    )
+    call = src[src.index("_shot_for("):]
+    assert "load_location_map(project_dir)" in call[: call.index(")\n")+2]

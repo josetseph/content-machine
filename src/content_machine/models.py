@@ -192,6 +192,12 @@ class MotionBeat(BaseModel):
     # background described in prose is re-invented every shot, which is how one
     # run cut between a forest and a street.
     location: str = ""
+    # What is in this shot besides the cast and the permanent place: a mob on
+    # the road, a cart, smoke, weather. The location plate holds what is always
+    # there and `blocking` holds the lettered figures; everything else in frame
+    # had nowhere to live, so a scene that described "a blurred silhouette of
+    # an angry mob carrying clubs" rendered two men flinching at an empty road.
+    world: str = ""
     # What is already true when this shot opens, carried from the shot before:
     # who is holding what, what is caught in what, what has already been done.
     # Without it every shot is planned in isolation and the model re-invents the

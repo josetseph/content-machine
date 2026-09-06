@@ -745,6 +745,7 @@ def show_shot_cmd(project_dir: Path, scene_id: int, profile: str | None) -> None
     """
     bind_project_profile(project_dir, profile)
     from content_machine.lipsync import prepare_lip_sync
+    from content_machine.locations import load_location_map
     from content_machine.motion_planner import load_motion_plan
     from content_machine.plates import load_plate_map
     from content_machine.video_client import _shot_for
@@ -757,7 +758,16 @@ def show_shot_cmd(project_dir: Path, scene_id: int, profile: str | None) -> None
     # Built exactly as the renderer builds it, lip sync included, so what this
     # prints is what the model is actually sent.
     voices = prepare_lip_sync(project_dir, [beat]).get(scene_id)
-    shot = _shot_for(beat, project_dir, load_plate_map(project_dir), voices)
+    # Every argument the renderer passes, including the location plate — this
+    # command's whole promise is that what it prints is what gets sent, and it
+    # was quietly dropping the reference that holds the background still.
+    shot = _shot_for(
+        beat,
+        project_dir,
+        load_plate_map(project_dir),
+        voices,
+        load_location_map(project_dir),
+    )
     click.echo(shot.prompt)
     if shot.plates:
         click.echo("\n--- REFERENCES ---")

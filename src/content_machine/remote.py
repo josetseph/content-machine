@@ -526,7 +526,18 @@ def provision_log(pod: Pod, lines: int = 25) -> str:
 # on every machine, so the only thing being bought is download time.
 _SLOW_LINK_AFTER = 300.0   # seconds before judging — early rates are noisy
 _SLOW_LINK_TRIES = 3       # machines to try before concluding it is not the pod
+# Default floor. Overridable as runpod.min_link_mb_s, which the give-up
+# message has always told people to raise — while nothing read it, so the only
+# mention of the setting in the whole codebase was the advice to change it.
 _SLOW_LINK_MB_S = 25.0
+
+
+def slow_link_floor() -> float:
+    """MB/s below which a pod is handed back, from config."""
+    try:
+        return float(runpod_cfg().get("min_link_mb_s", _SLOW_LINK_MB_S))
+    except (TypeError, ValueError):
+        return _SLOW_LINK_MB_S
 # Below this, `models/` holds setup scaffolding rather than weights, and
 # dividing it by elapsed time measures how long pip took, not the link.
 _WEIGHTS_STARTED_MB = 2048.0
@@ -609,7 +620,8 @@ def wait_comfy(port: int | None = None, timeout: float = 2400.0, pod: Pod | None
             # of waiting fixes a link. Give it back and rent another.
             if pod is not None and time.time() - started > _SLOW_LINK_AFTER:
                 rate = _download_rate(pod, time.time() - started)
-                if rate is not None and rate < _SLOW_LINK_MB_S:
+                floor = slow_link_floor()
+                if rate is not None and rate < floor:
                     # Two decimals below 1 MB/s. "%.0f" printed every slow
                     # link as a flat "0 MB/s", which is indistinguishable from
                     # the probe reading nothing at all — and that ambiguity
@@ -618,9 +630,9 @@ def wait_comfy(port: int | None = None, timeout: float = 2400.0, pod: Pod | None
                     shown = f"{rate:.2f}" if rate < 1 else f"{rate:.0f}"
                     raise SlowPodError(
                         f"This pod is pulling weights at {shown} MB/s, against "
-                        f"a {_SLOW_LINK_MB_S:.0f} MB/s floor. At that rate "
-                        "provisioning alone costs hours of billed time. "
-                        "Renting a different machine."
+                        f"a {floor:.0f} MB/s floor. At that rate provisioning "
+                        "alone costs hours of billed time. Renting a "
+                        "different machine."
                     )
     detail = provision_log(pod) if pod is not None else ""
     raise RemoteError(

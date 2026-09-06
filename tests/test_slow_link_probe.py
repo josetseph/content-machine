@@ -106,7 +106,7 @@ def test_only_a_known_rate_can_condemn_a_pod():
 
     src = inspect.getsource(remote.wait_comfy)
 
-    assert "rate is not None and rate < _SLOW_LINK_MB_S" in src
+    assert "rate is not None" in src and "rate < floor" in src
 
 
 def test_a_crawling_link_does_not_report_as_a_flat_zero():
@@ -120,6 +120,43 @@ def test_a_crawling_link_does_not_report_as_a_flat_zero():
     assert 'f"{rate:.2f}" if rate < 1' in src, (
         "sub-1 MB/s rates need decimals to be distinguishable from zero"
     )
-    assert "_SLOW_LINK_MB_S:.0f} MB/s floor" in src, (
+    assert "floor:.0f} MB/s floor" in src, (
         "the message should say what it is being measured against"
     )
+
+
+class TestTheFloorIsRealAdvice:
+    """The give-up message has always ended "…or raise runpod.min_link_mb_s".
+
+    Nothing read that setting. The only mention of it in the codebase was the
+    sentence telling people to change it — so the one lever offered to someone
+    whose every candidate pod is being rejected did nothing at all.
+    """
+
+    def test_the_setting_the_error_names_is_read(self, monkeypatch):
+        monkeypatch.setattr(remote, "runpod_cfg", lambda: {"min_link_mb_s": 8})
+
+        assert remote.slow_link_floor() == 8.0
+
+    def test_it_falls_back_to_the_measured_default(self, monkeypatch):
+        monkeypatch.setattr(remote, "runpod_cfg", lambda: {})
+
+        assert remote.slow_link_floor() == remote._SLOW_LINK_MB_S
+
+    def test_a_nonsense_value_does_not_break_a_rental(self, monkeypatch):
+        monkeypatch.setattr(remote, "runpod_cfg", lambda: {"min_link_mb_s": "fast"})
+
+        assert remote.slow_link_floor() == remote._SLOW_LINK_MB_S
+
+    def test_the_config_ships_the_key_the_message_names(self):
+        from content_machine.config import load_config
+
+        assert "min_link_mb_s" in (load_config().get("runpod") or {})
+
+    def test_the_judgement_uses_the_configured_floor(self):
+        import inspect
+
+        src = inspect.getsource(remote.wait_comfy)
+
+        assert "floor = slow_link_floor()" in src
+        assert "rate < floor" in src

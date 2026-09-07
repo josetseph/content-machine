@@ -97,7 +97,7 @@ def test_it_does_not_displace_the_setting_or_the_cast():
 
     assert shot.plates[0] == PLACE["The Road"]
     assert "<Picture 1> is the place" in shot.prompt
-    assert "<Picture 2> defines The Greedy Traveler" in shot.prompt
+    assert "<Picture 2> is The Greedy Traveler" in shot.prompt
 
 
 def test_the_world_survives_a_shot_with_no_location_plate():

@@ -13,6 +13,7 @@ from content_machine.characters import (
     load_character_prompt_map,
 )
 from content_machine.timing import slugify
+from content_machine.config import load_config
 from content_machine.models import (
     ImageJob,
     MotionBeat,
@@ -650,6 +651,10 @@ def build_ref_prompt(
 
     # Read before the cast block, which mentions it when there is one.
     world = " ".join(str(getattr(beat, "world", "") or "").split()).strip()
+    describe_plated = bool(
+        ((load_config().get("video") or {}).get("motion") or {})
+        .get("describe_plated_characters", False)
+    )
 
     # --- who is who, and what each reference is for -------------------------
     picture_of: dict[str, int] = {}
@@ -670,13 +675,31 @@ def build_ref_prompt(
                 ordered.append(Path(plate))
                 picture_of[who] = len(ordered)  # 1-based; the place may be #1
             n = picture_of[who]
-            state = f" {fig.anchor}." if getattr(fig, "anchor", "") else ""
-            subjects.append(
-                f"<Picture {n}> defines {label} ({speaker_of[fig.handle]}): {anchor}"
-                f"{state} 100% matches the reference — it is the source of truth "
-                "for face, body, proportions, markings, what it wears (including "
-                "wearing nothing) and whether it stands on two legs or four."
+            held = " ".join(str(getattr(fig, "anchor", "") or "").split())
+            state = f" {held[:1].upper()}{held[1:]}." if held else ""
+            role = (
+                f"<Picture {n}> is {label} ({speaker_of[fig.handle]}) — the only "
+                "source for their face, body, proportions, markings, clothing "
+                "and stance. Match it exactly."
             )
+            # The sheet prose is redundant beside the plate, and every guide for
+            # this class of model says so in the same terms: MiniMax's own —
+            # "avoid re-describing the source image, which already establishes
+            # appearance, clothing, and environment; spend those words on
+            # movement instead" — and Alter's, which lists describing a
+            # referenced character among its five beginner mistakes, because
+            # "describing it on top creates conflicts that distort the result".
+            # Kept behind a flag because it is a claim about H3 we have not
+            # measured ourselves, and reverting has to be one line.
+            if describe_plated and anchor:
+                role = (
+                    f"<Picture {n}> defines {label} ({speaker_of[fig.handle]}): "
+                    f"{anchor} 100% matches the reference — it is the source of "
+                    "truth for face, body, proportions, markings, what it wears "
+                    "(including wearing nothing) and whether it stands on two "
+                    "legs or four."
+                )
+            subjects.append(role + state)
         elif anchor:
             subjects.append(f"{label} ({speaker_of[fig.handle]}): {anchor}")
     if subjects:

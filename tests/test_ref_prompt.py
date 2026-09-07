@@ -77,8 +77,8 @@ def test_a_reference_says_what_it_defines():
     """MiniMax's first rule is that every reference gets an explicit role. The
     old document named pictures without saying what they were for."""
     prompt = _shot().prompt
-    assert "<Picture 1> defines The Stork (S1)" in prompt
-    assert "source of truth for face, body, proportions, markings" in prompt
+    assert "<Picture 1> is The Stork (S1)" in prompt
+    assert "the only source for their face, body, proportions, markings" in prompt
 
 
 def test_the_plate_is_the_authority_on_clothing_and_stance_too():
@@ -88,8 +88,8 @@ def test_the_plate_is_the_authority_on_clothing_and_stance_too():
     The plate settles both; it just never said so."""
     prompt = _shot().prompt
 
-    assert "including wearing nothing" in prompt
-    assert "stands on two legs or four" in prompt
+    assert "clothing and stance" in prompt
+    assert "Match it exactly." in prompt
 
 
 def test_identity_is_reinforced_by_anchors_not_by_the_whole_sheet():
@@ -130,7 +130,7 @@ def test_plate_order_follows_blocking_order():
         subject_motion="A lifts its head toward B and settles again.",
     )
     assert shot.plates[0] == PLATES["The Cranes"]
-    assert "<Picture 1> defines The Cranes" in shot.prompt
+    assert "<Picture 1> is The Cranes" in shot.prompt
 
 
 def test_an_unplated_figure_still_gets_named_with_its_anchor():
@@ -138,7 +138,7 @@ def test_an_unplated_figure_still_gets_named_with_its_anchor():
         blocking=[_fig("A", "The Stork"), _fig("B", "The Farmer", position="screen-right")],
         subject_motion="A turns his head toward B and blinks once.",
     )
-    assert "<Picture 1> defines The Stork" in shot.prompt
+    assert "<Picture 1> is The Stork" in shot.prompt
     assert "The Farmer (S2): A stout" in shot.prompt
 
 
@@ -287,7 +287,7 @@ def test_other_figures_are_told_to_keep_their_lips_still():
 
 
 def test_the_reference_is_declared_the_source_of_truth():
-    assert "100% matches the reference" in _shot().prompt
+    assert "Match it exactly." in _shot().prompt
 
 
 # --- one block, one job -----------------------------------------------------

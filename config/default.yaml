@@ -482,6 +482,14 @@ video:
   # MiniMax H3 reference-to-video. Every measurement behind these numbers is in
   # docs/motion-plan.md — they are load-bearing, not taste.
   motion:
+    # Whether to paste a character's appearance sheet beside their plate.
+    # False follows MiniMax's own guidance — "avoid re-describing the source
+    # image, which already establishes appearance, clothing, and environment;
+    # spend those words on movement instead" — and Alter Anime Studio's, which
+    # lists describing a referenced character among five beginner mistakes:
+    # "describing it on top creates conflicts that distort the result". The
+    # plate still gets an explicit role either way; only the prose goes.
+    describe_plated_characters: false
     # Weights. Named here rather than left in the workflow JSON so an execution
     # target can swap them without a second copy of the graph.
     unet: minimax_h3_ref2va_pruned-Q5_0.gguf

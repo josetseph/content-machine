@@ -86,8 +86,8 @@ def test_the_place_is_picture_one_and_the_cast_shift_behind_it():
     assert shot.plates[0] == PLACE, "the place must lead the reference list"
     assert shot.plates[1:] == [PLATES["The Fox"], PLATES["The Cock"]]
     assert "<Picture 1> is the place" in shot.prompt
-    assert "<Picture 2> defines The Fox" in shot.prompt
-    assert "<Picture 3> defines The Cock" in shot.prompt
+    assert "<Picture 2> is The Fox" in shot.prompt
+    assert "<Picture 3> is The Cock" in shot.prompt
 
 
 def test_without_a_place_plate_the_cast_start_at_picture_one():
@@ -96,7 +96,7 @@ def test_without_a_place_plate_the_cast_start_at_picture_one():
     shot = _shot(locations={})
 
     assert shot.plates == [PLATES["The Fox"], PLATES["The Cock"]]
-    assert "<Picture 1> defines The Fox" in shot.prompt
+    assert "<Picture 1> is The Fox" in shot.prompt
     assert "SETTING" not in shot.prompt
 
 

@@ -261,9 +261,11 @@ def _phase_encode(
         sparse = [c for c in cues if best[c.index][1] > pad_max]
         if not sparse:
             break
-        names = ", ".join(str(c.index) for c in sparse)
+        names = ", ".join(
+            f"{c.index} ({best[c.index][1] * 100:.0f}% pad)" for c in sparse
+        )
         reporter.log(
-            f"  cue(s) {names} came back mostly silence — re-rolling the seed "
+            f"  cue(s) {names} came back sparse — re-rolling the seed "
             f"({attempt}/{rerolls}). Encoding is the cheap phase; a gappy cue "
             "is not worth diffusing."
         )

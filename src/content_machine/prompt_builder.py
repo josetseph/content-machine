@@ -363,6 +363,20 @@ _PHYSICS_LOCK = (
 _EYES_SAFETY = (
     "Eyes stay engaged in what the figure is doing, with a natural blink now and then."
 )
+# Every H3 guide closes on negatives — "no text, no logos, no extra people" —
+# on the reasoning that the constraints protect the frame as much as the
+# direction fills it. These are the artefacts that survive into a finished
+# video rather than merely looking wrong in a frame: captions are burned in
+# later at a known size and position, so any lettering the model invents is
+# competing with them; and a watermark cannot be graded out.
+#
+# Distinct from the negation ban in `subject_motion`. That forbids the model
+# describing an action as something not happening, because naming it makes it
+# likelier. This is our own closing constraint, in the place the guides put it.
+_ARTEFACT_BAN = (
+    "No on-screen text, subtitles, captions, watermark, logo or signature. "
+    "No split screen, inset or picture-in-picture."
+)
 
 
 def style_medium(style: dict[str, Any]) -> str:
@@ -617,6 +631,24 @@ def _sentence_case(text: str) -> str:
     text = text[0].upper() + text[1:]
     return text if text[-1] in ".!?" else text + "."
 
+
+def _fills_the_frame() -> str:
+    """State the shape, and that the picture occupies all of it.
+
+    A model given no aspect will sometimes compose for a different one and pad
+    the difference with black. Naming the ratio is not enough on its own: the
+    bars ARE a composition it can choose, so they have to be ruled out by name.
+    """
+    from content_machine.profiles import active_profile
+
+    shape = str(getattr(active_profile(), "aspect", "") or "").strip()
+    named = f"a {shape} frame" if shape else "the frame"
+    return (
+        f"The picture fills {named} completely, edge to edge. No black bars, "
+        "no letterboxing or pillarboxing, no border, and no frame-within-the-"
+        "frame."
+    )
+
 def build_ref_prompt(
     beat: "MotionBeat",
     *,
@@ -781,6 +813,11 @@ def build_ref_prompt(
     lens: list[str] = [optics_for(beat.shot)]
     if camera or framing:
         lens.append(" ".join(x for x in (f"{camera}." if camera else "", framing) if x))
+    # Nothing used to state the output shape. The landscape profile's framing
+    # clause was an empty string, so a 16:9 render was given no shape at all —
+    # and one clip came back as a square picture with 268px of hard black down
+    # each side, which reads as a 4:3 shot dropped into a widescreen video.
+    lens.append(_fills_the_frame())
     blocks.append("CAMERA\n" + " ".join(x for x in lens if x))
 
     if beat.lighting:
@@ -824,7 +861,7 @@ def build_ref_prompt(
 
     blocks.append(
         "CONSTRAINTS\n"
-        + " ".join((_PHYSICS_LOCK, _EYES_SAFETY, _FORMAT_LOCK))
+        + " ".join((_PHYSICS_LOCK, _EYES_SAFETY, _FORMAT_LOCK, _ARTEFACT_BAN))
     )
 
 

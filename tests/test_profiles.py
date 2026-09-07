@@ -90,7 +90,9 @@ def test_vertical_profile_carries_framing_guidance():
     shorts = set_active_profile("shorts")
     assert shorts.vertical
     assert "9:16" in shorts.framing
-    assert not set_active_profile("landscape").framing
+    # Landscape used to be "", on the assumption 16:9 needs no saying. The
+    # model has no default: one clip came back square with hard black bars.
+    assert "16:9" in set_active_profile("landscape").framing
 
 
 def test_listing_marks_the_active_profile():

@@ -73,13 +73,15 @@ def test_every_surviving_shot_clears_the_floor():
 
 
 def test_the_configured_pacing_lands_in_the_researched_range():
-    """3-10s is where AI video stays coherent; 5-15s is narrated storytelling."""
+    """MiniMax H3 documents clips of roughly 5-15s, which is also where
+    narrated storytelling sits. We had a 3s floor, so a third of one run's
+    shots were below what the engine is tuned for."""
     from content_machine.config import load_config
 
     cfg = load_config()["scene_planner"]
     per_min = cfg["max_scenes_per_minute"]
     nominal = 60.0 / per_min
     assert 5.0 <= nominal <= 10.0, f"{per_min}/min puts a shot at {nominal:.1f}s"
-    assert cfg["min_hold_sec"] >= 3.0, "below 3s the model cannot complete a movement"
-    assert cfg["max_hold_sec"] <= 12.0, "beyond ~10s coherence degrades"
+    assert cfg["min_hold_sec"] >= 5.0, "below H3's documented floor"
+    assert cfg["max_hold_sec"] <= 15.0, "beyond H3's documented ceiling"
     assert cfg["min_hold_sec"] < cfg["max_hold_sec"]

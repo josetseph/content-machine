@@ -273,12 +273,13 @@ alignment:
 scene_planner:
   # Shots per minute of narration. At 20 a 1.7 minute story planned 37 shots —
   # a cut every 3 seconds, which is commercial pacing, not storytelling pacing.
-  # Narrated storytelling runs 5-15s per shot with a new visual beat every 5-7s;
-  # coherent AI video sits at 3-10s. 9/min puts a shot near 7s, inside both.
+  # Narrated storytelling runs 5-15s per shot with a new visual beat every 5-7s,
+  # and MiniMax H3 is documented for clips of roughly 5 to 15 seconds — the same
+  # window. 8/min puts a shot near 7.5s, in the middle of it.
   #
   # Fewer shots also means fewer cuts for a character or a location to change
   # across, which is where the inconsistency between shots comes from.
-  max_scenes_per_minute: 9
+  max_scenes_per_minute: 8
   # THE limit on how long one shot stays on screen, and the only editorial one.
   # Everything downstream follows it: a motion clip exists to cover its beat, so
   # this decides clip length too — the engines do not carry their own idea of
@@ -286,14 +287,18 @@ scene_planner:
   #
   # Auto-inserts mid-cues until no beat holds longer than this. null removes the
   # limit entirely and beats follow the script's own pauses.
-  max_hold_sec: 10.0
+  max_hold_sec: 15.0
   # And a floor. This used to say there deliberately was none, on the grounds
   # that a short beat only wastes frames at the cut. It does worse than that:
   # one run produced beats of 0.92s, and a clip that brief cannot show a
   # movement completing — the model rendered a fox running without travelling,
   # because there was no room to travel. A shot under this merges into the one
   # before it.
-  min_hold_sec: 3.0
+  #
+  # 5s because that is the bottom of H3's documented range. At 3s a third of one
+  # run's shots were below what the engine is tuned for, which is asking it to
+  # work outside its own spec and then judging the result.
+  min_hold_sec: 5.0
 
 character_planning:
   similarity_threshold: 0.72
@@ -440,7 +445,11 @@ video:
       ref_resolution: 1024x576
       target_seconds: 300
       end_card: true
-      framing: ""
+      framing: >-
+        Wide 16:9 composition: use the full width, place the subject off the
+        exact centre with the setting reading across the frame, and keep the
+        horizon and the action inside the middle band rather than stacked
+        vertically.
       captions:
         font_size: 48
         margin_v: 80

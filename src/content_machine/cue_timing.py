@@ -315,16 +315,16 @@ def merge_short_holds(
         windows = build_display_windows(
             resolved, audio_duration=audio_duration, lead_with_first=True
         )
-        # The first window is the opening shot and has no predecessor to merge
-        # into, so it is never dropped.
         short = [
-            i for i, (a, b) in enumerate(windows)
-            if i > 0 and (b - a) < min_hold_sec
+            i for i, (a, b) in enumerate(windows) if (b - a) < min_hold_sec
         ]
         if not short:
             return cues
         # Drop the shortest first: merging it may lift its neighbours over the
         # floor, so re-measuring each round removes fewer cues than one pass.
         worst = min(short, key=lambda i: windows[i][1] - windows[i][0])
-        cues.pop(worst)
+        # The opening shot has no predecessor to merge back into, so dropping
+        # the cue that opens it would delete the first picture. Drop the next
+        # cue instead, which merges the shot forward.
+        cues.pop(worst + 1 if worst == 0 else worst)
     return cues

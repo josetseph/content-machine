@@ -396,6 +396,14 @@ def _plan_cue_based(
             audio_duration=audio_duration,
             min_hold_sec=min_hold_sec,
         )
+        # Merging two short shots can push the result past the ceiling, so the
+        # ceiling is applied last. One run came out with a 15.9s shot this way.
+        cue_texts = split_long_holds(
+            cue_texts,
+            aligned.words,
+            audio_duration=audio_duration,
+            max_hold_sec=max_hold_sec,
+        )
         resolved = resolve_cues(cue_texts, aligned.words)
         windows = build_display_windows(
             resolved, audio_duration=audio_duration, lead_with_first=True

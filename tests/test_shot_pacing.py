@@ -85,3 +85,31 @@ def test_the_configured_pacing_lands_in_the_researched_range():
     assert cfg["min_hold_sec"] >= 5.0, "below H3's documented floor"
     assert cfg["max_hold_sec"] <= 15.0, "beyond H3's documented ceiling"
     assert cfg["min_hold_sec"] < cfg["max_hold_sec"]
+
+
+def test_the_opening_shot_is_held_to_the_floor_too():
+    """It used to be exempt: merge_short_holds skipped index 0 because there is
+    no predecessor to merge into. So a run opened on a 3.0s shot under a 5.0s
+    floor. Dropping the NEXT cue merges the opener forward instead."""
+    words = _words(40)
+    cues = ["w0", "w4", "w20"]          # 2.0s, 8.0s, then the rest
+
+    out = merge_short_holds(cues, words, audio_duration=20.0, min_hold_sec=5.0)
+
+    assert out[0] == "w0", "the first picture must survive"
+    assert "w4" not in out, "the cue that ended the short opener is the one to go"
+
+
+def test_merging_shorts_cannot_leave_a_shot_over_the_ceiling():
+    """The ceiling ran before the floor, and merging two shorts can exceed it.
+    One run produced a 15.9s shot against a 15.0s max."""
+    import inspect
+
+    from content_machine import scene_planner
+
+    src = inspect.getsource(scene_planner)
+    first = src.index("cue_texts = split_long_holds")
+    merge = src.index("cue_texts = merge_short_holds")
+    last = src.rindex("cue_texts = split_long_holds")
+
+    assert first < merge < last, "the ceiling must also be applied after merging"

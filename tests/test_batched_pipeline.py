@@ -155,7 +155,10 @@ def test_generate_all_images_batches_scenes_and_thumbnail(tmp_path: Path) -> Non
     assert got_thumb == thumb_path
 
 
-def test_run_pipeline_uses_batched_helpers(tmp_path: Path) -> None:
+def test_run_pipeline_uses_batched_helpers(tmp_path: Path, monkeypatch) -> None:
+    # The preflight reads real model paths; this test does not need the NAS.
+    import content_machine.config as _cfg
+    monkeypatch.setattr(_cfg, "check_model_paths", lambda *a, **k: None)
     paths.ensure_project(tmp_path)
     video = paths.video(tmp_path)
     order: list[str] = []

@@ -412,6 +412,16 @@ def _plan_one_beat(
                 has_cast=bool(scene.characters),
                 strict=attempt < 3,
             )
+            # Instructions alone have failed this twice, in both directions:
+            # eight pushes of nine, then six statics of six. A repeat is
+            # cheap to see and cheap to reject.
+            if attempt < 3 and previous is not None and beat.camera:
+                if beat.camera.strip().lower() == (previous.camera or "").strip().lower():
+                    raise RuntimeError(
+                        f"camera repeats the previous shot ({beat.camera!r}). "
+                        "Pick a different move — a video whose camera never "
+                        "changes reads as a slideshow."
+                    )
             break
         except (RuntimeError, ValueError, TypeError) as exc:
             last_error = exc

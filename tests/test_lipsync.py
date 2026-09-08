@@ -433,3 +433,79 @@ def test_the_manifest_records_exact_turn_boundaries():
     assert stork["start"] == pytest.approx(1.12, abs=0.001)
     # then 0.5 + gap + 0.5.
     assert stork["end"] == pytest.approx(2.24, abs=0.001)
+
+
+def _two_speaker_shot():
+    """A shot where B speaks first and A answers."""
+    from types import SimpleNamespace
+
+    from content_machine.models import FigureBlocking, MotionBeat
+    from content_machine.prompt_builder import build_ref_prompt
+
+    beat = MotionBeat(
+        scene_id=2, start=0.0, end=8.0, seconds=8.0, frames=192,
+        subject_motion="A turns his head toward B and answers him flatly.",
+        camera="slow pan right", shot="wide two-shot, eye level",
+        hold="both keep their footing.", lighting="midday sun",
+        ambience="wind", effects="cloth",
+        blocking=[
+            FigureBlocking(handle="A", character="The Greedy Traveler",
+                           position="screen-left", facing="screen-right"),
+            FigureBlocking(handle="B", character="The Principled Traveler",
+                           position="screen-right", facing="screen-left"),
+        ],
+    )
+    voice = [
+        SimpleNamespace(handle="A", track="/t/a.wav", line="I am going to keep it",
+                        start=3.4, ends=6.8),
+        SimpleNamespace(handle="B", track="/t/b.wav", line="share alike the fortunes",
+                        start=0.3, ends=3.1),
+    ]
+    return build_ref_prompt(
+        beat, style={"medium": "2D cel", "style_prompt": "flat"},
+        characters={"The Greedy Traveler": "stout", "The Principled Traveler": "tall"},
+        plates={}, voice=voice,
+    )
+
+
+def test_two_lines_are_not_each_called_the_only_line():
+    """The clause was emitted per cue, so a two-speaker shot asserted it of
+    both — then added that everyone else listens in silence. The model was
+    told B was silent while B was handed a line, and the wrong mouth moved."""
+    prompt = _two_speaker_shot().prompt
+
+    assert prompt.count("It is the only thing said in this shot") == 0
+    assert "Each figure's lips move only for their own line" in prompt
+
+
+def test_speakers_are_listed_in_the_order_they_speak():
+    """One shot listed A before B while B spoke 3.1s earlier."""
+    shot = _two_speaker_shot()
+
+    assert shot.prompt.index("B (S2) speaks") < shot.prompt.index("A (S1) speaks")
+    assert shot.audios[0].name == "b.wav", "audio numbering follows the same order"
+
+
+def test_a_single_speaker_still_gets_the_stronger_wording():
+    from types import SimpleNamespace
+
+    from content_machine.models import FigureBlocking, MotionBeat
+    from content_machine.prompt_builder import build_ref_prompt
+
+    beat = MotionBeat(
+        scene_id=1, start=0.0, end=5.0, seconds=5.0, frames=120,
+        subject_motion="A lifts the purse and grins at it.",
+        camera="locked-off static", shot="medium, eye level",
+        hold="the purse keeps its shape.", lighting="sun",
+        ambience="wind", effects="cloth",
+        blocking=[FigureBlocking(handle="A", character="The Greedy Traveler",
+                                 position="screen-centre", facing="camera")],
+    )
+    voice = [SimpleNamespace(handle="A", track="/t/a.wav", line="how lucky I am",
+                             start=0.2, ends=3.0)]
+    prompt = build_ref_prompt(
+        beat, style={"medium": "2D cel", "style_prompt": "flat"},
+        characters={"The Greedy Traveler": "stout"}, plates={}, voice=voice,
+    ).prompt
+
+    assert "It is the only thing said in this shot" in prompt

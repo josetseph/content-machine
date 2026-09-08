@@ -833,6 +833,10 @@ def build_ref_prompt(
 
     if voice:
         spoken_lines: list[str] = []
+        # Playback order, not blocking order. One shot listed A before B while
+        # B spoke first, 3.4s before A opened his mouth.
+        voice = sorted(voice, key=lambda c: float(getattr(c, "start", 0.0) or 0.0))
+        solo = len(voice) == 1
         for i, cue in enumerate(voice, start=1):
             audios.append(Path(cue.track))
             sid = speaker_of.get(cue.handle, f"S{i}")
@@ -842,10 +846,18 @@ def build_ref_prompt(
                 float(getattr(cue, "start", 0.0) or 0.0),
                 float(getattr(cue, "ends", 0.0) or 0.0),
             )
+            # "It is the only thing said in this shot" was emitted once per
+            # cue, so a two-speaker shot asserted it of both lines and then
+            # added that everyone else listens in silence. The model was told
+            # B was silent while B was handed a line, and the wrong mouth moved.
+            owns = (
+                "It is the only thing said in this shot:"
+                if solo
+                else "That is their only line here, and no one else speaks it:"
+            )
             spoken_lines.append(
                 f"{cue.handle} ({sid}) speaks with natural lip movement, matching "
-                f"<Audio {i}> in timbre and pace. {when}. It is the only thing "
-                f"said in this shot:{spoken}"
+                f"<Audio {i}> in timbre and pace. {when}. {owns}{spoken}"
             )
         # Lips still when not speaking, and no invented voices. Both are in the
         # guidance verbatim, and both are failures we have seen: a mouth moving
@@ -854,6 +866,11 @@ def build_ref_prompt(
         spoken_lines.append(
             "Every other figure listens in silence with still lips, and no "
             "offscreen or additional voice is heard."
+            if solo
+            else "Those are the only lines in this shot and they are spoken in "
+            "that order. Each figure's lips move only for their own line and "
+            "stay closed and still while the other speaks. No one else speaks, "
+            "and no offscreen or additional voice is heard."
         )
         blocks.append("DIALOGUE\n" + " ".join(spoken_lines))
     else:

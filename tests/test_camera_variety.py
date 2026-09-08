@@ -75,14 +75,16 @@ def test_the_first_shot_has_no_previous_lens_to_avoid(tmp_path):
     assert "previous_shot" not in payload
 
 
-def test_static_leads_the_camera_options_now():
-    """The model takes the first item. It should be the one that is 'very often
-    the right answer', not the one that reads as a slow creep when repeated."""
+def test_no_camera_move_is_privileged_as_the_default():
+    """Leading with one and calling it the default is how the model picks it
+    every time. That happened twice: 'slow push in' eight of nine, then
+    'locked-off static' six of six."""
     rules = MOTION_PLANNING_RULES
     camera = rules[rules.index("CAMERA (what the lens does)"):]
     camera = camera[: camera.index("HOLD (what must NOT change)")]
 
-    assert camera.index("Locked-off static") < camera.index("slow push in")
+    assert "is the default" not in camera
+    assert "not a default to fall back on" in camera
 
 
 def test_the_planner_is_told_not_to_repeat_the_previous_move():
@@ -91,4 +93,5 @@ def test_the_planner_is_told_not_to_repeat_the_previous_move():
     assert "camera_was" in rules, (
         "the payload field and the rule that uses it have to agree by name"
     )
-    assert "must not repeat it" in rules
+    assert "MUST NOT use `camera_was`" in rules
+    assert "shot_was" in rules, "camera height repeated too, all six at eye level"

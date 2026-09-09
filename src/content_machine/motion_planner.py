@@ -872,22 +872,30 @@ def motion_render_estimate(plan: MotionPlan) -> str:
     scene: eleven long clips and fifteen short ones can be the same render, and
     a per-clip figure says otherwise.
 
-    The rates are measured for local (86.8 min for a 73-frame clip at 1024x576)
-    and extrapolated for remote from a published benchmark, so remote is
-    labelled as an estimate rather than presented as one.
+    Both rates are measured: local at 86.8 min for a 73-frame clip at
+    1024x576, remote at 7.03 s/frame across two runs of 1305 and 1322 frames.
+
+    This is the RENDER only. Provisioning, the image batch and music are the
+    rest of the rental — see content_machine.estimate for the whole run.
     """
     from content_machine.targets import active_target
 
     frames = sum(int(b.frames) for b in plan.beats)
     target = active_target()
     if target.remote:
-        # 1344x768, 50 steps, scaled from the RTX 5090 baseline. Unverified.
-        minutes = frames * 8.71 / 60.0
-        note = "estimated"
+        # 7.03 s/frame, measured twice on an RTX PRO 6000 Blackwell: 1305
+        # frames in 2h33m and 1322 in 2h35m. The old 8.71 was extrapolated
+        # from a published 5090 benchmark and ran 24% high.
+        from content_machine.estimate import SECONDS_PER_FRAME
+
+        minutes = frames * SECONDS_PER_FRAME / 60.0
+        note = "measured"
     else:
         minutes = frames * (86.8 / 73.0)
         note = "measured"
     return (
         f"{len(plan.beats)} clips, {plan.total_seconds:.0f}s of video, "
-        f"{frames} frames — roughly {minutes / 60:.1f} h on {target.name} ({note})"
+        f"{frames} frames — roughly {minutes / 60:.1f} h of render on "
+        f"{target.name} ({note}; excludes provisioning, images and music — "
+        f"see preview-duration)"
     )

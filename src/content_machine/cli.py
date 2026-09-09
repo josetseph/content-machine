@@ -150,13 +150,14 @@ def align(project_dir: Path, proportional: bool, force: bool) -> None:
 @main.command("preview-duration")
 @click.argument("project_dir", type=click.Path(exists=True, file_okay=False, path_type=Path))
 def preview_duration_cmd(project_dir: Path) -> None:
-    """Estimate script narration duration from word count (no alignment output)."""
+    """Estimate video length, wall-clock time and GPU cost from the script."""
+    from content_machine.estimate import estimate_run
+
     info = preview_script_duration(project_dir)
-    click.echo(
-        f"Words: {info['word_count']} @ {info['words_per_minute']} wpm → "
-        f"~{info['estimated_seconds']}s ({info['estimated_minutes']} min), "
-        f"{info['sentence_count']} sentences"
-    )
+    est = estimate_run(int(info["word_count"]))
+    click.echo(f"{info['sentence_count']} sentences")
+    for line in est.lines():
+        click.echo(line)
 
 
 @main.command("fetch-wattpad")

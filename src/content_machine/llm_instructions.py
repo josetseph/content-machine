@@ -1,6 +1,6 @@
 """Shared instructions for LLM planning stages (characters, scenes, thumbnails).
 
-Image positives are full Z-Image 6-part prompts written by plan-scenes / plan-thumbnail.
+Image positives are full six-part prompts written by plan-scenes / plan-thumbnail.
 Character appearance lives in characters/*.yaml and is injected via [token] substitution.
 """
 
@@ -31,10 +31,11 @@ POSITIVE_ONLY_RULES = (
 )
 
 STILL_IMAGE_CONTEXT = (
-    "You are planning STILL IMAGES for a YouTube video — one picture per scene, "
-    "not video clips, not animation, not motion. Each output is a single text-to-image prompt "
-    "for one frame. start/end are how long that picture stays on screen "
-    "while narration plays."
+    "You are composing ONE frame per scene: who is in it, where they stand, how it "
+    "is framed and lit. Whether that frame is held as a still or animated into a "
+    "clip is decided downstream — describe the composed picture, not what it "
+    "does over time. start/end are how long the scene owns the screen while the "
+    "narration plays."
 )
 
 CHARACTER_SUBJECT_GROUPING = (
@@ -57,9 +58,9 @@ CHARACTER_SUBJECT_GROUPING = (
 )
 
 Z_IMAGE_SIX_PART_RULES = (
-    "Z-IMAGE 6-PART POSITIVE PROMPT (mandatory — write the FULL prompt every time):\n"
+    "SIX-PART POSITIVE PROMPT (mandatory — write the FULL prompt every time):\n"
     "Build `positive_prompt` with EXPLICIT labeled blocks in this exact order "
-    "(match the Z-Image template — labels help the model bind attributes correctly):\n"
+    "(match the six-part template — labels help the model bind attributes correctly):\n"
     "\n"
     "1. Subject:\n"
     "   - Named characters: CHARACTER A/B/C lines (see CHARACTER SUBJECT GROUPING).\n"
@@ -167,7 +168,7 @@ Z_IMAGE_PROMPT_RULES = (
 SCENE_IMAGE_FIELD_GUIDE = (
     "Field meanings for the scene detail object:\n"
     "- characters = canonical names visible in this still (not tokens).\n"
-    "- positive_prompt = FULL labeled Z-Image 6-part positive (1. Subject … 6. Constraints) "
+    "- positive_prompt = FULL labeled six-part positive (1. Subject … 6. Constraints) "
     "with Character A/B lines and [tokens] in Subject.\n"
     "- Do NOT return negative_prompt (unused for turbo backends).\n"
     "Do NOT return short staging-only `action` as a substitute for positive_prompt.\n"
@@ -462,7 +463,7 @@ THUMBNAIL_PLANNING_RULES = (
     '  "curiosity_gap": "one sentence: what the frame withholds",\n'
     '  "typography": "how the lettering is designed and placed — see TYPOGRAPHY",\n'
     '  "characters": ["canonical names that appear in this thumbnail"],\n'
-    '  "image_prompt": "full Z-Image 6-part positive prompt"\n'
+    '  "image_prompt": "full six-part positive prompt"\n'
     "}\n"
     f"{THUMBNAIL_CRAFT_RULES}"
     f"{THUMBNAIL_TREATMENT_RULES}"
@@ -566,7 +567,7 @@ MUSIC_PLANNING_RULES = (
 )
 
 
-# Reference-to-video prompting. Measurements and sources: docs/motion-plan.md.
+# Reference-to-video prompting. Measurements and sources: docs/shot-prompting.md.
 MOTION_PLANNING_RULES = (
     "You are planning ONE short video clip. There is NO start frame. The clip is "
     "generated from reference pictures — one plate per character, one of the place — "
@@ -650,7 +651,7 @@ MOTION_PLANNING_RULES = (
 
 
 # Text-to-video adds the still's job to the prompt. Measured findings behind
-# these rules: docs/motion-plan.md.
+# these rules: docs/shot-prompting.md.
 MOTION_CONTINUITY_RULES = (
     "continuity: one sentence naming what is ALREADY TRUE as this shot opens, "
     "carried from the shot before it. The things that carry across a cut and "

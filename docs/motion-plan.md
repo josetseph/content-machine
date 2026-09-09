@@ -1,3 +1,5 @@
+> **Retired.** This describes the LTX-2.5 image-to-video flow, which was removed. The live pipeline is MiniMax H3 reference-to-video — no stills, no first frame, plates as identity. See `shot-prompting.md`. Kept for the measurements.
+
 # Stills to motion — LTX-2.5 image-to-video
 
 **Model: LTX-2.5-Distilled-Q4_K_M** via ComfyUI 0.33.0, image-to-video, on an M3 with 24 GB.

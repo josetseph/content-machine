@@ -269,12 +269,6 @@ def split_long_holds(
     return [c for c, _ in entries]
 
 
-def _ceil_int(value: float) -> int:
-    """Ceil with a hair of tolerance, so 24.000000001 frames is not 25."""
-    rounded = round(value)
-    return rounded if abs(value - rounded) < 1e-6 else int(value) + (value > int(value))
-
-
 def timeline_duration(aligned: AlignedTiming) -> float:
     if aligned.total_duration > 0:
         return float(aligned.total_duration)

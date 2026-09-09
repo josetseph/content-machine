@@ -39,7 +39,7 @@ from content_machine.prompt_builder import collapse_inline_sheets_to_tokens
 _JSON_ONLY = "Return JSON only. No reasoning, planning, or markdown outside the JSON."
 
 _SCENE_DETAIL_SYSTEM_TEMPLATE = (
-    "Plan ONE still-image scene for a YouTube video. "
+    "Plan ONE scene for a YouTube video. "
     f"{STILL_IMAGE_CONTEXT} "
     f"{Z_IMAGE_PROMPT_RULES} "
     f"{SCENE_IMAGE_FIELD_GUIDE} "
@@ -66,7 +66,7 @@ _SCENE_DETAIL_SYSTEM_TEMPLATE = (
     "show it arriving.\n"
     "Do NOT include id, start, end, cue_text, narration, sentence_ids, or negative_prompt — "
     "those are set or unused. "
-    "positive_prompt = the FULL labeled 6-part Z-Image prompt "
+    "positive_prompt = the FULL labeled six-part prompt "
     "(1. Subject … 6. Constraints) with Character A/B lines. "
     "In Subject, use character_tokens with Character A/B labels "
     "(one character fully done before the next). Never invent appearance — only "
@@ -1312,7 +1312,7 @@ def _assemble_scene(
 
 
 def _validate_scene_timing(scenes: list[Scene]) -> None:
-    """Timing/cue checks only (Ideogram path has no Z-Image positive_prompt)."""
+    """Timing/cue checks only (Ideogram path has no six-part positive_prompt)."""
     if not scenes:
         raise RuntimeError("LLM scene planning produced zero scenes")
     prev_end = -1.0

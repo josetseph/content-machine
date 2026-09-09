@@ -18,8 +18,8 @@ Two rules are load-bearing and non-obvious:
   scene against the ACE-Step bed that gets mixed under the finished video.
 
 Clip length is not the LLM's decision. Each beat is generated at the length its
-cue window actually needs, rounded to a frame count the model accepts (``n % 17 == 5``)
-and clamped to the measured 5-second ceiling. See docs/motion-plan.md.
+cue window actually needs, rounded to a frame count the model accepts (``n % 17 == 5``),
+inside the 5-15s window MiniMax H3 is documented for. See docs/shot-prompting.md.
 """
 
 from __future__ import annotations
@@ -102,18 +102,6 @@ def load_motion_plan(project_dir: Path) -> MotionPlan:
 
 def motion_cfg() -> dict[str, Any]:
     return (load_config().get("video") or {}).get("motion") or {}
-
-
-def scene_hold_ceiling() -> float | None:
-    """The one editorial limit: how long a single shot may stay on screen.
-
-    Lives in ``scene_planner.max_hold_sec`` because that is where a shot's
-    length is actually decided — the cue splitter enforces it, and a motion clip
-    exists to cover a beat. Neither engine carries its own idea of how long a
-    shot should be.
-    """
-    cfg = load_config().get("scene_planner") or {}
-    return _optional_seconds(cfg.get("max_hold_sec"))
 
 
 def clip_hardware_ceiling() -> float | None:

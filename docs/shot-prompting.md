@@ -53,7 +53,8 @@ and what the exposure is for.
 
 ## Density
 
-Dense where control matters: identity anchors, blocking, first frame, gaze,
+Dense where control matters: the plate's role (its prose anchor is dropped when a
+plate exists — the picture is the anchor), blocking, first frame, gaze,
 landmark proximity, hand and prop states, timed action, optics, lighting,
 physics, dialogue. Lean everywhere else. "Improvement comes from stronger
 signal, not more bloat."

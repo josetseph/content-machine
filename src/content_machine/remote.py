@@ -219,11 +219,22 @@ def terminate(pod_id: str) -> None:
     Deliberately tolerant: a pod that is already gone is the desired state, and
     raising here would mask whatever error was being cleaned up after.
     """
-    try:
-        _api("DELETE", f"/pods/{pod_id}")
-        current_reporter().log(f"  pod {pod_id} terminated")
-    except RemoteError as exc:
-        current_reporter().log(f"  (could not terminate {pod_id}: {exc})")
+    # Three tries over ~30s. One attempt orphaned a pod during a network blip:
+    # the DELETE failed, the process moved on, and the pod billed until its
+    # watchdog stopped it. This is the one path where giving up costs money.
+    for attempt in range(3):
+        try:
+            _api("DELETE", f"/pods/{pod_id}")
+            current_reporter().log(f"  pod {pod_id} terminated")
+            return
+        except RemoteError as exc:
+            last = exc
+            if attempt < 2:
+                time.sleep(5 * (attempt + 1))
+    current_reporter().log(
+        f"  (could not terminate {pod_id} after 3 tries: {last}) — it is "
+        "still billing; run: content-machine remote down --all"
+    )
 
 
 def wait_running(pod_id: str, timeout: float = 900.0) -> Pod:
@@ -989,19 +1000,6 @@ def newest_remote(pod: Pod, directory: str, stem: str) -> str | None:
     )
     found = (out.stdout or "").strip()
     return found or None
-
-
-def count_remote(pod: Pod, directory: str, prefix: str) -> int:
-    """How many files with this prefix exist on the pod. 0 on any error."""
-    try:
-        out = subprocess.run(
-            ["ssh", "-n", *_ssh_base(pod),
-             f"ls -1 {directory}/{prefix}* 2>/dev/null | wc -l"],
-            capture_output=True, text=True, timeout=45,
-        )
-        return int((out.stdout or "0").strip() or 0)
-    except Exception:  # noqa: BLE001 - progress must never end a render
-        return 0
 
 
 def status_lines() -> list[str]:

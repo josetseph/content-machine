@@ -97,7 +97,7 @@ def plan_style_from_brief(
         system = (
             "You are an art director expanding a SHORT style brief into a reusable project "
             "style sheet for an automated YouTube illustration pipeline. "
-            "style_prompt is a compact Style-block north star pasted into every Z-Image 6-part "
+            "style_prompt is a compact Style-block north star pasted into every six-part "
             "prompt — keep it general (art direction + color grade + texture), not a novel. "
             "Return JSON only with this shape:\n"
             "{\n"

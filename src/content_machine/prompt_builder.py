@@ -118,7 +118,7 @@ def build_scene_prompt(
     scene: Scene,
     characters: dict[str, str] | None = None,
 ) -> str:
-    """Return the scene's planned Z-Image positive (token-expand if still needed)."""
+    """Return the scene's planned six-part positive (token-expand if still needed)."""
     prompt = " ".join(str(scene.positive_prompt or "").split()).strip()
     if not prompt:
         raise ValueError(
@@ -408,41 +408,6 @@ def _style_block(style: dict[str, Any]) -> str:
     style_prompt = " ".join(str(style.get("style_prompt") or "").split()).strip()
     line = ". ".join(x.rstrip(". ") for x in (medium, style_prompt) if x)
     return f"STYLE\n{line}."
-
-
-def _shot_blocks(beat: "MotionBeat", *, audio_lock: str = "") -> list[str]:
-    """The blocks that do not care where identity came from.
-
-    Shared by both documents so a change to the locks, the camera clause or the
-    audio rule cannot apply to one flow and silently miss the other.
-
-    ``audio_lock`` is appended to the audio block for engines that need more
-    than "no music" — see :data:`_NO_SPEECH_LOCK`.
-    """
-    blocks = [f"FORMAT\n{_FORMAT_LOCK}"]
-
-    framing = framing_clause()
-    # The beat names the shape it was planned for; the profile appends the one
-    # being rendered. Six of thirteen beats said "9:16" here.
-    camera = ". ".join(
-        strip_baked_aspect(x).rstrip(". ")
-        for x in (beat.shot, beat.camera)
-        if x
-    )
-    camera = f"{camera}." if camera else ""
-    if camera or framing:
-        blocks.append("CAMERA\n" + " ".join(x for x in (camera, framing) if x))
-
-    action = " ".join(x for x in (beat.subject_motion, beat.hold) if x).strip()
-    blocks.append(f"ACTION 0:00–{beat.seconds:.2f}\n{action} {_PHYSICS_LOCK} {_EYES_SAFETY}")
-
-    if beat.lighting:
-        blocks.append(f"LIGHTING\n{beat.lighting}")
-
-    audio = ", ".join(x for x in (beat.ambience, beat.effects) if x)
-    line = f"{audio}, no music." if audio else "No music."
-    blocks.append(f"AUDIO\n{line} {audio_lock}".rstrip())
-    return blocks
 
 
 # --- reference-to-video shot documents ---------------------------------------

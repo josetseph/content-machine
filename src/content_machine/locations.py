@@ -27,7 +27,6 @@ from content_machine.models import ImageJob
 from content_machine.project_style import load_project_style
 from content_machine.timing import slugify
 
-LOCATIONS_MANIFEST = "locations.json"
 
 
 def locations_dir(project_dir: Path) -> Path:
@@ -37,10 +36,6 @@ def locations_dir(project_dir: Path) -> Path:
 
 def location_path(project_dir: Path, name: str) -> Path:
     return locations_dir(project_dir) / f"{slugify(name)}.png"
-
-
-def location_manifest_path(project_dir: Path) -> Path:
-    return locations_dir(project_dir) / LOCATIONS_MANIFEST
 
 
 def load_story_locations(project_dir: Path) -> dict[str, str]:

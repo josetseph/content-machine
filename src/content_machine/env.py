@@ -30,6 +30,3 @@ def load_env_file() -> None:
             os.environ[key] = value
 
 
-def get_env(name: str, default: str | None = None) -> str | None:
-    load_env_file()
-    return os.environ.get(name, default)

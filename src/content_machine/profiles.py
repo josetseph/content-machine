@@ -256,14 +256,3 @@ def format_listing() -> str:
     return "\n".join(lines)
 
 
-def profile_snapshot() -> dict[str, Any]:
-    """Small dict for logs / manifests, recording what a run rendered as."""
-    p = active_profile()
-    return copy.deepcopy(
-        {
-            "profile": p.name,
-            "resolution": p.resolution,
-            "aspect": p.aspect,
-            "motion_resolution": f"{p.motion_width}x{p.motion_height}",
-        }
-    )

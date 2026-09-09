@@ -20,12 +20,12 @@ from content_machine.llm_instructions import (
     DIALOGUE_SPEAKER_RULES,
     DIALOGUE_SPEAKER_VERIFY_RULES,
 )
+from content_machine.spoken import NARRATOR_SPEAKER
 from content_machine.title_planner import read_script
 
 _JSON_ONLY = "Return JSON only. No reasoning, planning, or markdown outside the JSON."
 
 DIALOGUE_SCRIPT_PATH = "dialogue_script.json"
-NARRATOR_SPEAKER = "Narrator"
 
 # Curly / straight quote pairs. Apostrophe-only RIGHT SINGLE (’) mid-word is not an opener.
 _QUOTE_PAIRS: tuple[tuple[str, str], ...] = (

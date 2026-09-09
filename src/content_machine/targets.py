@@ -128,19 +128,3 @@ def format_listing() -> str:
 # --- remote endpoint -------------------------------------------------------
 
 
-def comfy_endpoint(cfg: dict[str, Any] | None = None) -> tuple[str, int]:
-    """Host and port for ComfyUI, honouring an SSH tunnel.
-
-    A remote pod is reached through a local tunnel rather than its public proxy
-    URL: ComfyUI has no authentication of any kind, and its public URL is a
-    remote-execution endpoint for anyone who finds it. Tunnelled, the address
-    stays 127.0.0.1 and nothing in the client changes.
-    """
-    if cfg is None:
-        from content_machine.config import load_config
-
-        cfg = load_config()
-    comfy = cfg.get("comfyui") or {}
-    host = str(os.environ.get("COMFY_HOST") or comfy.get("host") or "127.0.0.1")
-    port = int(os.environ.get("COMFY_PORT") or comfy.get("port") or 8188)
-    return host, port

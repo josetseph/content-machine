@@ -548,7 +548,7 @@ def regenerate_scene_prompt_cmd(
     also_generate: bool,
     seed: int | None,
 ) -> None:
-    """Re-LLM the Z-Image prompt for ONE scene (keeps timings/boundaries).
+    """Re-LLM the six-part prompt for ONE scene (keeps timings/boundaries).
 
     SCENE_NAME: #9, 9, or scene_008 (same selectors as regenerate-image).
     """

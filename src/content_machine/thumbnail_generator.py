@@ -16,11 +16,6 @@ from content_machine.thumbnail_planner import (
 from content_machine.thumbnail_text import composite_overlay_text, save_within_budget
 
 
-def thumbnails_dir(project_dir: Path) -> Path:
-    """Per-profile thumbnail directory (a 16:9 plate is not a 9:16 plate)."""
-    return paths.profile_render_dir(project_dir)
-
-
 def thumbnail_image_path(project_dir: Path) -> Path:
     """Final upload artifact — captioned."""
     return paths.thumbnail(project_dir)

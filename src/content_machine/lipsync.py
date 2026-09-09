@@ -383,8 +383,13 @@ def build_voice_track(
                 "-ss", f"{float(beat.start):.3f}",
                 "-t", f"{seconds:.3f}",
                 "-i", str(narration),
-                "-af", f"volume=volume='{gate}':eval=frame,aresample=48000",
+                # apad + an output -t guarantee the promised length. Clip
+                # length is rounded up onto the frame grid, so on the final
+                # beat the narration runs out first and the track came back
+                # 0.59s short of the clip it was cut for.
+                "-af", f"volume=volume='{gate}':eval=frame,aresample=48000,apad",
                 "-ac", "1",
+                "-t", f"{seconds:.3f}",
                 str(dest),
             ],
             check=True,

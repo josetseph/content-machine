@@ -509,3 +509,46 @@ def test_a_single_speaker_still_gets_the_stronger_wording():
     ).prompt
 
     assert "It is the only thing said in this shot" in prompt
+
+
+def test_every_timing_statement_names_whose_mouth_it_governs():
+    """"The lips stay closed for the first 3.5 seconds" reads fine in a
+    one-speaker shot and is ambiguous in a two-speaker one: the model gets A's
+    timing then B's, both about "the lips". A mouth moved before its audio."""
+    prompt = _two_speaker_shot().prompt
+    block = prompt.split("DIALOGUE\n", 1)[1].split("\n\n", 1)[0]
+
+    assert "The lips" not in block, "an unowned mouth in a two-speaker shot"
+    assert "A's lips" in block or "A begins the line" in block
+    assert "B's lips" in block
+
+
+def test_the_onset_clause_owns_both_ends_of_the_line():
+    from content_machine.prompt_builder import dialogue_onset_clause
+
+    c = dialogue_onset_clause(3.5, 7.2, who="B")
+
+    assert c.startswith("B's lips stay closed")
+    assert "then B begins the line 3.5 seconds" in c
+    assert "B's lips are closed and still from then" in c
+
+
+def test_an_unowned_clause_still_reads_for_a_single_speaker():
+    from content_machine.prompt_builder import dialogue_onset_clause
+
+    assert dialogue_onset_clause(3.5, 7.2).startswith("The lips stay closed")
+
+
+def test_the_track_is_padded_to_the_clip_it_was_cut_for():
+    """Clip length rounds up onto the frame grid, so on the final beat the
+    narration runs out first — one track came back 0.59s short."""
+    import inspect
+
+    from content_machine import lipsync
+
+    src = inspect.getsource(lipsync)
+    filt = src.index("aresample=48000,apad")          # the filter, not the comment
+
+    assert '"-t", f"{seconds:.3f}"' in src[filt:filt + 200], (
+        "apad pads forever; it needs an output -t to trim back to"
+    )

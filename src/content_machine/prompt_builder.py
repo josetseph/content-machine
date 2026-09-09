@@ -528,7 +528,7 @@ def identity_anchor(sheet: str, limit: int = 200) -> str:
     return out if len(out) <= limit else out[: limit - 1].rsplit(" ", 1)[0] + "."
 
 
-def dialogue_onset_clause(onset: float, ends: float = 0.0) -> str:
+def dialogue_onset_clause(onset: float, ends: float = 0.0, who: str = "") -> str:
     """How to tell the model when this line starts, and when it is over.
 
     When the line starts is a fact about this clip, not a constant. Every cue
@@ -546,16 +546,23 @@ def dialogue_onset_clause(onset: float, ends: float = 0.0) -> str:
     shot, and the part that is cut is the part where it would have caught up.
     Naming the moment the line ends is what stops it stretching.
     """
+    # Every timing statement names whose mouth it governs. Unowned — "the lips
+    # stay closed for the first 3.5 seconds" — reads fine in a one-speaker shot
+    # and is ambiguous in a two-speaker one, where the model is handed A's
+    # timing and then B's, both about "the lips". A mouth started moving before
+    # its own audio.
+    lips = f"{who}'s lips" if who else "The lips"
+    subject = who if who else "the line"
     if onset < 0.3:
-        opening = "The line begins within the first 0.3 seconds of the shot"
+        opening = f"{subject} begins the line within the first 0.3 seconds of the shot"
     else:
         opening = (
-            f"The lips stay closed and still for the first {onset:.1f} seconds, "
-            f"then the line begins {onset:.1f} seconds into the shot"
+            f"{lips} stay closed and still for the first {onset:.1f} seconds, "
+            f"then {subject} begins the line {onset:.1f} seconds into the shot"
         )
     if ends > onset:
         opening += (
-            f", is finished speaking by {ends:.1f} seconds, and the lips are "
+            f", is finished speaking by {ends:.1f} seconds, and {lips} are "
             f"closed and still from then to the end of the shot"
         )
     return opening
@@ -810,6 +817,7 @@ def build_ref_prompt(
             when = dialogue_onset_clause(
                 float(getattr(cue, "start", 0.0) or 0.0),
                 float(getattr(cue, "ends", 0.0) or 0.0),
+                who=cue.handle,
             )
             # "It is the only thing said in this shot" was emitted once per
             # cue, so a two-speaker shot asserted it of both lines and then

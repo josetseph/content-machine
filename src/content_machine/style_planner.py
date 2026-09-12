@@ -33,8 +33,8 @@ def read_style_brief(project_dir: Path, template: str | None = None) -> str:
 
 def _resolve_brief(
     project_dir: Path, template: str | None = None
-) -> tuple[str, str]:
-    """(brief, medium). ``medium`` is empty when no template was used."""
+) -> tuple[str, str, str]:
+    """(brief, medium, family). Empty strings when no template was used."""
     slug = (template or "").strip()
     if not slug:
         slug = str((load_config().get("style") or {}).get("template") or "").strip()
@@ -56,7 +56,7 @@ def _resolve_brief(
                 f"  ignoring {own.name}: {own.read_text().strip()[:80]}",
                 flush=True,
             )
-        return tpl.brief, tpl.medium
+        return tpl.brief, tpl.medium, tpl.family
 
     path = style_brief_path(project_dir)
     if not path.exists():
@@ -70,7 +70,7 @@ def _resolve_brief(
     if not text:
         raise RuntimeError(f"{path} is empty. Add your desired visual style direction.")
     # A hand-written brief carries no medium; the LLM infers one below.
-    return text, ""
+    return text, "", ""
 
 
 def plan_style_from_brief(
@@ -87,7 +87,7 @@ def plan_style_from_brief(
         return load_project_style(project_dir)
 
     try:
-        brief_text, medium = _resolve_brief(project_dir, template)
+        brief_text, medium, family = _resolve_brief(project_dir, template)
         if brief:
             brief_text, medium = brief, ""
         brief_text = brief_text.strip()
@@ -151,6 +151,8 @@ def plan_style_from_brief(
         # A template's medium is authoritative — it was written for that look.
         if medium:
             style["medium"] = medium
+        if family:
+            style["family"] = family
         _validate_style(style)
         save_project_style(project_dir, style)
         print(f"Wrote style → {out}", flush=True)

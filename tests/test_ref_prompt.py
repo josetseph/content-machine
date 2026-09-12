@@ -264,8 +264,32 @@ def test_an_unnamed_framing_gets_the_least_opinionated_lens():
     assert optics_for("low angle").startswith("47")
 
 
-def test_the_document_carries_the_lens():
-    assert "diagonal field of view" in _shot().prompt
+def test_a_drawn_style_is_framed_without_a_lens():
+    """The style here is cel animation, which has no lens. Describing one —
+    bokeh, razor focus, "background softly dissolved" — is what H3's anime
+    guidance says pulls the render toward a 3D hybrid."""
+    prompt = _shot().prompt
+
+    assert "diagonal field of view" not in prompt
+    assert "no lens blur" in prompt
+    assert "bokeh" not in prompt
+
+
+def test_a_photographic_style_still_gets_the_lens():
+    from content_machine.prompt_builder import optics_for
+
+    photo = {"medium": "live-action film photography", "family": "photoreal"}
+
+    assert "diagonal field of view" in optics_for("medium close", photo)
+    assert "diagonal field of view" not in optics_for("medium close", STYLE)
+
+
+def test_the_family_decides_when_the_medium_is_ambiguous():
+    from content_machine.prompt_builder import _is_drawn
+
+    assert _is_drawn({"family": "illustrative", "medium": "photography"})
+    assert not _is_drawn({"family": "photoreal", "medium": "hand-drawn"})
+    assert _is_drawn({"medium": "2D cel animation"}), "falls back to the medium"
 
 
 # --- dialogue timing --------------------------------------------------------

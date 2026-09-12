@@ -491,19 +491,65 @@ _OPTICS: tuple[tuple[tuple[str, ...], str], ...] = (
 )
 
 
-def optics_for(shot: str) -> str:
+# Drawn media have no lens. Describing one — bokeh, razor focus, background
+# "softly dissolved" — is the failure H3's anime guidance names outright:
+# cinematic language pulls the render toward a 3D hybrid with photographic
+# depth of field. Anime backgrounds are painted with less detail, not blurred.
+_DRAWN_OPTICS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (
+        ("close", "closeup", "close-up", "tight"),
+        "Close framing on the face, filling much of the frame. The background "
+        "is painted with less detail than the figure but stays in focus — no "
+        "lens blur, no bokeh, no photographic depth of field.",
+    ),
+    (
+        ("medium close", "mid", "medium", "portrait", "over-the-shoulder"),
+        "Medium framing from about the waist up. Figures are drawn with "
+        "cleaner, heavier linework than the painted background, which stays "
+        "in focus — no lens blur and no photographic depth of field.",
+    ),
+    (
+        ("wide", "two-shot", "establishing", "full"),
+        "Wide framing with the full figures and the ground they stand on. "
+        "Natural proportions, the painted background readable across the "
+        "frame and in focus throughout — no lens blur.",
+    ),
+    (
+        ("very wide", "extreme wide", "landscape", "vista", "environmental"),
+        "Very wide framing with the figures small in a painted landscape. "
+        "Everything in focus, depth carried by layered background detail "
+        "rather than by any lens effect.",
+    ),
+)
+
+
+def _is_drawn(style: "dict[str, Any] | None" = None) -> bool:
+    """True for media that are drawn rather than photographed."""
+    fam = str((style or {}).get("family") or "").strip().lower()
+    if fam:
+        return fam in {"illustrative", "graphic", "stylised", "stylized"}
+    medium = str((style or {}).get("medium") or "").lower()
+    return any(
+        w in medium
+        for w in ("animation", "cel", "illustration", "drawn", "comic", "ink",
+                  "vector", "painted", "cartoon")
+    )
+
+
+def optics_for(shot: str, style: "dict[str, Any] | None" = None) -> str:
     """The lens description for a shot type, as an observable outcome.
 
     Falls back to the standard normal: a shot that names no framing is almost
     always a plain one, and 47\u00b0 is the least opinionated answer.
     """
+    table = _DRAWN_OPTICS if _is_drawn(style) else _OPTICS
     text = " ".join(str(shot or "").lower().split())
     best: tuple[int, str] | None = None
-    for keys, block in _OPTICS:
+    for keys, block in table:
         for key in keys:
             if key in text and (best is None or len(key) > best[0]):
                 best = (len(key), block)
-    return best[1] if best else _OPTICS[2][1]
+    return best[1] if best else table[2][1]
 
 
 def identity_anchor(sheet: str, limit: int = 200) -> str:
@@ -782,7 +828,7 @@ def build_ref_prompt(
         if x
     )
     framing = framing_clause()
-    lens: list[str] = [optics_for(beat.shot)]
+    lens: list[str] = [optics_for(beat.shot, style)]
     if camera or framing:
         lens.append(" ".join(x for x in (f"{camera}." if camera else "", framing) if x))
     # Nothing used to state the output shape. The landscape profile's framing

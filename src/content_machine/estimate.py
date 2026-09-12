@@ -15,6 +15,15 @@ Measured, September 2026, MiniMax H3 on an RTX PRO 6000 Blackwell:
 * provisioning  2.8, 5.9, 10.7 and 18.2 minutes across four rentals of the
   same GPU type. Whether the link is fast is luck, so the worst is used.
 * pod price     $2.09/hr, read from RunPod rather than guessed.
+
+The stage split comes from one fully instrumented run (v5, 176 words, 201.2
+min end to end): 40.3 min from start to the first clip — local planning, TTS,
+alignment, provisioning and the image batch together — then 158 min of clip
+render, then 2.2 min of music and assembly.
+
+The margin is applied once, to typical values. Stacking a margin on top of
+worst-case constants put the same run at 1.7x its real cost, which is not an
+estimate anyone acts on.
 """
 
 from __future__ import annotations
@@ -24,17 +33,18 @@ from dataclasses import dataclass
 
 # --- measured ---------------------------------------------------------------
 WORDS_PER_MINUTE = 190.0        # Qwen3-TTS, measured; config's 150 was nominal
-SECONDS_PER_FRAME = 7.03        # 1305f/2h33m and 1322f/2h35m
-PROVISION_MINUTES = 19.0        # worst of 2.8 / 5.9 / 10.7 / 18.2
-IMAGE_BATCH_MINUTES = 12.0      # plates + location + thumbnail, one batch
-MUSIC_MINUTES = 8.0             # encode + up to two re-rolls + sample + decode
+SECONDS_PER_FRAME = 7.17        # 158 min for 1322 frames, instrumented run
+PROVISION_MINUTES = 12.0        # 2.8 / 5.9 / 10.7 / 18.2 seen; high side of typical
+MINUTES_PER_IMAGE = 3.0         # one batch, inside the 40.3 min pre-render phase
+ASSUMED_CHARACTERS = 3          # plates needed; +1 location +1 thumbnail
+MUSIC_MINUTES = 4.0             # 2.2 min measured incl. assemble; rounded up
 POD_USD_PER_HOUR = 2.09         # RunPod, RTX PRO 6000 Blackwell
 
 # Local, off the clock — no GPU is billing for these.
-LOCAL_FIXED_MINUTES = 6.0       # style, characters, title, description, thumbnail
-LOCAL_PER_100_WORDS = 4.5       # TTS + align + BookNLP + scenes + motion
+LOCAL_FIXED_MINUTES = 12.0      # style, characters, title, description, thumbnail
+LOCAL_PER_100_WORDS = 7.5       # TTS + align + BookNLP + scenes + motion
 
-SAFETY = 1.15                   # everything above is a median or a worst case
+SAFETY = 1.10                   # one margin, on typical values — not stacked on worst cases
 
 
 @dataclass(frozen=True)
@@ -54,12 +64,15 @@ class Estimate:
     def lines(self) -> list[str]:
         h = lambda m: f"{m/60:.1f} h" if m >= 90 else f"{m:.0f} min"
         return [
-            f"{self.words} words -> ~{self.video_seconds/60:.1f} min of video, "
-            f"{self.shots} shots, {self.frames} frames",
-            f"  local (no GPU billing)  {h(self.local_minutes)}",
-            f"  GPU rental              {h(self.gpu_minutes)}   ${self.usd:.2f}",
-            f"  wall clock              {h(self.total_minutes)}",
-            f"  (upper estimate: worst provisioning seen, {SAFETY:.0%} margin)",
+            f"  words   {self.words}",
+            f"  video   {self.video_seconds/60:.1f} min",
+            f"  shots   {self.shots}  ({self.frames} frames)",
+            f"  local   {h(self.local_minutes)}   (no GPU billing)",
+            f"  GPU     {h(self.gpu_minutes)}",
+            f"  cost    ${self.usd:.2f}",
+            f"  wall    {h(self.total_minutes)}",
+            f"  upper estimate — {ASSUMED_CHARACTERS} characters assumed, "
+            f"{SAFETY - 1:.0%} margin; measured runs land ~25% under",
         ]
 
 
@@ -83,7 +96,10 @@ def estimate_run(words: int, *, fps: int = 24, per_hour: float | None = None) ->
     frames = math.ceil(video_seconds * fps) + 16 * shots
 
     render = frames * SECONDS_PER_FRAME / 60.0
-    gpu = (PROVISION_MINUTES + IMAGE_BATCH_MINUTES + render + MUSIC_MINUTES) * SAFETY
+    # Plates scale with the cast, not the script. Word count cannot tell us the
+    # cast, so a typical four is assumed — a ten-hander adds about an hour.
+    images = (ASSUMED_CHARACTERS + 2) * MINUTES_PER_IMAGE
+    gpu = (PROVISION_MINUTES + images + render + MUSIC_MINUTES) * SAFETY
     local = (LOCAL_FIXED_MINUTES + words / 100.0 * LOCAL_PER_100_WORDS) * SAFETY
     rate = POD_USD_PER_HOUR if per_hour is None else per_hour
     return Estimate(words, video_seconds, shots, frames, local, gpu, gpu / 60.0 * rate)

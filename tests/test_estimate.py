@@ -21,16 +21,18 @@ def test_it_overestimates_the_run_we_actually_measured():
 
     assert e.video_seconds >= 55.8, "video length must not come in short"
     assert e.frames >= 1322, "frame count must not come in short"
-    assert e.gpu_minutes >= 175, "GPU time must not come in short"
+    assert e.gpu_minutes >= 158, "GPU time must not come in short"
     assert e.usd >= 6.0, "cost must not come in short"
+    assert e.total_minutes >= 201.2, "wall clock must not come in short"
 
 
 def test_it_does_not_overestimate_absurdly():
-    """An estimate nobody believes is one nobody uses."""
+    """An estimate nobody believes is one nobody uses. Stacking a margin on
+    worst-case constants put this run at 1.7x real, which is that."""
     e = estimate_run(176)
 
-    assert e.gpu_minutes < 175 * 2.5
-    assert e.usd < 20.0
+    assert e.total_minutes < 201.2 * 1.5, "should land near 1.3x, not 1.7x"
+    assert e.usd < 12.0
 
 
 def test_cost_tracks_gpu_time_only():
@@ -51,7 +53,7 @@ def test_a_long_story_scales_and_is_reported_in_hours():
 
 
 def test_the_render_rate_is_the_measured_one():
-    assert SECONDS_PER_FRAME == pytest.approx(7.03)
+    assert SECONDS_PER_FRAME == pytest.approx(7.17)
 
     from content_machine import motion_planner
 

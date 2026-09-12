@@ -132,5 +132,5 @@ def format_listing() -> str:
         note = f" — {t.reference}" if t.reference else ""
         lines.append(f"  {t.slug:<{width}}  motion:{t.motion:<4}  {t.label}{note}")
     lines.append("\nSet style.template in config/default.yaml, or pass --style <slug>.")
-    lines.append("motion = how the style holds up under image-to-video, not still quality.")
+    lines.append("motion = how the style holds up once animated, not still quality. Flat, drawn styles hold; heavy shading and paint drift toward photoreal.")
     return "\n".join(lines).lstrip("\n")

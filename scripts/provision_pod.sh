@@ -12,6 +12,8 @@
 set -euo pipefail
 
 COMFY_DIR=${COMFY_DIR:-/workspace/ComfyUI}
+# Last commit on the day our last good render ran (2026-09-09).
+COMFY_SHA=${COMFY_SHA:-be92396834}
 MODELS="$COMFY_DIR/models"
 IDLE_MINUTES=${CM_IDLE_MINUTES:-20}
 MAX_HOURS=${CM_MAX_HOURS:-12}
@@ -54,7 +56,16 @@ gpu_check "this image"
 
 if [ ! -d "$COMFY_DIR" ]; then
   log "cloning ComfyUI"
-  git clone --depth 1 https://github.com/comfyanonymous/ComfyUI "$COMFY_DIR"
+  # Pinned, not master. `--depth 1` of master meant every pod got whatever was
+  # pushed that day: on 2026-09-13 the Marigold v2 commit (1d91a82, #16232)
+  # changed SaveConditioning so a list option that is not all tensors raises,
+  # and the H3 encode phase passes `minimax_refs`. Three renders failed at the
+  # first phase on a pod that had been fine four days earlier. Bump COMFY_SHA
+  # deliberately, after a render proves the new one works.
+  git init -q "$COMFY_DIR"
+  git -C "$COMFY_DIR" remote add origin https://github.com/comfyanonymous/ComfyUI
+  git -C "$COMFY_DIR" fetch -q --depth 1 origin "$COMFY_SHA"
+  git -C "$COMFY_DIR" checkout -q FETCH_HEAD
   pip install --break-system-packages --no-cache-dir -r "$COMFY_DIR/requirements.txt"
   # ComfyUI's requirements pin their own torch and uninstall the image's — one
   # run swapped torch 2.9.1+cu129 for 2.13.0. The check above validated a torch

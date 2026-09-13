@@ -16,11 +16,13 @@ from pathlib import Path
 SCRIPT = Path("scripts/provision_pod.sh").read_text()
 
 
-def test_a_sha_is_pinned():
-    m = re.search(r"^COMFY_SHA=\$\{COMFY_SHA:-([0-9a-f]{7,40})\}", SCRIPT, re.M)
+def test_a_full_length_sha_is_pinned():
+    """An abbreviation fails: `git fetch origin <sha>` needs all 40 characters,
+    and GitHub answers a short one with "couldn't find remote ref"."""
+    m = re.search(r"^COMFY_SHA=\$\{COMFY_SHA:-([0-9a-f]+)\}", SCRIPT, re.M)
 
     assert m, "no COMFY_SHA pin in the provisioning script"
-    assert len(m.group(1)) >= 7
+    assert len(m.group(1)) == 40, f"fetch-by-sha needs 40 chars, got {len(m.group(1))}"
 
 
 def test_master_is_not_cloned_blind():

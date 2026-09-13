@@ -12,8 +12,9 @@
 set -euo pipefail
 
 COMFY_DIR=${COMFY_DIR:-/workspace/ComfyUI}
-# Last commit on the day our last good render ran (2026-09-09).
-COMFY_SHA=${COMFY_SHA:-be92396834}
+# Last commit on the day our last good render ran (2026-09-09). Full 40
+# characters: GitHub will not resolve an abbreviated sha in fetch-by-sha.
+COMFY_SHA=${COMFY_SHA:-be92396834f9b6e3e361cfe30e7eed693137a448}
 MODELS="$COMFY_DIR/models"
 IDLE_MINUTES=${CM_IDLE_MINUTES:-20}
 MAX_HOURS=${CM_MAX_HOURS:-12}

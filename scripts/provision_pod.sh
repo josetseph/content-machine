@@ -274,4 +274,16 @@ log "starting ComfyUI (idle limit ${IDLE_MINUTES}m, hard limit ${MAX_HOURS}h)"
 cd "$COMFY_DIR"
 CM_IDLE_MINUTES="$IDLE_MINUTES" CM_MAX_HOURS="$MAX_HOURS" nohup /usr/local/bin/cm-watchdog \
   >/var/log/cm-watchdog.log 2>&1 &
-exec python main.py --listen 127.0.0.1 --port 8188 --disable-auto-launch
+# Comfy Kitchen attention is OFF. It is reported to match SageAttention and to
+# beat PyTorch attention badly on older cards, but measured here it lost: the
+# same beat, same 20 steps, took 16.4 min with it against 11.1 and 12.0 min
+# without, on three RTX PRO 6000 Blackwells. Torch 2.9's own kernels are
+# already fast on this card, so the backend has nothing to win back.
+# CM_CK_ATTENTION=1 turns it on again if that changes.
+CK_FLAG=""
+if [ "${CM_CK_ATTENTION:-0}" = "1" ] && \
+   grep -q "use-ck-attention" "$COMFY_DIR/comfy/cli_args.py" 2>/dev/null; then
+  CK_FLAG="--use-ck-attention"
+  log "starting ComfyUI with Comfy Kitchen attention"
+fi
+exec python main.py --listen 127.0.0.1 --port 8188 --disable-auto-launch $CK_FLAG

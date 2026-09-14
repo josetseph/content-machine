@@ -44,3 +44,18 @@ def test_the_reason_is_recorded_where_someone_will_bump_it():
 
 def test_it_stays_overridable_for_testing_a_newer_build():
     assert "${COMFY_SHA:-" in SCRIPT, "must accept an env override"
+
+
+def test_kitchen_attention_is_off_by_default():
+    """Reported to match SageAttention and to beat PyTorch attention badly on
+    older cards. Measured here it lost: the same beat at 20 steps took 16.4 min
+    with it, against 11.1 and 12.0 without, across three Blackwells. Torch
+    2.9's own kernels are already fast on this card."""
+    assert '"${CM_CK_ATTENTION:-0}"' in SCRIPT, "default must be off"
+    assert "16.4 min with it" in SCRIPT, "record the measurement, not just the verdict"
+
+
+def test_the_flag_is_still_reachable():
+    """Off, not deleted — a newer build or a different card could flip it."""
+    assert "--use-ck-attention" in SCRIPT
+    assert 'grep -q "use-ck-attention"' in SCRIPT, "guard against a build lacking it"

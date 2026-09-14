@@ -34,9 +34,11 @@ targets:
         # 832x480 read as poor for exactly that reason.
         video.profiles.landscape.ref_resolution: 1344x768
         video.profiles.shorts.ref_resolution: 768x1344
-        # 50 steps is what MiniMax recommend for a finished render. Locally that
-        # is a week; here it is minutes, so there is no reason to distil.
-        video.motion.steps: 50
+        # 20, not the 50 MiniMax recommend. Measured on one beat, 209 frames:
+        # 20 steps 12.0 min, 35 steps 18.5 min, 50 steps 25.8 min — linear, and
+        # the frames are indistinguishable at the face. 2.15x cheaper for a
+        # difference only visible in one hand gesture.
+        video.motion.steps: 20
         # The turbo LoRA buys speed by trading quality, and pairs with 4 steps.
         # At 50 steps it is pure loss.
         video.motion.turbo_lora: null
@@ -209,9 +211,9 @@ comfyui:
 # Direct Qwen3-TTS Base clone (no ComfyUI / no VoiceDesign). Install: pip install qwen-tts soundfile
 tts:
   # Used to locate sibling Base when base_model_path is unset (folder next to this path).
-  model_path: /Volumes/NAS/Projects/models/qwen-tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign
+  model_path: /Users/josetseph/Projects/models/qwen-tts/Qwen3-TTS-12Hz-1.7B-VoiceDesign
   # Required for clone TTS. Auto-detected if a sibling Qwen3-TTS-12Hz-1.7B-Base exists.
-  # base_model_path: /Volumes/NAS/Projects/models/qwen-tts/Qwen3-TTS-12Hz-1.7B-Base
+  # base_model_path: /Users/josetseph/Projects/models/qwen-tts/Qwen3-TTS-12Hz-1.7B-Base
   use_clone: true
   # Shared ElevenLabs (or other) clone clips: voice samples/{male,female}/*.mp3 + script.txt
   voice_samples_dir: voice samples
@@ -237,16 +239,16 @@ tts:
 # Weights live on the NAS — never ~/.cache/huggingface.
 punctuation:
   enabled: true
-  model_path: /Volumes/NAS/Projects/models/fullstop-punctuation-multilang-large
+  model_path: /Users/josetseph/Projects/models/fullstop-punctuation-multilang-large
   model_id: oliverguhr/fullstop-punctuation-multilang-large
-  hf_home: /Volumes/NAS/Projects/models/huggingface
+  hf_home: /Users/josetseph/Projects/models/huggingface
   chunk_words: 230
 
 whisper:
-  # Shared models root on NAS (MLX repos download to <models_root>/huggingface).
-  models_root: /Volumes/NAS/Projects/models
+  # Shared models root (local disk) (MLX repos download to <models_root>/huggingface).
+  models_root: /Users/josetseph/Projects/models
   # MLX bundle on NAS (config.json + weights.safetensors). Runs on the Apple GPU.
-  model_path: /Volumes/NAS/Projects/models/whisper-large-v3-mlx
+  model_path: /Users/josetseph/Projects/models/whisper-large-v3-mlx
   # MLX id; used only when model_path is unset/invalid.
   model_id: mlx-community/whisper-large-v3-mlx
   # Required by alignment: plan-dialogue maps script tokens onto these timings.
@@ -260,9 +262,9 @@ dialogue:
   booknlp_modern_qa: true
   booknlp_direct_qa: false
   # Shared NAS folder (entity/coref + ModernBERT_T2000.safetensors).
-  booknlp_model_path: /Volumes/NAS/Projects/models/booknlp
+  booknlp_model_path: /Users/josetseph/Projects/models/booknlp
   # Hugging Face cache for answerdotai/ModernBERT-large.
-  hf_home: /Volumes/NAS/Projects/models/huggingface
+  hf_home: /Users/josetseph/Projects/models/huggingface
   booknlp_unload_after: true
 
 alignment:

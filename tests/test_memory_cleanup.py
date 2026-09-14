@@ -41,31 +41,28 @@ def test_unload_llama_closes_and_releases_memory() -> None:
     assert released == [True]
 
 
-def test_transcribe_audio_unloads_whisper(tmp_path: Path, monkeypatch) -> None:
+def test_transcribe_audio_unloads_the_asr_model(tmp_path: Path, monkeypatch) -> None:
     paths.ensure_project(tmp_path)
     audio = paths.narration(tmp_path)
     audio.write_bytes(b"fake")
     out = paths.whisper_raw(tmp_path)
     released: list[bool] = []
+    aligner = tmp_path / "aligner"
+    aligner.mkdir()
+    (aligner / "config.json").write_text("{}")
 
-    fake_result = {
-        "segments": [
-            {
-                "text": " hello ",
-                "start": 0.0,
-                "end": 0.4,
-                "words": [{"word": " hello ", "start": 0.0, "end": 0.4}],
-            }
-        ]
-    }
+    class FakeResult:
+        # One entry per word, which is what return_timestamps returns.
+        segments = [{"text": " hello ", "start": 0.0, "end": 0.4}]
+        text = "Hello."
 
     monkeypatch.setattr(
         "content_machine.transcribe.load_config",
         lambda: {
-            "whisper": {
+            "transcribe": {
                 "model_path": "",
                 "model_id": "tiny",
-                "word_timestamps": True,
+                "aligner_path": str(aligner),
             }
         },
     )
@@ -74,7 +71,7 @@ def test_transcribe_audio_unloads_whisper(tmp_path: Path, monkeypatch) -> None:
         lambda: released.append(True),
     )
 
-    with patch("mlx_whisper.transcribe", lambda *_a, **_kw: fake_result):
+    with patch("mlx_qwen3_asr.transcribe", lambda *_a, **_kw: FakeResult()):
         result = transcribe_audio(audio, out)
 
     assert len(result.segments) == 1

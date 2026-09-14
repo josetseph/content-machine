@@ -250,15 +250,24 @@ punctuation:
   hf_home: /Users/josetseph/Projects/models/huggingface
   chunk_words: 230
 
-whisper:
+# Narration → word timings, which align maps the script onto. Qwen3-ASR, not
+# Whisper: measured here on a 76-minute recording it ran 5.6x realtime against
+# Whisper large-v3's 2.5x at the same word error rate (11.3% on a hand-typed
+# passage), and it produced none of Whisper's 6 repetition loops, 107 duplicate
+# segments or 103 seconds of speech lost to blank output. Speed is the smaller
+# half: a loop in the transcript misplaces every cue after it.
+transcribe:
   # Shared models root (local disk) (MLX repos download to <models_root>/huggingface).
   models_root: /Users/josetseph/Projects/models
-  # MLX bundle on NAS (config.json + weights.safetensors). Runs on the Apple GPU.
-  model_path: /Users/josetseph/Projects/models/whisper-large-v3-mlx
-  # MLX id; used only when model_path is unset/invalid.
-  model_id: mlx-community/whisper-large-v3-mlx
-  # Required by alignment: plan-dialogue maps script tokens onto these timings.
-  word_timestamps: true
+  # Local model directory (config.json beside the weights). Runs on the Apple GPU.
+  model_path: /Users/josetseph/Projects/models/qwen3-asr-1.7b
+  # Used only when model_path is unset or is not a model directory.
+  model_id: Qwen/Qwen3-ASR-1.7B
+  # Word timings come from a separate forced aligner, and there is no id
+  # fallback on purpose — see _resolve_aligner.
+  aligner_path: /Users/josetseph/Projects/models/qwen3-forced-aligner-0.6b
+  # A language name, not an ISO code.
+  language: English
 
 # Quote speaker attribution for plan-dialogue (ModernBookNLP joint first, LLM fills gaps).
 dialogue:

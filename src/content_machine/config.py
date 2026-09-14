@@ -142,6 +142,7 @@ LOCAL_MODEL_PATHS: tuple[tuple[str, str], ...] = (
     ("llm.model_path", "every LLM pass (style, characters, scenes, motion)"),
     ("tts.model_path", "generate-voice"),
     ("transcribe.model_path", "align"),
+    ("transcribe.aligner_path", "align (word timings)"),
     ("punctuate.model_path", "punctuate-script"),
     ("dialogue.booknlp_model_path", "plan-dialogue"),
 )

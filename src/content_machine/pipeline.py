@@ -68,14 +68,14 @@ def align_project(project_dir: Path, force: bool = False, proportional: bool = F
 
     if force or not whisper_path.exists():
         with current_reporter().indeterminate(
-            f"Transcribing audio with Whisper: {audio.name}"
+            f"Transcribing audio with Qwen3-ASR: {audio.name}"
         ):
             raw = transcribe_audio(audio, whisper_path)
-        log(f"Whisper done → {whisper_path}")
+        log(f"Transcript done → {whisper_path}")
     else:
-        log(f"Reusing existing Whisper transcript: {whisper_path}")
+        log(f"Reusing existing transcript: {whisper_path}")
         raw = WhisperRaw.model_validate_json(whisper_path.read_text())
-    log("Aligning script to Whisper timings...")
+    log("Aligning script to transcript timings...")
     from content_machine.audio_utils import get_audio_duration
 
     audio_duration = get_audio_duration(audio)

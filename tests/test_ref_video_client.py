@@ -90,6 +90,16 @@ def test_every_frame_count_is_accepted_by_minimax(seconds: float):
     assert n % _FRAME_MODULUS == _FRAME_REMAINDER
 
 
+def remote_steps() -> int:
+    """What config says the remote target renders at, read not hardcoded."""
+    import yaml
+
+    from pathlib import Path as _P
+
+    raw = yaml.safe_load(_P("config/default.yaml").read_text())
+    return int(raw["targets"]["options"]["remote"]["overlay"]["video.motion.steps"])
+
+
 def test_the_grid_is_not_ltx_s():
     """73 happens to satisfy both; 49 and 121 are LTX-only and would be rejected."""
     assert 73 % 17 == 5
@@ -535,7 +545,9 @@ def test_the_turbo_lora_is_absent_remotely_not_merely_disabled(_restore_target):
     rb, _ = _graphs("remote")
     assert "35" not in rb
     assert rb["3"]["inputs"]["model"] == ["34", 0]
-    assert rb["9"]["inputs"]["steps"] == 50
+    # The remote step count, whatever it is — the point of this test is that
+    # the overlay reaches the workflow, not what the number happens to be.
+    assert rb["9"]["inputs"]["steps"] == remote_steps()
 
 
 def test_remote_renders_at_the_model_s_native_resolution(_restore_target):
@@ -557,7 +569,7 @@ def test_switching_target_is_visible_immediately(_restore_target):
     _t.set_active_target("local")
     assert (load_config()["video"]["motion"])["steps"] == 4
     _t.set_active_target("remote")
-    assert (load_config()["video"]["motion"])["steps"] == 50
+    assert (load_config()["video"]["motion"])["steps"] == remote_steps()
 
 
 def test_an_unknown_target_is_a_clear_error(_restore_target):

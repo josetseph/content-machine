@@ -171,6 +171,12 @@ runpod:
   idle_shutdown_minutes: 20
   # And a hard ceiling regardless of activity, so the worst case is bounded.
   max_hours: 12
+  # What one rental is allowed to work before the client hands the pod back on
+  # purpose. An hour under max_hours, because that ceiling kills the container
+  # mid-clip; this one stops between clips, with everything finished already
+  # stamped on disk. A story longer than this many hours of clips is rendered
+  # across several rentals: generate-clips --sessions N. 0 disables it.
+  session_hours: 11
 
 comfyui:
   host: 127.0.0.1

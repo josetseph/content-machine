@@ -848,6 +848,8 @@ class ComfyClient:
         http_poll_interval = 2.5 if ws is not None else 1.5
         last_http_poll = 0.0
         queue_state: str = "unknown"
+        from content_machine.remote import check_budget
+
         try:
             with httpx.Client(timeout=30.0) as client:
                 while time.time() - start < timeout:
@@ -912,6 +914,13 @@ class ComfyClient:
                                 f"({_format_duration(elapsed)}); continuing"
                             )
                             return
+
+                    # Every stage that runs for hours is a prompt being waited
+                    # on, so the rental's budget only has to be checked here.
+                    # After ready_count, not before: on a pod that call is also
+                    # what copies finished artifacts down, and the last ones to
+                    # land should come home before the machine is given back.
+                    check_budget()
 
                     signature = (
                         f"{queue_state}|{done}|{total}|{latest}|"

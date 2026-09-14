@@ -422,6 +422,7 @@ def render_clips(
     plan=None,
     force: bool = False,
     preview: bool = False,
+    sessions: int = 1,
 ) -> list[Path]:
     """Render every beat through MiniMax H3 reference-to-video.
 
@@ -429,14 +430,33 @@ def render_clips(
     it, including when the work raises or is interrupted. Clips are copied down
     as each one lands, so a pod that dies mid-run has already delivered what it
     made and a re-run picks up exactly what is left.
+
+    ``sessions`` is that re-run, automated: a long story is more clip-hours than
+    one rental may run, so each rental works until its budget, hands the pod
+    back, and the next one starts from the clips the last one stamped. Only when
+    this call owns the rental — inside a pipeline run the session belongs to the
+    caller, and the budget stop propagates for it to decide about.
     """
-    from content_machine.remote import gpu_session
+    from content_machine.remote import BudgetExceeded, active_pod, gpu_session
     from content_machine.video_client import generate_ref_clips
 
-    # gpu_session rents only if the target is remote and nothing is rented yet,
-    # so this still stands alone from the CLI and still reuses the run's pod.
-    with gpu_session():
-        return generate_ref_clips(project_dir, plan=plan, force=force, preview=preview)
+    owns_rental = active_pod() is None
+    reporter = current_reporter()
+    limit = max(1, int(sessions)) if owns_rental else 1
+    for attempt in range(1, limit + 1):
+        try:
+            # gpu_session rents only if the target is remote and nothing is
+            # rented yet, so this still stands alone from the CLI and still
+            # reuses the run's pod.
+            with gpu_session():
+                return generate_ref_clips(
+                    project_dir, plan=plan, force=force, preview=preview
+                )
+        except BudgetExceeded as exc:
+            if attempt == limit:
+                raise
+            reporter.log(f"  {exc} Renting again ({attempt + 1}/{limit}).")
+    raise AssertionError("unreachable")
 
 
 def generate_all_images(

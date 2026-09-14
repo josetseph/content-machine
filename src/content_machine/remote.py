@@ -52,6 +52,14 @@ class RemoteError(RuntimeError):
     """Anything that should stop a run rather than be retried blindly."""
 
 
+class BudgetExceeded(RemoteError):
+    """This rental ran out of time with work still to do.
+
+    Not a failure: every finished artifact is stamped on disk before this is
+    raised, so the answer is another rental, not a re-render.
+    """
+
+
 # --- config ----------------------------------------------------------------
 
 
@@ -680,7 +688,9 @@ def rented_gpu(keep: bool = False) -> Iterator[Pod]:
     running. ``keep`` skips teardown for debugging, and says so loudly, because
     an unterminated pod that nobody remembers is the expensive mistake.
     """
+    global _RENTAL_STARTED
     pod = create_pod()
+    _RENTAL_STARTED = time.time()
     previous: dict[int, Any] = {}
     torn_down = False
 
@@ -723,6 +733,7 @@ def rented_gpu(keep: bool = False) -> Iterator[Pod]:
             yield running
     finally:
         _ACTIVE_POD = None
+        _RENTAL_STARTED = None
         for sig, prev in previous.items():
             try:
                 signal.signal(sig, prev)
@@ -897,6 +908,46 @@ def adopt_weights(port: int | None = None) -> tuple[str, str]:
 # LoadImage.
 
 _ACTIVE_POD: "Pod | None" = None
+
+# When the current rental started billing, which is pod creation and not the
+# moment ComfyUI answered — provisioning is billed too.
+_RENTAL_STARTED: float | None = None
+
+
+def session_seconds() -> float:
+    """How long one rental works before it is handed back, 0 to never stop.
+
+    Deliberately under the pod-side ``max_hours``: that ceiling kills the
+    container wherever it happens to be, which loses the clip that was sampling
+    and leaves the client polling a machine that no longer exists. Stopping
+    first is the difference between a rental that ends and one that is cut off.
+    """
+    cfg = runpod_cfg()
+    hours = cfg.get("session_hours")
+    if hours is None:
+        hours = float(cfg.get("max_hours") or 12) - 1.0
+    return max(0.0, float(hours)) * 3600.0
+
+
+def rental_elapsed() -> float | None:
+    """Seconds billed on the current rental, or None if nothing is rented."""
+    return None if _RENTAL_STARTED is None else time.time() - _RENTAL_STARTED
+
+
+def check_budget() -> None:
+    """Raise once this rental is out of time. Called from every polling wait.
+
+    One check covers every stage because every stage that takes hours is
+    waiting on a ComfyUI prompt, and that wait polls.
+    """
+    elapsed = rental_elapsed()
+    budget = session_seconds()
+    if elapsed is None or budget <= 0 or elapsed < budget:
+        return
+    raise BudgetExceeded(
+        f"Rental reached its {budget / 3600:.1f} h budget after "
+        f"{elapsed / 3600:.1f} h. Everything finished is stored and stamped."
+    )
 
 
 def active_pod() -> "Pod | None":

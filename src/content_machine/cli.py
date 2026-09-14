@@ -794,13 +794,35 @@ def show_shot_cmd(project_dir: Path, scene_id: int, profile: str | None) -> None
         "check style and staging before committing to the full run"
     ),
 )
+@click.option(
+    "--sessions",
+    type=int,
+    default=1,
+    show_default=True,
+    help=(
+        "Rentals to spend. Each works until runpod.session_hours, hands the pod "
+        "back, and the next picks up from the clips the last one stamped — how a "
+        "story with more clip-hours than one rental gets rendered unattended"
+    ),
+)
 @_target_option
 @_with_project_log("generate-clips")
-def generate_clips_cmd(project_dir: Path, force: bool, preview: bool) -> None:
+def generate_clips_cmd(
+    project_dir: Path, force: bool, preview: bool, sessions: int
+) -> None:
     """Render planned beats as clips, conditioned on the character plates."""
     from content_machine.pipeline import render_clips
+    from content_machine.remote import BudgetExceeded
 
-    produced = render_clips(project_dir, force=force, preview=preview)
+    try:
+        produced = render_clips(
+            project_dir, force=force, preview=preview, sessions=sessions
+        )
+    except BudgetExceeded as exc:
+        raise click.ClickException(
+            f"{exc} Ran out of rentals ({sessions}). The pod is back; re-run "
+            "generate-clips to continue, or raise --sessions."
+        ) from exc
     for path in produced:
         if path.exists():
             log_artifact(path)
